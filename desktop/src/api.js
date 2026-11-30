@@ -165,7 +165,10 @@ async function send(text, threadId, emit) {
 
 /** Where updates are published and the oldest version HAP still supports (both from HAP, so they can change without a new build). */
 async function updateInfo() {
-  const c = await config();
+  // Always asked fresh (not from the copy kept for signing in): a new address or a new minimum takes effect at the next check.
+  const r = await net(() => fetch(`${base()}/api/desktop/config`, { cache: 'no-store' }));
+  if (!r.ok) throw new ApiError(`HAP didn’t answer correctly (${r.status}).`, r.status, 'config');
+  const c = await r.json();
   return { url: c.updateUrl || null, minVersion: c.minDesktopVersion || null };
 }
 

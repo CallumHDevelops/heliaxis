@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('metis', {
   openHap: (href) => invoke('shell:open-hap', href),
   openDocument: (id) => invoke('doc:open', id),
   installUpdate: () => invoke('update:install'),
+  checkUpdate: () => invoke('update:check'),
+  appInfo: () => invoke('app:info'),
   onUpdate: (fn) => on('update:status', fn),
   openUrl: (url) => invoke('shell:open-url', url),
   mode: (m) => ipcRenderer.send('window:mode', m),
