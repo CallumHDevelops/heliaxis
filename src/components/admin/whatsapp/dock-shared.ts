@@ -228,8 +228,8 @@ export function cookieFrom(cookies: string, name: string): string {
 
 /* ── Customer and job refs (HX-0042, HX-0042-2) ──────────────────────────────────────────────────── */
 
-const REF_QUERY = /^(?:hx[\s-]?(\d{1,6})|(0\d{0,5}))(?:-(\d{1,3}))?$/i;
-const REF = /^hx-(\d+)(?:-(\d+))?$/i;
+const REF_QUERY = /^(?:hx[\s-]?(\d{1,6})|(0\d{0,5}))(?:-(\d{1,3})|([a-z]{1,12})(\d{0,2}))?$/i;
+const REF = /^hx-(\d+)(?:-(\d+)|([a-z]+)(\d*))?$/i;
 
 /** "HX-0042", "hx42", "hx-0042-2" or a number starting with 0 ("0042"). "42" on its own isn't a ref. */
 export function looksLikeRef(q: string): boolean {
@@ -246,9 +246,11 @@ export function refMatches(q: string, ref: string | null | undefined): boolean {
   if (!m || !r) return false;
   const digits = m[1] ?? m[2];
   const suffix = m[3];
-  const typed = `HX-${digits}${suffix ? `-${suffix}` : ''}`;
+  const letters = m[4] ? m[4].toUpperCase() + (m[5] ?? '') : '';
+  const typed = `HX-${digits}${suffix ? `-${suffix}` : ''}${letters}`;
   if (ref!.trim().toUpperCase().startsWith(typed.toUpperCase())) return true;
   if (Number(r[1]) !== Number(digits)) return false;
+  if (letters) return `${r[3] ?? ''}${r[4] ?? ''}`.toUpperCase().startsWith(letters);
   return !suffix || Number(r[2] ?? 0) === Number(suffix);
 }
 

@@ -48,6 +48,7 @@ export const PRODUCTS = [
   { key: 'heatpump', label: 'Heat pump' },
   { key: 'ev', label: 'EV charger' },
   { key: 'infrared', label: 'Infrared heating' },
+  { key: 'electrics', label: 'General electrics' },
   { key: 'led', label: 'LED lighting' },
   { key: 'other', label: 'Other' },
 ] as const;
