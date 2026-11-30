@@ -6,7 +6,7 @@
  * (profiles.portals). Safe to import from middleware, server and client code.
  */
 
-export type PortalKey = 'cms' | 'branding' | 'design' | 'tasks' | 'enquiries' | 'crm' | 'analytics' | 'subcontractors' | 'social_monitoring' | 'team' | 'social' | 'rams' | 'search';
+export type PortalKey = 'cms' | 'branding' | 'design' | 'tasks' | 'enquiries' | 'crm' | 'analytics' | 'subcontractors' | 'social_monitoring' | 'team' | 'social' | 'rams' | 'search' | 'finance';
 
 export type Portal = {
   key: PortalKey;
@@ -109,6 +109,13 @@ export const PORTALS: Portal[] = [
     paths: ['/admin/studio'],
   },
   {
+    key: 'finance',
+    label: 'Finance',
+    description: 'Cash, project margins, what customers owe and what we owe suppliers, from QuickBooks and the CRM. Admins always have it.',
+    href: '/admin/finance',
+    paths: ['/admin/finance'],
+  },
+  {
     key: 'rams',
     label: 'RAMS',
     description: 'Risk assessments and method statements for jobs.',
@@ -121,7 +128,7 @@ export const PORTALS: Portal[] = [
 export const PORTAL_KEYS = PORTALS.map((p) => p.key);
 
 /** Admin-only areas — never grantable to members. */
-export const ADMIN_ONLY_PATHS = ['/admin/users', '/admin/approvals', '/admin/setup', '/admin/value', '/admin/sales/margin', '/admin/sales/estimator', '/admin/legal-templates'];
+export const ADMIN_ONLY_PATHS = ['/admin/users', '/admin/approvals', '/admin/setup', '/admin/value', '/admin/sales/margin', '/admin/sales/estimator', '/admin/legal-templates', '/admin/finance/quickbooks'];
 
 /**
  * The exceptions inside /admin/setup, open to every approved user: the guide and SQL viewers that

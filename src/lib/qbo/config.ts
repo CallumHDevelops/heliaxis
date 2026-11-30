@@ -35,3 +35,6 @@ export function missingEnv(): string[] {
 export const redirectUri = () => process.env.QBO_REDIRECT_URI ?? '';
 export const clientId = () => process.env.QBO_CLIENT_ID ?? '';
 export const clientSecret = () => process.env.QBO_CLIENT_SECRET ?? '';
+
+/** Whole days from now until an ISO time (negative once past). Kept here so pages don't call the clock themselves. */
+export const daysUntil = (iso: string | null): number | null => (iso ? Math.floor((Date.parse(iso) - Date.now()) / 86_400_000) : null);
