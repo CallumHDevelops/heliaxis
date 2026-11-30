@@ -61,3 +61,14 @@ describe('the roof model', () => {
     expect(usableAspect(0, 20)).toBe(false);
   });
 });
+
+describe('panel packing', () => {
+  it('fills a 10 m × 4.3 m (on the slope) south face with two rows of eight upright panels at a 30 cm clearance', () => {
+    const { g } = house();
+    const placed = packFaces(g, detectFaces(g), { panelW: 1.05, panelH: 1.76, clearance: 0.3, gap: 0.02 });
+    const south = placed.filter((p) => Math.round(p.az) === 180);
+    expect(south.length).toBe(16);
+    // Every panel stays 30 cm (on the roof) clear of the gable ends: its centre at least 0.3 + half a panel from x = ±5.
+    for (const p of south) expect(Math.abs(p.x)).toBeLessThanOrEqual(5 - 0.3 - 1.05 / 2 + 0.11);
+  });
+});

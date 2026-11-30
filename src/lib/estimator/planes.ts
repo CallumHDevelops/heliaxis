@@ -259,6 +259,8 @@ export type PackOptions = { panelW: number; panelH: number; clearance: number; g
 export type Placed = { x: number; y: number; o: 'p' | 'l'; az: number; pt: number; flux: number; face: number; /** Across the face (along the eaves) and down it, in metres, for ordering. */ u: number; v: number };
 
 const SAMPLE = 6;
+/** Starting positions tried for the grid of panels on each face, in each direction. */
+const OFFSETS = 8;
 
 /**
  * Panels on every face that looks towards the sun, in rows lined up with the eaves. Each face is tried with panels upright and
@@ -275,21 +277,8 @@ export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
   fluxes.sort((a, b) => a - b);
   const p90 = fluxes.length ? fluxes[Math.floor(fluxes.length * 0.9)] : 0;
   const minFlux = p90 * 0.7;
-  const k = Math.max(0, Math.round(opt.clearance / cell));
   const perFace: { placed: Placed[]; sun: number }[] = [];
   for (const f of usable) {
-    const eroded = new Uint8Array(n * n);
-    for (const c of f.cells) {
-      const ci = c % n;
-      const cj = (c - ci) / n;
-      let all = true;
-      for (let dj = -k; dj <= k && all; dj++) for (let di = -k; di <= k; di++) {
-        const ni = ci + di;
-        const nj = cj + dj;
-        if (ni < 0 || nj < 0 || ni >= n || nj >= n || label[nj * n + ni] !== f.id) { all = false; break; }
-      }
-      if (all) eroded[c] = 1;
-    }
     const b = (f.bearing * Math.PI) / 180;
     const d = { x: Math.sin(b), y: Math.cos(b) };
     const a = { x: Math.cos(b), y: -Math.sin(b) };
@@ -308,19 +297,30 @@ export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
       const along = (o === 'p' ? opt.panelH : opt.panelW) * cosP;
       const stepU = across + opt.gap;
       const stepV = along + opt.gap;
-      for (let su = 0; su < 4; su++) for (let sv = 0; sv < 4; sv++) {
+      // The panel and its clearance all round (measured on the roof, so less in plan up the slope) must lie on this face.
+      const cu = opt.clearance;
+      const cv = opt.clearance * cosP;
+      for (let su = 0; su < OFFSETS; su++) for (let sv = 0; sv < OFFSETS; sv++) {
         const placed: Placed[] = [];
         let sun = 0;
-        for (let u0 = umin - cell / 2 + (su * stepU) / 4; u0 + across <= umax + cell / 2; u0 += stepU) {
-          for (let v0 = vmin - cell / 2 + (sv * stepV) / 4; v0 + along <= vmax + cell / 2; v0 += stepV) {
+        for (let u0 = umin - cell / 2 + cu + (su * stepU) / OFFSETS; u0 + across + cu <= umax + cell / 2; u0 += stepU) {
+          for (let v0 = vmin - cell / 2 + cv + (sv * stepV) / OFFSETS; v0 + along + cv <= vmax + cell / 2; v0 += stepV) {
+            const nu = Math.ceil((across + 2 * cu) / (cell / 2)) + 1;
+            const nv = Math.ceil((along + 2 * cv) / (cell / 2)) + 1;
             let good = true;
+            for (let p = 0; p < nu && good; p++) for (let q = 0; q < nv; q++) {
+              const u = u0 - cu + ((across + 2 * cu) * p) / (nu - 1);
+              const v = v0 - cv + ((along + 2 * cv) * q) / (nv - 1);
+              const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
+              if (i < 0 || j < 0 || i >= n || j >= n || label[j * n + i] !== f.id) { good = false; break; }
+            }
+            if (!good) continue;
             let fs = 0;
             let fc = 0;
-            for (let p = 0; p < SAMPLE && good; p++) for (let q = 0; q < SAMPLE; q++) {
+            for (let p = 0; p < SAMPLE; p++) for (let q = 0; q < SAMPLE; q++) {
               const u = u0 + ((p + 0.5) / SAMPLE) * across;
               const v = v0 + ((q + 0.5) / SAMPLE) * along;
               const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
-              if (i < 0 || j < 0 || i >= n || j >= n || !eroded[j * n + i]) { good = false; break; }
               const fl = g.flux[j * n + i];
               if (Number.isFinite(fl)) { fs += fl; fc++; }
             }

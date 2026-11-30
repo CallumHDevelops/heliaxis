@@ -16,6 +16,8 @@ const RADIUS_M = 25;
 const CELL_M = 0.2;
 const PANEL_W = 1.05;
 const PANEL_H = 1.76;
+/** Panels stay this far (on the roof surface) from every edge of their plane: eaves, ridge, verges, hips and party walls. */
+const EDGE_CLEARANCE_M = 0.3;
 
 type Layer = { w: number; h: number; e0: number; n0: number; sx: number; sy: number; zone: number; data: ArrayLike<number> };
 
@@ -239,7 +241,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
     // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
-    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW: PANEL_W, panelH: PANEL_H, clearance: 0.4, gap: 0.02 });
+    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW: PANEL_W, panelH: PANEL_H, clearance: EDGE_CLEARANCE_M, gap: 0.02 });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
     const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
     // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
