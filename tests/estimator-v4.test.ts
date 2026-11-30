@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cleanSettings, DEFAULT_SETTINGS, estimate, publicSettings, type Inputs } from '@/lib/estimator/calc';
-import { chosenKey, kitLine, systemChoices } from '@/lib/estimator/choices';
+import { chosenKey, displayOrder, kitLine, systemChoices } from '@/lib/estimator/choices';
 import { parseQuoteInputs } from '@/lib/estimator/quote-input';
 import { includedItems } from '@/lib/estimator/included';
 
@@ -55,10 +55,25 @@ describe('V4: the systems to compare', () => {
     expect(new Set(list.map((c) => c.e.panels)).size).toBe(1);
     expect(list.filter((c) => c.pick)).toHaveLength(1);
   });
-  it('our pick is the one that saves the most over 25 years', () => {
+  it('our recommended system is the quickest to pay for itself (a level run goes to the cheaper)', () => {
     const list = systemChoices(base, DEFAULT_SETTINGS);
-    const best = Math.max(...list.map((c) => c.e.net25));
-    expect(list.find((c) => c.pick)!.e.net25).toBeCloseTo(best, 0);
+    const quickest = Math.min(...list.map((c) => c.e.paybackYears));
+    const pick = list.find((c) => c.pick)!;
+    expect(pick.e.paybackYears).toBeLessThanOrEqual(quickest + 0.25);
+    expect(list.filter((c) => Math.abs(c.e.paybackYears - quickest) <= 0.25 && c.e.cost < pick.e.cost - 1)).toHaveLength(0);
+  });
+  it('shows the recommended system in the middle of three, cheapest on the left', () => {
+    const settings = cleanSettings({ batteries: [{ name: 'A', kwh: 5, cost: 1100 }, { name: 'B', kwh: 8.3, cost: 1500 }, { name: 'C', kwh: 12, cost: 2600 }] });
+    const list = systemChoices(base, settings);
+    const shown = displayOrder(list);
+    expect(shown).toHaveLength(3);
+    expect(shown[1].pick).toBe(true);
+    expect(shown[0].e.cost).toBeLessThanOrEqual(shown[2].e.cost);
+    // Whichever one is picked, it lands in the middle.
+    for (const c of list) {
+      const forced = list.map((x) => ({ ...x, pick: x === c }));
+      expect(displayOrder(forced)[1].key).toBe(c.key);
+    }
   });
   it('a business gets its one system and no pick', () => {
     const list = systemChoices({ ...base, who: 'business', daytime: 'office' }, DEFAULT_SETTINGS);

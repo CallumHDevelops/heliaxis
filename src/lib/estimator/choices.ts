@@ -1,7 +1,7 @@
 /**
  * The systems a visitor can compare on the results: for a home, solar on its own and solar with each battery on offer, all with the same
- * panels; for a business, just its system. One is marked as our pick: the most money saved over 25 years after paying for it. Pure: the
- * results screen and the tests use it.
+ * panels; for a business, just its system. One is marked as our recommended system: the one that pays for itself soonest (within three
+ * months counts as level, and then the cheaper one wins). Pure: the results screen and the tests use it.
  */
 import { estimate, type Estimate, type EstimatorSettings, type Inputs } from './calc';
 
@@ -17,7 +17,7 @@ export type SystemChoice = {
   e: Estimate;
   /** The card's picture from the admin, or null. */
   imageUrl: string | null;
-  /** Ours to suggest: the most saved over 25 years. Only ever set when there is more than one choice. */
+  /** Our recommended system: the quickest to pay for itself. Only ever set when there is more than one choice. */
   pick: boolean;
 };
 
@@ -44,11 +44,29 @@ export function systemChoices(inputs: Inputs, settings: EstimatorSettings): Syst
       })),
   ];
   if (list.length > 1) {
-    // The most saved over 25 years; on a tie, the cheaper one.
-    const best = list.reduce((a, c) => (c.e.net25 > a.e.net25 + 1 || (Math.abs(c.e.net25 - a.e.net25) <= 1 && c.e.cost < a.e.cost) ? c : a));
+    const pays = (c: SystemChoice) => (c.e.paybackYears > 0 ? c.e.paybackYears : Infinity);
+    const best = list.reduce((a, c) => (pays(c) < pays(a) - 0.25 || (Math.abs(pays(c) - pays(a)) <= 0.25 && c.e.cost < a.e.cost) ? c : a));
     best.pick = true;
   }
   return list;
+}
+
+/**
+ * The cards to show, cheapest first, at most three, with the recommended one in the middle when there are three: the next cheaper on
+ * its left and the next dearer on its right (or the two nearest in price when it is the cheapest or dearest).
+ */
+export function displayOrder(choices: SystemChoice[]): SystemChoice[] {
+  const byCost = [...choices].sort((a, b) => a.e.cost - b.e.cost);
+  if (byCost.length <= 2) return byCost;
+  const i = Math.max(0, byCost.findIndex((c) => c.pick));
+  const pick = byCost[i];
+  const others = byCost.filter((c) => c !== pick).sort((a, b) => Math.abs(a.e.cost - pick.e.cost) - Math.abs(b.e.cost - pick.e.cost));
+  const cheaper = byCost.slice(0, i).reverse()[0];
+  const dearer = byCost.slice(i + 1)[0];
+  const left = cheaper ?? others.find((c) => c !== dearer)!;
+  const right = dearer ?? others.find((c) => c !== left)!;
+  const [l, r] = left.e.cost <= right.e.cost ? [left, right] : [right, left];
+  return [l, pick, r];
 }
 
 /** Which choice the current answers are showing. */
