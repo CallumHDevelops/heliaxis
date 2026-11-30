@@ -48,7 +48,7 @@ import {
   shadingInput,
   SUMMARY_FIELDS,
   summaryInput,
-  SWITCH_FIELDS,
+  switchFieldsFor,
   switchInput,
   warrantyInput,
   type CopyField,
@@ -451,7 +451,7 @@ export async function handoverView(db: Db, projectId: string): Promise<HandoverV
     copy: { mid: midFields(f), bc: buildingControlFields(f) },
     forms: {
       plan: AGREEMENT_FIELDS.map((x) => ({ ...x, value: v('HX-HO-12', x.key) })),
-      switches: SWITCH_FIELDS.filter((x) => !x.for || f.job.products.includes(x.for)).map((x) => ({ key: x.key, label: x.label, hint: x.hint, value: v('HX-HO-09', x.key), from: x.key === 'dc' && dcSite ? dcSite : null })),
+      switches: switchFieldsFor(f.job.products).map((x) => ({ key: x.key, label: x.label, hint: x.hint, value: v('HX-HO-09', x.key), from: x.key === 'dc' && dcSite ? dcSite : null })),
       summary: SUMMARY_FIELDS.map((x) => ({ ...x, value: v('HX-HO-02', x.key) })),
       g98: [{ key: 'isolator', label: 'Lockable isolation switch: where it is', value: v('HX-HO-15', 'isolator') }],
       outstanding: f.data['HX-HO-08']?.outstanding ?? [],
