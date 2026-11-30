@@ -236,6 +236,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     }
     const faces = detectFaces(g);
     if (!faces.length) return { ok: false, why: 'no roof faces found in the height map' };
+    const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
     // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
     const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW: PANEL_W, panelH: PANEL_H, clearance: 0.4, gap: 0.02 });
@@ -254,7 +255,6 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
     const objects: MapObject[] = model.objects.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM }));
     // For ?debug: the biggest usable face drawn square-on in its own frame (rows run along the eaves), so holes and edges show.
-    const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
     const planFace = faces.filter(isUsable).reduce<(typeof faces)[number] | null>((a, b) => (!a || b.areaM2 > a.areaM2 ? b : a), null);
     const planOf = (f: (typeof faces)[number]) => {
       const bt = (f.bearing * Math.PI) / 180;

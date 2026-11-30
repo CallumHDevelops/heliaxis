@@ -1,0 +1,70 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { toUtm } from '@/lib/estimator/utm';
+
+vi.mock('server-only', () => ({}));
+// Google's layers stand in as small in-memory rasters: the analysis reads them through geotiff's fromArrayBuffer, faked here.
+const rasters = new Map<string, Float32Array>();
+vi.mock('geotiff', () => ({
+  fromArrayBuffer: async (ab: ArrayBuffer) => {
+    const name = new TextDecoder().decode(ab);
+    const data = rasters.get(name)!;
+    return {
+      getImage: async () => ({
+        getGeoKeys: () => ({ ProjectedCSTypeGeoKey: 32600 + zone }),
+        getOrigin: () => [e0, n0, 0],
+        getResolution: () => [PX, -PX, 0],
+        getWidth: () => SIDE,
+        getHeight: () => SIDE,
+        readRasters: async () => [data],
+      }),
+    };
+  },
+}));
+
+/**
+ * The whole roof analysis, end to end, on a made-up house: Google's data layers are faked as GeoTIFFs in UTM (a 10 m × 7 m gable roof,
+ * ridge east-west, 35 degrees, eaves 5 m up, with a chimney), so any slip in the analysis shows here and not on a preview.
+ */
+const centre = { lat: 51.585, lng: -2.72 };
+const zone = 30;
+const PX = 0.25;
+const SIDE = 240; // 60 m
+const t = Math.tan((35 * Math.PI) / 180);
+const u = toUtm(centre.lat, centre.lng, zone);
+const e0 = u.e - (SIDE * PX) / 2;
+const n0 = u.n + (SIDE * PX) / 2;
+
+function layer(name: string, f: (x: number, y: number) => number) {
+  const v = new Float32Array(SIDE * SIDE);
+  for (let r = 0; r < SIDE; r++) for (let c = 0; c < SIDE; c++) v[r * SIDE + c] = f(e0 + (c + 0.5) * PX - u.e, n0 - (r + 0.5) * PX - u.n);
+  rasters.set(name, v);
+  return new TextEncoder().encode(name).buffer as ArrayBuffer;
+}
+const onHouse = (x: number, y: number) => Math.abs(x) <= 5 && Math.abs(y) <= 3.5;
+const dsm = layer('dsm', (x, y) => (onHouse(x, y) ? 25 + (3.5 - Math.abs(y)) * t + (Math.abs(x - 2.5) <= 0.45 && Math.abs(y - 1) <= 0.45 ? 1.4 : 0) : 20));
+const mask = layer('mask', (x, y) => (onHouse(x, y) ? 1 : 0));
+const flux = layer('flux', (x, y) => (onHouse(x, y) ? (y < 0 ? 1100 : 600) : 0));
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('analyseRoof end to end', () => {
+  it('reads the layers, finds both planes and the chimney, the storeys, and panels on the sunny side', async () => {
+    vi.stubGlobal('fetch', async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? mask : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    });
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const out = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
+    if (!out.ok) throw new Error(out.why);
+    const roof = out.roof;
+    expect(roof.planes.length).toBe(2);
+    expect(roof.planes[0].bearing).toBe(180);
+    expect(roof.planes[0].panels).toBeGreaterThan(4);
+    expect(roof.planes[0].plane).toBeDefined();
+    expect(roof.objects.map((o) => o.kind)).toContain('chimney');
+    expect(roof.storeys).toBe(2);
+    expect(roof.panels.length).toBe(roof.planes.reduce((a, p) => a + p.panels, 0));
+  });
+});
