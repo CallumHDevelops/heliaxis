@@ -203,14 +203,14 @@ export async function draftProposals(audit: Audit, max = 8, db: Db = createAdmin
   const want = audit.pages.filter((p) => p.status === 200 && p.findings.some((f) => META_CODES.has(f.code)) && !waiting.has(p.path) && !dismissed.has(p.path)).slice(0, max);
   const stamp = new Date();
   // Four at a time: each is one AI call, and a big weekly batch must finish inside the cron's time.
-  const drafted = await inBatches(want, 4, async (p) => {
+  const drafted = await inBatches(want, 4, async (p): Promise<Proposal | null> => {
     const page = await get(`${siteBase()}${p.path}`);
     const meta = await draftMeta(p.path, visibleText(page.body), { title: p.title, description: p.description });
     if (!meta) return null;
     return {
       id: randomUUID(),
       path: p.path,
-      status: 'proposed' as const,
+      status: 'proposed',
       at: stamp.toISOString(),
       reason: p.findings.filter((f) => META_CODES.has(f.code)).map((f) => f.message).join(' '),
       oldTitle: p.title,
@@ -220,7 +220,7 @@ export async function draftProposals(audit: Audit, max = 8, db: Db = createAdmin
       canApply: cms.has(p.path),
       assignedTo: policy.reviewerIds,
       autoApplyAt: autoApplyAt(policy, stamp),
-    } satisfies Proposal;
+    };
   });
   const made: Proposal[] = drafted.filter((x): x is Proposal => !!x);
   if (made.length) await writeProposals([...made, ...existing], db);
