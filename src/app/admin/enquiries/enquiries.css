@@ -820,3 +820,33 @@ ul.enq-del-err {
 .enq-est__rest > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; font-size: 0.9rem; }
 .enq-est__rest dt { color: var(--muted); }
 .enq-est__rest dd { margin: 0; overflow-wrap: anywhere; }
+
+/* A lead opened beside the list, as in the WhatsApp inbox (1100px and up). Narrower screens keep the pop-up. */
+@media (min-width: 1100px) {
+  .enq-split.has-active {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 460px);
+    gap: 1rem;
+    align-items: start;
+  }
+  .enq-split.has-active .enq-modal {
+    position: sticky;
+    top: 84px;
+    inset: auto;
+    top: 84px;
+    z-index: 1;
+    background: none;
+    display: block;
+    padding: 0;
+  }
+  .enq-split.has-active .enq-modalbox {
+    max-width: none;
+    max-height: calc(100dvh - 110px);
+  }
+  /* With the lead open the list keeps only what is needed to pick one. */
+  .enq-split.has-active .enq-tbl th:nth-child(n + 2):nth-child(-n + 5),
+  .enq-split.has-active .enq-tbl td:nth-child(n + 2):nth-child(-n + 5) {
+    display: none;
+  }
+  .enq-split.has-active .enq-tbl tr.is-open { background: var(--accent-soft, rgb(0 0 0 / 0.05)); }
+}

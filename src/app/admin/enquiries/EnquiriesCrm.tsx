@@ -367,6 +367,7 @@ export function EnquiriesCrm({
         onChange={(e) => setQ(e.target.value)}
       />
 
+      <div className={`enq-split${active ? ' has-active' : ''}`}>
       <div className="enq-panel">
         <table className="enq-tbl">
           <thead>
@@ -404,7 +405,7 @@ export function EnquiriesCrm({
               </tr>
             )}
             {shown.map((l) => (
-              <tr key={l.id} className={selecting && picked.has(l.id) ? 'is-picked' : undefined}>
+              <tr key={l.id} className={[selecting && picked.has(l.id) ? 'is-picked' : '', active?.id === l.id ? 'is-open' : ''].filter(Boolean).join(' ') || undefined}>
                 <td>
                   {selecting ? (
                     <label className="enq-pickname">
@@ -459,51 +460,6 @@ export function EnquiriesCrm({
           </tbody>
         </table>
       </div>
-
-      {selecting && (
-        <div className="enq-selbar">
-          <label className="enq-pickname">
-            <input type="checkbox" checked={allPicked} disabled={!selectable.length} onChange={pickAll} />
-            Select all ({selectable.length})
-          </label>
-          <span className="enq-selcount">{pickedIds.length} selected</span>
-          <button
-            type="button"
-            className="enq-btn enq-btn-danger"
-            disabled={!pickedIds.length}
-            onClick={() => setDeleting({ ids: pickedIds })}
-          >
-            Delete selected ({pickedIds.length})
-          </button>
-          <button
-            type="button"
-            className="enq-btn"
-            disabled={pickedIds.length !== 2}
-            title={pickedIds.length === 2 ? 'The same person twice: merge them into one' : 'Tick two people to merge'}
-            onClick={() => setMerging([pickedIds[0], pickedIds[1]])}
-          >
-            Merge 2 selected
-          </button>
-        </div>
-      )}
-      {merging && (
-        <div className="crm">
-          <MergeSheet
-            start={{ a: merging[0], b: merging[1] }}
-            isAdmin={canDelete}
-            onClose={() => setMerging(null)}
-            onDone={async (done, preview) => {
-              setMerging(null);
-              setSelecting(false);
-              setPicked(new Set());
-              setNotice({ text: mergedWords(done, preview), errors: [] });
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              await refresh();
-            }}
-          />
-        </div>
-      )}
-
       {active && (
         <div className="enq-modal" role="dialog" aria-modal="true" onClick={closeLead}>
           <div className="enq-modalbox" onClick={(e) => e.stopPropagation()}>
@@ -620,6 +576,52 @@ export function EnquiriesCrm({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      </div>
+
+      {selecting && (
+        <div className="enq-selbar">
+          <label className="enq-pickname">
+            <input type="checkbox" checked={allPicked} disabled={!selectable.length} onChange={pickAll} />
+            Select all ({selectable.length})
+          </label>
+          <span className="enq-selcount">{pickedIds.length} selected</span>
+          <button
+            type="button"
+            className="enq-btn enq-btn-danger"
+            disabled={!pickedIds.length}
+            onClick={() => setDeleting({ ids: pickedIds })}
+          >
+            Delete selected ({pickedIds.length})
+          </button>
+          <button
+            type="button"
+            className="enq-btn"
+            disabled={pickedIds.length !== 2}
+            title={pickedIds.length === 2 ? 'The same person twice: merge them into one' : 'Tick two people to merge'}
+            onClick={() => setMerging([pickedIds[0], pickedIds[1]])}
+          >
+            Merge 2 selected
+          </button>
+        </div>
+      )}
+      {merging && (
+        <div className="crm">
+          <MergeSheet
+            start={{ a: merging[0], b: merging[1] }}
+            isAdmin={canDelete}
+            onClose={() => setMerging(null)}
+            onDone={async (done, preview) => {
+              setMerging(null);
+              setSelecting(false);
+              setPicked(new Set());
+              setNotice({ text: mergedWords(done, preview), errors: [] });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              await refresh();
+            }}
+          />
         </div>
       )}
 
