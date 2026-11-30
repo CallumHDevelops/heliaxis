@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, nativeImage, nativeTheme, shell, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, nativeImage, nativeTheme, shell, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const store = require('./store');
@@ -45,6 +45,8 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   // The page paints its own solid background unless Mica is behind it.
   win.webContents.on('did-finish-load', () => (MICA || IS_MAC) && win.webContents.executeJavaScript("document.documentElement.classList.add('mica')").catch(() => {}));
+  // A window opened after an update was found still hears about it.
+  win.webContents.on('did-finish-load', () => updateStatus && send('update:status', updateStatus));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // Esc hides, Ctrl+N starts a new chat (also handled in the page for focus cases).
   win.webContents.on('before-input-event', (e, input) => {
@@ -120,18 +122,25 @@ function applyStartup(on) {
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] });
 }
 
-function buildTray() {
-  tray = new Tray(icon());
-  tray.setToolTip('Metis');
-  const menu = Menu.buildFromTemplate([
+/** The tray menu. When an update has downloaded it leads with "Restart to update", so it is never missed. */
+function trayMenu() {
+  return Menu.buildFromTemplate([
+    ...(pending ? [{ label: `Restart to update Metis (${pending.version})`, click: () => installNow(false) }, { type: 'separator' }] : []),
     { label: 'Open Heliaxis', click: showHap },
     { label: 'Ask Metis (quick)', click: showWindow },
     { label: 'New chat', click: () => { showWindow(); send('app:new-chat'); } },
     { label: 'Settings', click: () => { showWindow(); send('app:open-settings'); } },
     { type: 'separator' },
+    { label: `Metis ${app.getVersion()}`, enabled: false },
+    { label: 'Check for updates', click: () => checkNow().catch(() => {}) },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } },
   ]);
-  tray.setContextMenu(menu);
+}
+
+function buildTray() {
+  tray = new Tray(icon());
+  tray.setToolTip('Metis');
+  tray.setContextMenu(trayMenu());
   tray.on('click', showHap);
 }
 
@@ -216,7 +225,15 @@ app.whenReady().then(() => {
   registerHotkey();
   applyStartup(store.readSettings().startWithWindows);
   // Opening the app opens the whole of HAP; the hotkey and the tray bring up Metis's quick-ask bar.
-  if (!process.argv.includes('--hidden')) showHap();
+  // After an update the installer starts Metis again with --updated: it comes back on screen only if the person asked for the
+  // restart (a marker file says so); a quiet overnight install must not pop a window up.
+  let showAfterUpdate = true;
+  if (process.argv.includes('--updated')) {
+    showAfterUpdate = fs.existsSync(showMarker());
+    fs.rmSync(showMarker(), { force: true });
+    ulog('started after an update, version', app.getVersion());
+  }
+  if (!process.argv.includes('--hidden') && showAfterUpdate) showHap();
   win.webContents.once('did-finish-load', () => {
     if (hotkeyProblem) dialog.showErrorBox('Metis shortcut', hotkeyProblem);
   });
@@ -235,39 +252,112 @@ const semverLess = (a, b) => {
   return false;
 };
 let updater = null;
-async function setupUpdater() {
-  if (!app.isPackaged) return;
+/** Set once an update has downloaded: { version, at }. */
+let pending = null;
+/** The last thing the windows should be told ({ state, version }), so a window opened later still shows it. */
+let updateStatus = null;
+
+/** A plain log of every check and what came of it, in the app's data folder (update.log): a failed update is never silent. */
+const logPath = () => path.join(app.getPath('userData'), 'update.log');
+function ulog(...parts) {
+  try {
+    fs.appendFileSync(logPath(), `${new Date().toISOString()} ${parts.join(' ')}\n`);
+  } catch {
+    /* logging must never get in the way */
+  }
+}
+const showMarker = () => path.join(app.getPath('userData'), 'show-after-update');
+
+function setStatus(s) {
+  updateStatus = s;
+  send('update:status', s);
+  if (tray) tray.setContextMenu(trayMenu());
+}
+
+/** Restart into the new version. Someone who pressed the button gets Metis back on screen; an idle install returns hidden. */
+function installNow(hidden) {
+  if (!updater || !pending) return;
+  ulog('installing', pending.version, hidden ? '(idle, hidden)' : '(asked for)');
+  quitting = true;
+  try {
+    if (hidden) fs.rmSync(showMarker(), { force: true });
+    else fs.writeFileSync(showMarker(), '1');
+  } catch {
+    /* the marker only decides whether a window opens afterwards */
+  }
+  updater.quitAndInstall(true, true); // silent, and start again afterwards
+}
+
+function wireUpdater() {
+  if (updater) return;
+  ({ autoUpdater: updater } = require('electron-updater'));
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.logger = { info: (m) => ulog('info', m), warn: (m) => ulog('warn', m), error: (m) => ulog('error', m), debug: () => {} };
+  updater.on('update-available', (i) => {
+    ulog('update available', i.version);
+    setStatus({ state: 'downloading', version: i.version });
+  });
+  updater.on('update-not-available', () => ulog('up to date'));
+  updater.on('update-downloaded', (i) => {
+    ulog('update downloaded', i.version);
+    pending = { version: i.version, at: Date.now() };
+    setStatus({ state: 'ready', version: i.version });
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: 'Metis update ready', body: `Version ${i.version} is ready. Click to restart and update.`, icon: icon() });
+      n.on('click', () => installNow(false));
+      n.show();
+    }
+  });
+  updater.on('error', (e) => ulog('error', e && e.message ? e.message : String(e))); // a failed check is quiet: the next one tries again
+}
+
+/**
+ * Ask HAP where updates are, then check them. Resolves with what was found, so "Check for updates" can say so.
+ * Never throws: offline or a bad feed just means "try again later".
+ */
+async function checkNow() {
+  const current = app.getVersion();
+  if (!app.isPackaged) return { state: 'dev', current };
   let info;
   try {
     info = await api.updateInfo();
-  } catch {
-    return; // offline: try again at the next check
+  } catch (e) {
+    ulog('could not reach HAP for the update address:', e && e.message);
+    return { state: 'offline', current };
   }
-  if (info.minVersion && semverLess(app.getVersion(), info.minVersion)) send('update:status', { state: 'required', version: info.minVersion });
-  if (!info.url) return;
+  if (info.minVersion && semverLess(current, info.minVersion)) setStatus({ state: 'required', version: info.minVersion });
+  if (!info.url) {
+    ulog('no update address set in HAP');
+    return { state: 'not-set-up', current };
+  }
   try {
-    if (!updater) {
-      ({ autoUpdater: updater } = require('electron-updater'));
-      updater.autoDownload = true;
-      updater.autoInstallOnAppQuit = true;
-      updater.on('update-available', (i) => send('update:status', { state: 'downloading', version: i.version }));
-      updater.on('update-downloaded', (i) => send('update:status', { state: 'ready', version: i.version }));
-      updater.on('error', () => {}); // a failed check is quiet: the next one tries again
-    }
+    wireUpdater();
     updater.setFeedURL({ provider: 'generic', url: info.url });
-    await updater.checkForUpdates();
-  } catch {
-    /* quiet */
+    ulog('checking', info.url, 'from', current);
+    const r = await updater.checkForUpdates();
+    const latest = r && r.updateInfo && r.updateInfo.version;
+    if (pending) return { state: 'ready', current, latest: pending.version };
+    return latest && semverLess(current, latest) ? { state: 'downloading', current, latest } : { state: 'up-to-date', current, latest: latest || current };
+  } catch (e) {
+    ulog('check failed:', e && e.message);
+    return { state: 'error', current, message: e && e.message ? e.message : 'The check failed' };
   }
 }
-ipcMain.handle('update:install', () => {
-  quitting = true;
-  if (updater) updater.quitAndInstall();
-});
+
+ipcMain.handle('update:install', () => installNow(false));
+ipcMain.handle('update:check', () => checkNow());
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged, update: updateStatus }));
 
 app.whenReady().then(() => {
-  setTimeout(setupUpdater, 30_000);
-  setInterval(setupUpdater, 4 * 3600_000);
+  setTimeout(checkNow, 30_000);
+  setInterval(checkNow, 4 * 3600_000);
+  // A tray app can run for weeks without anyone quitting it. An update that has waited an hour, with nothing on screen, is
+  // installed quietly (and Metis comes back hidden), so updates reach people without them having to do anything.
+  setInterval(() => {
+    const onScreen = (w) => w && !w.isDestroyed() && w.isVisible();
+    if (pending && Date.now() - pending.at > 3600_000 && !onScreen(win) && !onScreen(hapWin)) installNow(true);
+  }, 10 * 60_000);
 });
 
 app.on('before-quit', () => (quitting = true));

@@ -4,12 +4,20 @@ import Anthropic from '@anthropic-ai/sdk';
 import { TOOLS, runTool, type Actor, type AssistantAction } from './tools';
 
 /**
- * Metis, the CRM assistant: a manual tool loop over the CRM tools. Runs on Claude Opus 5.5 with
+ * Metis, the CRM assistant: a manual tool loop over the CRM tools. Runs on Claude Sonnet 5.5 (METIS_CHAT_MODEL) with
  * server-side refusal fallbacks ("default"), so a false-positive decline is retried on
  * Anthropic's recommended fallback model instead of failing.
  */
 
+/** The model HAP uses for reading documents and photos (the EIC manual, handover papers, site photos): unchanged. */
 export const ASSISTANT_MODEL = 'claude-opus-5-5';
+
+/**
+ * The model Metis chats on. Sonnet 5.5: quicker to answer and about half the price of Opus, which is plenty for everyday
+ * chat and tool use. Set METIS_MODEL in Vercel (for example to claude-opus-5-5) to change it without a code change.
+ */
+const CHAT_MODEL_OK = /^claude-[a-z0-9.-]{3,60}$/;
+export const METIS_CHAT_MODEL = CHAT_MODEL_OK.test(process.env.METIS_MODEL ?? '') ? (process.env.METIS_MODEL as string) : 'claude-sonnet-5-5';
 const MAX_TURNS = 12;
 
 /**
@@ -126,14 +134,14 @@ export async function runAssistant(history: Msg[], text: string, me: Actor, opts
   // Prompt caching makes every request cheaper and quicker to start. If the API ever refuses the cache fields, carry on
   // without them (for the rest of this conversation turn) rather than failing: Metis must always be able to answer.
   let useCache = true;
-  const ask = (cache: boolean) =>
+  // The same goes for the model's optional extras (thinking, effort, the refusal-fallback beta): a different model may not
+  // take all of them, and Metis must still answer, so a refusal of those retries with just the essentials.
+  let lean = false;
+  const ask = (cache: boolean, bare: boolean) =>
     client.beta.messages.create({
-      model: ASSISTANT_MODEL,
+      model: METIS_CHAT_MODEL,
       max_tokens: 8000,
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'medium' },
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      ...(bare ? {} : { thinking: { type: 'adaptive' as const }, output_config: { effort: 'medium' as const }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }),
       system: cache ? system(me) : (system(me) as { text: string }[]).map((b) => ({ type: 'text' as const, text: b.text })),
       tools: TOOLS.map((t) => (STRICT_TOOLS.has(t.name) ? { ...t, strict: true } : t)) as Anthropic.Beta.BetaTool[],
       messages: cache ? withCacheMark(messages) : messages,
@@ -142,11 +150,16 @@ export async function runAssistant(history: Msg[], text: string, me: Actor, opts
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     let res: Awaited<ReturnType<typeof ask>>;
     try {
-      res = await ask(useCache);
+      res = await ask(useCache, lean);
     } catch (e) {
-      if (!useCache || !/cache_control|cache control/i.test(e instanceof Error ? e.message : '')) throw e;
-      useCache = false;
-      res = await ask(false);
+      const msg = e instanceof Error ? e.message : '';
+      if (useCache && /cache_control|cache control/i.test(msg)) {
+        useCache = false;
+        res = await ask(false, lean);
+      } else if (!lean && /thinking|effort|output_config|adaptive|fallback|beta/i.test(msg)) {
+        lean = true;
+        res = await ask(useCache, true);
+      } else throw e;
     }
 
     await recordAi('assistant', res.model, res.usage, opts.ref);

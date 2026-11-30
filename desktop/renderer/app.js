@@ -384,6 +384,28 @@
   });
   $('update-btn').addEventListener('click', () => window.metis.installUpdate());
 
+  // Settings: which version this is, and a way to check for an update right now.
+  const UPDATE_WORDS = {
+    'up-to-date': (r) => `You’re up to date (Metis ${r.current}).`,
+    downloading: (r) => `Metis ${r.latest} is available and downloading. You’ll get a notice when it’s ready.`,
+    ready: (r) => `Metis ${r.latest} is ready. Use “Restart to update” in the tray menu.`,
+    dev: () => 'This is a development copy, which doesn’t update itself.',
+    offline: () => 'Couldn’t reach HAP to check. Try again when you’re online.',
+    'not-set-up': () => 'Updates aren’t switched on in HAP yet.',
+    error: (r) => `The check failed: ${r.message}`,
+  };
+  window.metis.appInfo().then((i) => {
+    $('set-version').textContent = `Metis ${i.version}`;
+  });
+  $('check-update').addEventListener('click', async () => {
+    $('check-update').disabled = true;
+    $('update-result').textContent = 'Checking…';
+    const r = await window.metis.checkUpdate();
+    $('check-update').disabled = false;
+    const data = r.ok ? r.data : { state: 'error', message: r.error };
+    $('update-result').textContent = (UPDATE_WORDS[data.state] || UPDATE_WORDS.error)(data);
+  });
+
   window.metis.onExpired(() => {
     signedIn = false;
     finish();
