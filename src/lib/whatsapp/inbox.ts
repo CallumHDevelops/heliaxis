@@ -240,16 +240,18 @@ export async function handleInboundMessage(m: InboundMessage, profileName: strin
   if (callBack?.created) lines.push(`Call task added for ${callBack.when}.`);
   if (callReply) lines.push(`Reply to say you’ll call: “${callReply.text}” goes in ~${Math.max(1, Math.round(callReply.seconds / 60))} min — tap to check, edit or cancel.`);
   if (queued) lines.push(`Smart reply “${queued.rule}” sends in ~${Math.max(1, Math.round(queued.seconds / 60))} min — tap to check, edit or cancel.`);
+  // The queued automatic reply (smart reply or the call-back one) the notification can send now or cancel.
+  const autoOutboxId = (queued ?? callReply)?.outboxId;
   await notifyEnquiryTeam(created ? `New WhatsApp lead: ${who}` : `WhatsApp from ${who}`, lines.join('\n'), inboxHref(enquiry.id), {
     tag: chatTag(enquiry.id),
     ref: chatRef(enquiry.id),
-    ...((queued ?? callReply)?.outboxId
+    ...(autoOutboxId
       ? {
           actions: [
             { action: 'outbox-send', title: 'Send now' },
             { action: 'outbox-cancel', title: 'Cancel reply' },
           ],
-          data: { outboxId: (queued ?? callReply)!.outboxId },
+          data: { outboxId: autoOutboxId },
         }
       : {}),
   });
