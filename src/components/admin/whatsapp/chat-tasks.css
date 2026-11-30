@@ -66,10 +66,9 @@
 }
 .wa-addtask__menu button,
 .wa-msgmenu button {
-  display: grid;
-  grid-template-columns: 1.4rem 1fr;
-  column-gap: 8px;
+  display: flex;
   align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 9px 10px;
   border: 0;
@@ -243,3 +242,21 @@
   font-style: italic;
 }
 .wa-msgmenu button svg { flex: none; vertical-align: -3px; }
+
+/* A task already set from this message: a small chip under it, to the job. */
+.wa-taskset {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-decoration: none;
+  max-width: 100%;
+}
+.wa-taskset:hover { background: rgb(var(--accent-rgb) / 0.28); }
+.wa-taskset.is-done { opacity: 0.65; text-decoration: line-through; }

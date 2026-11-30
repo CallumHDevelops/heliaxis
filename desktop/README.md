@@ -10,6 +10,12 @@ here, and Electron has an NSIS installer, auto-update, global hotkey and tray bu
 
 ## What it does
 
+**From 0.2.0 the app is the whole of HAP.** It opens heliaxis.co.uk/admin in its own window (sign in once; it stays signed in), with
+everything the website has: CRM, WhatsApp, diary, quotes, documents, and the floating Metis button. Links to other sites open in
+your browser. Alt+Left / Alt+Right go back and forward (Cmd+[ and Cmd+] on a Mac), F5 or Ctrl/Cmd+R reloads, Ctrl/Cmd +/- zooms.
+Not in the desktop window: web push notifications (use the Android app or the browser for those) and voice dictation in Metis
+(typing works). Metis's quick-ask bar below is still here, on its shortcut and in the tray.
+
 - `Ctrl+Shift+H` shows or hides Metis (change it in Settings; if Windows will not register it, a banner and a dialog say so).
 - Tray icon: Open, New chat, Settings, Quit. Optional start with Windows.
 - A quick-ask bar that grows into a full chat with a chats sidebar (new, rename, archive, search).

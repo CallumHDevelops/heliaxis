@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const store = require('./store');
 const api = require('./api');
+const { createHapWindow } = require('./hap-window');
 
 const MICA = process.platform === 'win32' && Number(process.getSystemVersion().split('.')[2]) >= 22621;
 /** Set only by automated tests, so they never launch a browser or a PDF reader on someone's computer. */
@@ -12,6 +13,8 @@ const COMPACT = { width: 640, height: 150 };
 const EXPANDED = { width: 980, height: 700 };
 
 let win = null;
+/** The whole of HAP, in its own window (src/hap-window.js). `win` is Metis's quick-ask window. */
+let hapWin = null;
 let tray = null;
 let quitting = false;
 let hotkeyProblem = null;
@@ -19,7 +22,7 @@ let hotkeyProblem = null;
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', () => showHap());
 }
 
 const IS_MAC = process.platform === 'darwin';
@@ -78,6 +81,13 @@ function openExternal(url) {
   }
 }
 
+function showHap() {
+  if (!hapWin || hapWin.isDestroyed()) hapWin = createHapWindow({ base: api.hapBase(), icon: icon(), openExternal, isQuitting: () => quitting, version: app.getVersion() });
+  if (hapWin.isMinimized()) hapWin.restore();
+  hapWin.show();
+  hapWin.focus();
+}
+
 function showWindow() {
   if (!win) return;
   if (win.isMinimized()) win.restore();
@@ -114,14 +124,15 @@ function buildTray() {
   tray = new Tray(icon());
   tray.setToolTip('Metis');
   const menu = Menu.buildFromTemplate([
-    { label: 'Open Metis', click: showWindow },
+    { label: 'Open Heliaxis', click: showHap },
+    { label: 'Ask Metis (quick)', click: showWindow },
     { label: 'New chat', click: () => { showWindow(); send('app:new-chat'); } },
     { label: 'Settings', click: () => { showWindow(); send('app:open-settings'); } },
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } },
   ]);
   tray.setContextMenu(menu);
-  tray.on('click', toggleWindow);
+  tray.on('click', showHap);
 }
 
 function applyTheme(theme) {
@@ -197,14 +208,15 @@ function ipc() {
 app.whenReady().then(() => {
   app.setAppUserModelId('uk.co.heliaxis.metis');
   // A Mac only gives Cmd+C, Cmd+V and friends to a window through an Edit menu.
-  if (IS_MAC) Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
+  if (IS_MAC) Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
   createWindow();
   buildTray();
   ipc();
   api.setOnExpired(() => send('auth:expired'));
   registerHotkey();
   applyStartup(store.readSettings().startWithWindows);
-  if (!process.argv.includes('--hidden')) win.once('ready-to-show', showWindow);
+  // Opening the app opens the whole of HAP; the hotkey and the tray bring up Metis's quick-ask bar.
+  if (!process.argv.includes('--hidden')) showHap();
   win.webContents.once('did-finish-load', () => {
     if (hotkeyProblem) dialog.showErrorBox('Metis shortcut', hotkeyProblem);
   });
@@ -261,7 +273,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => (quitting = true));
 app.on('will-quit', () => globalShortcut.unregisterAll());
 // Clicking the Dock icon brings Metis back (a Mac app stays running with no window open).
-app.on('activate', () => showWindow());
+app.on('activate', () => showHap());
 app.on('window-all-closed', () => {
   /* stay in the tray */
 });

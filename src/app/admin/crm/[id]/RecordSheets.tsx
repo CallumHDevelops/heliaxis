@@ -240,7 +240,7 @@ export function PhotoQuick({ id, initialCat, onDone, onClose }: { id: string; in
 }
 
 /** A task as saved, for whoever opened the sheet ("Task added for Esther, due today"). */
-export type SavedTask = { title: string; due_date: string | null; assignee_id: string | null };
+export type SavedTask = { id?: string; title: string; due_date: string | null; assignee_id: string | null };
 
 export function TaskEditor({
   id,
