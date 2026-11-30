@@ -31,6 +31,26 @@ async function readLayer(url: string, key: string, referer: string): Promise<Lay
   return { w: img.getWidth(), h: img.getHeight(), e0, n0, sx, sy: Math.abs(sy), zone: epsg - 32600, data: bands[0] };
 }
 
+type Rgb = { w: number; h: number; e0: number; n0: number; sx: number; sy: number; bands: ArrayLike<number>[] };
+
+/** The aerial picture as three colour bands, for the raw export. */
+async function readRgb(url: string, key: string, referer: string): Promise<Rgb | null> {
+  const r = await fetch(`${url}${url.includes('?') ? '&' : '?'}key=${key}`, { headers: { Referer: referer }, signal: AbortSignal.timeout(12000) }).catch(() => null);
+  if (!r || !r.ok) return null;
+  const img = await (await fromArrayBuffer(await r.arrayBuffer())).getImage();
+  const [e0, n0] = img.getOrigin();
+  const [sx, sy] = img.getResolution();
+  const bands = (await img.readRasters({ interleave: false })) as unknown as ArrayLike<number>[];
+  return bands.length >= 3 ? { w: img.getWidth(), h: img.getHeight(), e0, n0, sx, sy: Math.abs(sy), bands } : null;
+}
+const rgbAt = (l: Rgb, e: number, n: number): [number, number, number] => {
+  const col = Math.floor((e - l.e0) / l.sx);
+  const row = Math.floor((l.n0 - n) / l.sy);
+  if (col < 0 || row < 0 || col >= l.w || row >= l.h) return [0, 0, 0];
+  const k = row * l.w + col;
+  return [l.bands[0][k], l.bands[1][k], l.bands[2][k]];
+};
+
 const at = (l: Layer, e: number, n: number): number => {
   const col = Math.floor((e - l.e0) / l.sx);
   const row = Math.floor((l.n0 - n) / l.sy);
@@ -64,10 +84,15 @@ export type RoofAnalysis = {
   /** Yearly sun per kW (shade included) averaged over the panels laid. */
   fluxMean: number | null;
   /** What the analysis saw, for the ?debug view: each face found and how many panels it took. */
+  /** The grid itself, for working on the analysis away from the site (previews only, with ?debug=raw): heights in cm (Int16), the
+   * building cells (Uint8), yearly sun (Uint16) and the picture's colour (RGB, 3 bytes a cell), each base64, row by row from the north-west. */
+  raw?: { n: number; cell: number; z: string; ok: string; flux: string; rgb: string | null };
   info: { imageryQuality?: string; okCells: number; faces: { bearing: number; pitch: number; areaM2: number; cells: number; panels: number; usable: boolean; fluxMedian: number | null; centre: { x: number; y: number }; /** The face seen from above in its own frame, 40 cm squares: # on the face and sunny enough, ~ on the face but too shaded for panels, . not on it (only with ?debug, for the biggest usable face). */ plan?: string[] }[] };
 };
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
+
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -81,9 +106,9 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const r = await fetch(u, { headers: { Referer: referer }, signal: AbortSignal.timeout(10000) }).catch(() => null);
     if (!r) return { ok: false, why: 'data layers did not answer' };
     if (!r.ok) return { ok: false, why: `data layers returned ${r.status}: ${(await r.text().catch(() => '')).replace(/key=[A-Za-z0-9_-]+/g, 'key=…').replace(/AIza[0-9A-Za-z_-]{20,}/g, '…').slice(0, 200)}` };
-    const d = (await r.json()) as { dsmUrl?: string; maskUrl?: string; annualFluxUrl?: string; imageryQuality?: string };
+    const d = (await r.json()) as { dsmUrl?: string; maskUrl?: string; annualFluxUrl?: string; rgbUrl?: string; imageryQuality?: string };
     if (!d.dsmUrl) return { ok: false, why: 'data layers gave no height map' };
-    const [dsm, mask, flux] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null]);
+    const [dsm, mask, flux, rgb] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, opts.raw && d.rgbUrl ? readRgb(d.rgbUrl, key, referer) : null]);
     if (!dsm) return { ok: false, why: 'could not read the height map' };
 
     // Our grid: true north up, centred on the building, so every layer is sampled where it really is.
@@ -180,6 +205,26 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       }
       g.ok = keep;
     }
+    let raw: RoofAnalysis['raw'];
+    if (opts.raw) {
+      const zc = new Int16Array(n * n);
+      const fl = new Uint16Array(n * n);
+      const col = rgb ? new Uint8Array(n * n * 3) : null;
+      for (let k = 0; k < n * n; k++) {
+        zc[k] = Number.isFinite(g.z[k]) ? Math.max(-32000, Math.min(32000, Math.round(g.z[k] * 100))) : -32768;
+        fl[k] = Number.isFinite(g.flux[k]) ? Math.min(65535, Math.round(g.flux[k])) : 0;
+        if (col && rgb) {
+          const { x, y } = cellXY(g, k % n, (k - (k % n)) / n);
+          const e = c.e + x * Math.cos(gam) - y * Math.sin(gam);
+          const nn = c.n + x * Math.sin(gam) + y * Math.cos(gam);
+          const px = rgbAt(rgb, e, nn);
+          col[k * 3] = px[0];
+          col[k * 3 + 1] = px[1];
+          col[k * 3 + 2] = px[2];
+        }
+      }
+      raw = { n, cell: CELL_M, z: b64(zc), ok: b64(g.ok), flux: b64(fl), rgb: col ? b64(col) : null };
+    }
     const faces = detectFaces(g);
     if (!faces.length) return { ok: false, why: 'no roof faces found in the height map' };
     const placed = packFaces(g, faces, { panelW: PANEL_W, panelH: PANEL_H, clearance: 0.4, gap: 0.02 });
@@ -248,6 +293,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
           }),
         },
         fluxMean: flat.length ? flat.reduce((a, p) => a + p.flux, 0) / flat.length : null,
+        ...(raw ? { raw } : {}),
       },
     };
   } catch (e) {
