@@ -3,7 +3,8 @@ import { fromArrayBuffer } from 'geotiff';
 import { convergence, toUtm } from './utm';
 import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid } from './planes';
 import { inside, type LngLat } from './overlay';
-import type { MapPanel } from './roof';
+import { usableAspect, type MapObject, type MapPanel, type MapPlane } from './roof';
+import { buildRoofModel } from './roof-model';
 
 /**
  * The roof from Google's height maps (Solar API "data layers"): a height map of the area at 25 cm, a mask of buildings and the
@@ -74,6 +75,10 @@ const heightAt = (l: Layer, e: number, n: number): number => {
 export type RoofAnalysis = {
   panels: MapPanel[];
   faces: LngLat[][];
+  planes: MapPlane[];
+  objects: MapObject[];
+  eaveM: number | null;
+  storeys: number | null;
   main: { bearing: number; pitch: number; areaM2: number } | null;
   /** The building outline moved (up to 2 m) to sit on the building in the picture, or null when none was given. */
   outline: LngLat[] | null;
@@ -108,7 +113,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     if (!r.ok) return { ok: false, why: `data layers returned ${r.status}: ${(await r.text().catch(() => '')).replace(/key=[A-Za-z0-9_-]+/g, 'key=…').replace(/AIza[0-9A-Za-z_-]{20,}/g, '…').slice(0, 200)}` };
     const d = (await r.json()) as { dsmUrl?: string; maskUrl?: string; annualFluxUrl?: string; rgbUrl?: string; imageryQuality?: string };
     if (!d.dsmUrl) return { ok: false, why: 'data layers gave no height map' };
-    const [dsm, mask, flux, rgb] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, opts.raw && d.rgbUrl ? readRgb(d.rgbUrl, key, referer) : null]);
+    const [dsm, mask, flux, rgb] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, d.rgbUrl ? readRgb(d.rgbUrl, key, referer).catch(() => null) : null]);
     if (!dsm) return { ok: false, why: 'could not read the height map' };
 
     // Our grid: true north up, centred on the building, so every layer is sampled where it really is.
@@ -205,39 +210,55 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       }
       g.ok = keep;
     }
+    // The picture's colour on our grid: skylights and panels already fitted are flush with the roof, so only the picture shows them.
+    let col: Uint8Array | null = null;
+    if (rgb) {
+      col = new Uint8Array(n * n * 3);
+      for (let k = 0; k < n * n; k++) {
+        const { x, y } = cellXY(g, k % n, (k - (k % n)) / n);
+        const e = c.e + x * Math.cos(gam) - y * Math.sin(gam);
+        const nn = c.n + x * Math.sin(gam) + y * Math.cos(gam);
+        const px = rgbAt(rgb, e, nn);
+        col[k * 3] = px[0];
+        col[k * 3 + 1] = px[1];
+        col[k * 3 + 2] = px[2];
+      }
+    }
     let raw: RoofAnalysis['raw'];
     if (opts.raw) {
       const zc = new Int16Array(n * n);
       const fl = new Uint16Array(n * n);
-      const col = rgb ? new Uint8Array(n * n * 3) : null;
       for (let k = 0; k < n * n; k++) {
         zc[k] = Number.isFinite(g.z[k]) ? Math.max(-32000, Math.min(32000, Math.round(g.z[k] * 100))) : -32768;
         fl[k] = Number.isFinite(g.flux[k]) ? Math.min(65535, Math.round(g.flux[k])) : 0;
-        if (col && rgb) {
-          const { x, y } = cellXY(g, k % n, (k - (k % n)) / n);
-          const e = c.e + x * Math.cos(gam) - y * Math.sin(gam);
-          const nn = c.n + x * Math.sin(gam) + y * Math.cos(gam);
-          const px = rgbAt(rgb, e, nn);
-          col[k * 3] = px[0];
-          col[k * 3 + 1] = px[1];
-          col[k * 3 + 2] = px[2];
-        }
       }
       raw = { n, cell: CELL_M, z: b64(zc), ok: b64(g.ok), flux: b64(fl), rgb: col ? b64(col) : null };
     }
     const faces = detectFaces(g);
     if (!faces.length) return { ok: false, why: 'no roof faces found in the height map' };
-    const placed = packFaces(g, faces, { panelW: PANEL_W, panelH: PANEL_H, clearance: 0.4, gap: 0.02 });
+    // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
+    const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
+    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW: PANEL_W, panelH: PANEL_H, clearance: 0.4, gap: 0.02 });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
+    const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
+    const planes: MapPlane[] = model.planes
+      .filter((p) => p.areaM2 >= 3)
+      .map((p) => {
+        const f = faces.find((x) => x.id === p.id)!;
+        return { outer: ring(p.outer), holes: p.holes.map(ring), pitch: p.pitch, bearing: p.bearing, areaM2: p.areaM2, panels: placed.filter((x) => x.face === p.id).length, usable: isUsable(f) };
+      })
+      .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
+    const objects: MapObject[] = model.objects.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM }));
     // For ?debug: the biggest usable face drawn square-on in its own frame (rows run along the eaves), so holes and edges show.
-    const planFace = faces.filter((f) => f.bearing >= 80 && f.bearing <= 280 && f.pitch >= 3 && f.pitch <= 65).reduce<(typeof faces)[number] | null>((a, b) => (!a || b.areaM2 > a.areaM2 ? b : a), null);
+    const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
+    const planFace = faces.filter(isUsable).reduce<(typeof faces)[number] | null>((a, b) => (!a || b.areaM2 > a.areaM2 ? b : a), null);
     const planOf = (f: (typeof faces)[number]) => {
       const bt = (f.bearing * Math.PI) / 180;
       const d = { x: Math.sin(bt), y: Math.cos(bt) };
       const a = { x: Math.cos(bt), y: -Math.sin(bt) };
       const on = new Set(f.cells);
       // The same cut-off the packing uses: 70% of the sunniest tenth of the usable faces' cells.
-      const all = faces.filter((x) => x.bearing >= 80 && x.bearing <= 280 && x.pitch >= 3 && x.pitch <= 65).flatMap((x) => x.cells.map((k) => g.flux[k]).filter((v) => Number.isFinite(v) && v > 0)).sort((p, q) => p - q);
+      const all = faces.filter(isUsable).flatMap((x) => x.cells.map((k) => g.flux[k]).filter((v) => Number.isFinite(v) && v > 0)).sort((p, q) => p - q);
       const minF = (all.length ? all[Math.floor(all.length * 0.9)] : 0) * 0.7;
       const us: number[] = [];
       const vs: number[] = [];
@@ -260,7 +281,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       }
       return rows;
     };
-    const usable = faces.filter((f) => f.bearing >= 80 && f.bearing <= 280);
+    const usable = faces.filter(isUsable);
     const mainFace = (usable.length ? usable : faces).reduce((a, b) => (b.areaM2 > a.areaM2 ? b : a));
     const flat = placed.filter((p) => p.flux > 0);
     return {
@@ -268,6 +289,10 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       roof: {
         panels: placed.slice(0, 120).map((p) => ({ ...toLL(p.x, p.y), o: p.o, az: p.az, pt: p.pt })),
         faces: faces.filter((f) => f.areaM2 >= 4).map((f) => hull(g, f.cells).map((h) => toLL(h.x, h.y))),
+        planes,
+        objects,
+        eaveM: model.eaveM,
+        storeys: model.storeys,
         outline: poly,
         shift,
         main: { bearing: Math.round(mainFace.bearing), pitch: Math.round(mainFace.pitch), areaM2: Math.round(mainFace.areaM2) },
@@ -285,7 +310,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
               areaM2: Math.round(f.areaM2),
               cells: f.cells.length,
               panels: placed.filter((p) => p.face === f.id).length,
-              usable: f.bearing >= 80 && f.bearing <= 280 && f.pitch >= 3 && f.pitch <= 65,
+              usable: isUsable(f),
               fluxMedian: fl.length ? Math.round(fl[Math.floor(fl.length / 2)]) : null,
               centre: { x: Math.round((xy.reduce((a, p) => a + p.x, 0) / xy.length) * 10) / 10, y: Math.round((xy.reduce((a, p) => a + p.y, 0) / xy.length) * 10) / 10 },
               ...(f === planFace ? { plan: planOf(f) } : {}),

@@ -267,7 +267,7 @@ const SAMPLE = 6;
  */
 export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
   const { n, cell } = g;
-  const usable = faces.filter((f) => usableAspect(f.bearing) && f.pitch >= 3 && f.pitch <= 65);
+  const usable = faces.filter((f) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65);
   const label = new Int32Array(n * n).fill(-1);
   for (const f of faces) for (const k of f.cells) label[k] = f.id;
   const fluxes: number[] = [];

@@ -130,6 +130,23 @@ body:has(.v5){overflow-x:clip}
 .v5-method b{display:block;font-family:var(--display);font-weight:800;margin:2px 0 4px}
 .v5-method span{font-size:.86rem;color:var(--muted)}
 
+.v5-planes{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-top:34px}
+.v5-plane{position:relative;display:grid;gap:8px;padding:16px 16px 14px 20px;background:var(--card);border:1px solid var(--line);overflow:hidden}
+.v5-plane::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--muted-d)}
+.v5-plane.used::before{background:var(--solar)}
+.v5-plane__id{display:flex;align-items:center;gap:10px}
+.v5-plane__id i{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--solar);font-family:var(--mono);font-style:normal;font-size:.8rem}
+.v5-plane__id b{font-family:var(--display);font-weight:800;font-size:1.05rem}
+.v5-plane dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:.88rem}
+.v5-plane dt{color:var(--muted)}.v5-plane dd{margin:0;font-weight:600}
+.v5-plane__use{font-size:.88rem;font-weight:700;color:var(--muted)}
+.v5-plane.used .v5-plane__use{color:var(--ok)}
+.v5-objs{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.v5-objs span{display:inline-flex;align-items:baseline;gap:4px;padding:8px 12px;background:var(--card);border:1px dashed #e0583a;font-size:.88rem}
+.v5-objs .v5-objs__h{border-style:solid;border-color:var(--line)}
+.v5-stage .est-obj{animation:v5-fadein .6s ease both}
+@keyframes v5-fadein{from{opacity:0}to{opacity:1}}
+
 /* 5. The working */
 .v5-work{padding-top:70px}
 .v5-workgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:30px 0 14px}

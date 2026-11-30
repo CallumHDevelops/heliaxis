@@ -13,7 +13,7 @@ import { BrandIcon } from '@/app/admin/crm/CrmUi';
 import { SurveyModal } from './SurveyModal';
 import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, type QuoteDone } from './QuoteParts';
 import { SchemeBadge } from './SchemeBadge';
-import { SolarMap, type RoofHit } from './RoofMap';
+import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
 const gbpRound = (n: number, step = 50) => gbp(Math.round(n / step) * step);
@@ -273,7 +273,9 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const billCut = r.billNow > 0 ? Math.max(0, Math.min(100, Math.round((1 - r.billAfter / r.billNow) * 100))) : 0;
   const placeLine = roofHit ? roofHit.address : [town, postcode].filter(Boolean).join(' · ');
   const map = roofHit?.map ?? null;
-  const hasPlanes = !!map?.faces?.length;
+  const hasPlanes = !!(map?.planes?.length || map?.faces?.length);
+  const roofPlanes = map?.planes ?? [];
+  const roofObjects = map?.objects ?? [];
   const choices = systemChoices(inputs, settings);
   const shown = displayOrder(choices);
   const chosen = chosenKey(inputs, r, choices);
@@ -549,9 +551,46 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
               <Spark /> Your roof, measured
             </span>
             <h2 id="v5-roof" className="v5-rv">
-              {roofHit.roof.segments > 1 ? `We found ${roofHit.roof.segments} roof planes.` : 'We measured your roof.'}
+              {roofPlanes.length > 1 ? `We found ${roofPlanes.length} roof planes.` : roofHit.roof.segments > 1 ? `We found ${roofHit.roof.segments} roof planes.` : 'We measured your roof.'}
             </h2>
-            <p className="v5-lead v5-rv">From aerial height data and satellite pictures we work out each plane’s pitch, direction and size, keep panels clear of the edges and anything standing off the roof, and leave shaded spots empty.</p>
+            <p className="v5-lead v5-rv">From aerial height data and satellite pictures we work out each plane’s pitch, direction and size, find anything on the roof, keep panels clear of the edges and of every object, and leave shaded spots empty.</p>
+            {roofPlanes.length > 0 && (
+              <div className="v5-planes">
+                {roofPlanes.map((p, i) => (
+                  <div key={i} className={`v5-plane v5-rv${p.panels > 0 ? ' used' : ''}`} style={{ transitionDelay: `${i * 80}ms` }}>
+                    <div className="v5-plane__id">
+                      <i>{planeLetter(i)}</i>
+                      <b>Faces {compassWord(p.bearing)}</b>
+                    </div>
+                    <dl>
+                      <dt>Pitch</dt>
+                      <dd>{p.pitch}°</dd>
+                      <dt>Direction</dt>
+                      <dd>{p.bearing}°</dd>
+                      <dt>Area</dt>
+                      <dd>{p.areaM2} m²</dd>
+                    </dl>
+                    <span className="v5-plane__use">{p.panels > 0 ? `${p.panels} panel${p.panels === 1 ? '' : 's'} fit here` : p.usable ? 'Usable, not needed for this size' : p.pitch < 10 ? 'Flat roof: not used here' : 'Not used: too little sun'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {(roofObjects.length > 0 || map?.storeys) && (
+              <div className="v5-objs v5-rv">
+                {roofObjects.map((o, i) => (
+                  <span key={i}>
+                    <b>{OBJECT_NAMES[o.kind] ?? o.kind}</b>
+                    {o.heightM > 0 ? ` · stands ${o.heightM.toFixed(1)} m proud` : ''} · kept clear
+                  </span>
+                ))}
+                {map?.storeys ? (
+                  <span className="v5-objs__h">
+                    <b>{map.storeys === 1 ? 'Single storey' : `${map.storeys} storeys`}</b>
+                    {map.eaveM ? ` · eaves about ${map.eaveM.toFixed(1)} m up` : ''}
+                  </span>
+                ) : null}
+              </div>
+            )}
             <div className="v5-facts v5-rv">
               <div>
                 <span className="v5-k">Main plane faces</span>
