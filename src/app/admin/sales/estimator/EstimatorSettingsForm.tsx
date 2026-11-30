@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { FileButton } from '@/app/admin/crm/CrmUi';
 import { cleanSettings, DEFAULT_SETTINGS, priceFromBands, type EstimatorSettings, type NumKey, type Package } from '@/lib/estimator/calc';
 import { gridRouteFor, homePrice, type BatteryOption, type CostSettings, type Inverter } from '@/lib/estimator/pricing';
 
@@ -77,6 +78,26 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
   const [accreditations, setAccreditations] = useState(initial.accreditations);
   const [reviews, setReviews] = useState(initial.reviews);
   const [scheme, setScheme] = useState(initial.scheme);
+  const [solarImageUrl, setSolarImageUrl] = useState(initial.solarImageUrl);
+  // Which picture is uploading ('solar', a battery id or 'scheme'), and the last upload error.
+  const [uploading, setUploading] = useState('');
+  const [uploadErr, setUploadErr] = useState('');
+  async function upload(which: string, file: File, done: (url: string) => void) {
+    setUploading(which);
+    setUploadErr('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch('/api/crm/estimator-settings/image', { method: 'POST', body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.url) setUploadErr(d.error || 'That picture did not upload. Please try again.');
+      else done(String(d.url));
+    } catch {
+      setUploadErr('That picture did not upload. Check the connection and try again.');
+    } finally {
+      setUploading('');
+    }
+  }
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -94,6 +115,7 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
     accreditations,
     reviews,
     scheme,
+    solarImageUrl,
   });
   const cfg = cleanSettings(payload());
 
@@ -190,6 +212,37 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
             + Add an inverter
           </button>
         </div>
+      </section>
+
+      <section className="qb-card">
+        <b>System card pictures</b>
+        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
+          The picture at the top of each system card on the estimator: one for solar only and one for each battery (the battery cards show solar with that battery). A wide picture works best, about 3:2, on a plain background. JPG, PNG or WebP, up to 8 MB. Save the settings after uploading.
+        </p>
+        <div className="est-pics">
+          {[{ id: 'solar', label: 'Solar only', url: solarImageUrl, set: setSolarImageUrl }, ...batteries.map((b, i) => ({ id: b.id, label: b.name || `Battery ${i + 1}`, url: b.imageUrl ?? '', set: (u: string) => setBatteries(batteries.map((x, j) => (j === i ? { ...x, imageUrl: u } : x))) }))].map((p) => (
+            <div key={p.id} className="est-pic">
+              <div className="est-pic__img">
+                {p.url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={p.url} alt={`${p.label} system card`} />
+                ) : (
+                  <span className="crm-muted">No picture</span>
+                )}
+              </div>
+              <b>{p.label}</b>
+              <div className="est-pic__acts">
+                <FileButton label={uploading === p.id ? 'Uploading…' : p.url ? 'Replace picture' : 'Upload picture'} accept="image/jpeg,image/png,image/webp,image/avif" busy={uploading === p.id} disabled={!!uploading && uploading !== p.id} onFiles={([f]) => void upload(p.id, f, p.set)} />
+                {p.url && (
+                  <button type="button" className="crm-link" onClick={() => p.set('')}>
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+        {uploadErr && <p className="crm-small" role="alert">{uploadErr}</p>}
       </section>
 
       <section className="qb-card">
@@ -364,6 +417,9 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
           <div className="est-field">
             <label htmlFor="sc-l">Official logo file</label>
             <input id="sc-l" className="crm-input" value={scheme.logoUrl} onChange={(e) => setScheme({ ...scheme, logoUrl: e.target.value })} placeholder="https:// or /assets/…" />
+            <div>
+              <FileButton label={uploading === 'scheme' ? 'Uploading…' : 'Upload the logo'} accept="image/jpeg,image/png,image/webp,image/avif" busy={uploading === 'scheme'} disabled={!!uploading && uploading !== 'scheme'} onFiles={([f]) => void upload('scheme', f, (u) => setScheme({ ...scheme, logoUrl: u }))} />
+            </div>
           </div>
           <div className="est-field">
             <label htmlFor="sc-u">The scheme&rsquo;s official page (https://)</label>

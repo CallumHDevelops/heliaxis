@@ -117,3 +117,23 @@ describe('V4: the government scheme banner', () => {
     expect(cleanSettings({ scheme: { link: 'http://x.org' } }).scheme.link).toBe('');
   });
 });
+
+describe('V4: package pictures', () => {
+  it('keeps only https or /assets/ picture addresses', () => {
+    const s = cleanSettings({ solarImageUrl: 'https://x.supabase.co/storage/v1/object/public/cms-media/estimator/a.webp', batteries: [{ name: 'B', kwh: 5, imageUrl: 'javascript:x' }, { name: 'C', kwh: 8, imageUrl: '/assets/c.png' }] });
+    expect(s.solarImageUrl).toMatch(/^https:/);
+    expect(s.batteries[0].imageUrl).toBeUndefined();
+    expect(s.batteries[1].imageUrl).toBe('/assets/c.png');
+  });
+  it('each system card carries its own picture', () => {
+    const settings = cleanSettings({ solarImageUrl: '/assets/solar.png', batteries: [{ name: 'GoodWe 5 kWh battery', kwh: 5, cost: 1100, imageUrl: '/assets/b5.png' }] });
+    const list = systemChoices(base, settings);
+    expect(list[0].imageUrl).toBe('/assets/solar.png');
+    expect(list[1].imageUrl).toBe('/assets/b5.png');
+  });
+  it('the browser’s copy keeps the pictures but not the costs', () => {
+    const settings = publicSettings(cleanSettings({ batteries: [{ name: 'B', kwh: 5, cost: 1100, imageUrl: '/assets/b.png' }] }));
+    expect(settings.batteries[0].imageUrl).toBe('/assets/b.png');
+    expect(settings.batteries[0].cost).toBe(0);
+  });
+});

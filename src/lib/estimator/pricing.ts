@@ -43,7 +43,14 @@ export type Inverter = {
   active: boolean;
 };
 
-export type BatteryOption = { id: string; name: string; kwh: number; cost: number; active: boolean };
+/** imageUrl: the picture on this battery's system card (uploaded in the admin); empty: no picture. */
+export type BatteryOption = { id: string; name: string; kwh: number; cost: number; active: boolean; imageUrl?: string };
+
+/** A picture address the website may show: our own storage or any https address, or a file in the site's /assets/ folder. Anything else: empty. */
+export function cleanImageUrl(v: unknown): string {
+  const s = String(v ?? '').trim().slice(0, 500);
+  return /^https:\/\/[^\s"'<>]+$/.test(s) || /^\/assets\/[\w./-]+$/.test(s) ? s : '';
+}
 
 export type PriceRow = { low: number; mid: number; high: number; inverter: string; acKw: number; capped: boolean };
 /** Ready-made prices for the browser: rows by "phase:batteryKwh", indexed by panel count; the largest array each supply takes. */
@@ -133,7 +140,8 @@ export function cleanBatteries(v: unknown): BatteryOption[] {
     const name = txt(o.name, 80);
     const kwh = clamp(o.kwh, 1, 100, 0);
     if (!name || !kwh) continue;
-    out.push({ id: txt(o.id, 30).replace(/[^\w-]/g, '') || `bat${out.length + 1}`, name, kwh, cost: clamp(o.cost, 0, 100000, 0), active: o.active !== false });
+    const imageUrl = cleanImageUrl(o.imageUrl);
+    out.push({ id: txt(o.id, 30).replace(/[^\w-]/g, '') || `bat${out.length + 1}`, name, kwh, cost: clamp(o.cost, 0, 100000, 0), active: o.active !== false, ...(imageUrl ? { imageUrl } : {}) });
   }
   return out.length ? out : DEFAULT_BATTERIES.map((x) => ({ ...x }));
 }

@@ -15,6 +15,8 @@ export type SystemChoice = {
   /** The battery's own name from the admin, or null with no battery. */
   batteryName: string | null;
   e: Estimate;
+  /** The card's picture from the admin, or null. */
+  imageUrl: string | null;
   /** Ours to suggest: the most saved over 25 years. Only ever set when there is more than one choice. */
   pick: boolean;
 };
@@ -23,10 +25,10 @@ export function systemChoices(inputs: Inputs, settings: EstimatorSettings): Syst
   if (inputs.who !== 'home') {
     const e = estimate(inputs, settings);
     const batteryName = e.batteryKwh ? `${e.batteryKwh} kWh battery` : null;
-    return [{ key: 'own', title: 'Your system', sub: batteryName ? 'Solar with a battery' : 'Solar panels and inverter', battery: e.batteryKwh > 0, kwh: e.batteryKwh, batteryName, e, pick: false }];
+    return [{ key: 'own', title: 'Your system', sub: batteryName ? 'Solar with a battery' : 'Solar panels and inverter', battery: e.batteryKwh > 0, kwh: e.batteryKwh, batteryName, e, imageUrl: settings.solarImageUrl || null, pick: false }];
   }
   const list: SystemChoice[] = [
-    { key: 'none', title: 'Solar only', sub: 'Panels and inverter', battery: false, kwh: 0, batteryName: null, e: estimate({ ...inputs, battery: false, batteryKwh: undefined }, settings), pick: false },
+    { key: 'none', title: 'Solar only', sub: 'Panels and inverter', battery: false, kwh: 0, batteryName: null, e: estimate({ ...inputs, battery: false, batteryKwh: undefined }, settings), imageUrl: settings.solarImageUrl || null, pick: false },
     ...settings.batteries
       .filter((b) => b.active)
       .map((b) => ({
@@ -37,6 +39,7 @@ export function systemChoices(inputs: Inputs, settings: EstimatorSettings): Syst
         kwh: b.kwh,
         batteryName: b.name,
         e: estimate({ ...inputs, battery: true, batteryKwh: b.kwh }, settings),
+        imageUrl: b.imageUrl || null,
         pick: false,
       })),
   ];

@@ -13,6 +13,7 @@ import {
   buildPriceTable,
   chooseInverter,
   cleanBatteries,
+  cleanImageUrl,
   cleanCosts,
   cleanInverters,
   DEFAULT_BATTERIES,
@@ -114,6 +115,8 @@ export type EstimatorSettings = {
   finance: Finance;
   /** The panel named on the system cards ("Aiko Neostar 450 W"); empty: the cards just say the wattage. */
   panelModel: string;
+  /** The picture on the solar-only card (each battery has its own); empty: no picture. */
+  solarImageUrl: string;
   accreditations: Accreditation[];
   reviews: Reviews;
   scheme: Scheme;
@@ -156,6 +159,7 @@ export const DEFAULT_SETTINGS: EstimatorSettings = {
   award: { on: false, title: '', wording: '', link: '', imageUrl: '' },
   finance: { askOn: false, figuresOn: false, aprPct: 0, termYears: 10, link: '' },
   panelModel: '',
+  solarImageUrl: '',
   // NAPIT and MCS numbers as on Heliaxis's own documents (src/lib/subcontractors/agreement.ts); the rest stay hidden until filled in.
   accreditations: [
     { name: 'MCS', number: 'NAP-82308', url: 'https://mcscertified.com' },
@@ -190,13 +194,12 @@ export function cleanScheme(v: unknown): Scheme {
   if (!v || typeof v !== 'object') return DEFAULT_SETTINGS.scheme;
   const o = v as Record<string, unknown>;
   const wording = txt(o.wording, 300);
-  const logo = txt(o.logoUrl, 300);
   return {
     on: o.on === true && !!wording,
     name: txt(o.name, 80),
     wording,
     // The official file: hosted (https) or put in the site's own assets folder.
-    logoUrl: /^https:\/\//.test(logo) || /^\/assets\/[\w./-]+$/.test(logo) ? logo : '',
+    logoUrl: cleanImageUrl(o.logoUrl),
     link: httpsOr(o.link, 300),
   };
 }
@@ -305,6 +308,7 @@ export function cleanSettings(v: unknown): EstimatorSettings {
     // The award stays off until its wording is filled in.
     award: { on: bool(aw.on, false) && !!txt(aw.wording, 400), title: txt(aw.title, 100), wording: txt(aw.wording, 400), link: txt(aw.link, 300), imageUrl: txt(aw.imageUrl, 300) },
     panelModel: txt(o.panelModel, 80),
+    solarImageUrl: cleanImageUrl(o.solarImageUrl),
     accreditations: cleanAccreditations(o.accreditations),
     reviews: cleanReviews(o.reviews),
     scheme: cleanScheme(o.scheme),

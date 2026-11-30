@@ -25,6 +25,10 @@ export function SystemCards({ choices, chosen, home, panelModel, panelWatts, onC
           const on = c.key === chosen;
           return (
             <article key={c.key} className={`est-v4-sys__card${on ? ' is-on' : ''}${c.pick ? ' is-pick' : ''}`} aria-current={on ? 'true' : undefined}>
+              {c.imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="est-v4-sys__img" src={c.imageUrl} alt={`${c.title}: what is fitted`} loading="lazy" />
+              )}
               <div className="est-v4-sys__tags">
                 {c.pick && <span className="est-v4-sys__pick">Our pick · most saved over 25 years</span>}
                 {on && !one && <span className="est-v4-sys__on">Showing</span>}
