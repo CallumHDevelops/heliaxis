@@ -9,7 +9,7 @@ import { InboxSplit } from './InboxSplit';
  */
 export default function InboxLayout({ children }: { children: ReactNode }) {
   return (
-    <AdminShell active="whatsapp" fluid>
+    <AdminShell active="whatsapp" flush>
       <InboxSplit list={<InboxList />}>{children}</InboxSplit>
     </AdminShell>
   );
