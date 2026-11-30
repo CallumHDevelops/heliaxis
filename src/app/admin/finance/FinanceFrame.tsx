@@ -60,11 +60,4 @@ export async function FinanceFrame({ tab, filters, children }: { tab: FinanceTab
   );
 }
 
-export function Unavailable({ what, needs }: { what: string; needs: string }) {
-  return (
-    <section className="fn-card" aria-label={what}>
-      <h2>{what}</h2>
-      <p className="fn-empty"><b>Not available yet.</b> {needs}</p>
-    </section>
-  );
-}
+export { Unavailable } from './parts';

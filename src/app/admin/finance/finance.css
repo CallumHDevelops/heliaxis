@@ -28,3 +28,53 @@
 .fn-bar { width: 30%; min-width: 5rem; }
 .fn-bar i { display: block; height: 0.6rem; border-radius: 3px; background: currentColor; opacity: 0.55; min-width: 2px; }
 @media (max-width: 640px) { .fn-bar { display: none; } .fn-table th:nth-child(2) { display: none; } }
+
+/* Tiles, freshness, charts (the Finance tabs) */
+a.fn-tile { text-decoration: none; color: inherit; }
+a.fn-tile:hover, a.fn-tile:focus-visible { border-color: currentColor; }
+a.fn-tile:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.fn-tile.is-red { border-color: #b3261e; }
+.fn-tile.is-red b::before { content: '⚠ '; font-size: 0.9rem; }
+.fn-tile.is-amber { border-color: #d99a00; }
+.fn-trend { font-style: normal; font-size: 0.75rem; font-weight: 600; }
+.fn-trend.is-up { color: #2e7d32; }
+.fn-trend.is-down { color: #b3261e; }
+.fn-fresh { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; font-size: 0.78rem; color: var(--muted); }
+.fn-fresh.is-stale { color: #a06a00; }
+.fn-refresh { display: inline-flex; align-items: center; gap: 0.5rem; }
+.fn-refresh small { color: #b3261e; }
+.fn-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 0.75rem; }
+.fn-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.fn-num { text-align: right; font-variant-numeric: tabular-nums; }
+.fn-over { color: #b3261e; font-weight: 600; }
+.fn-table tr.is-low td { background: rgba(179, 38, 30, 0.08); }
+.fn-chart { margin: 0; }
+.fn-chart svg { width: 100%; height: auto; display: block; }
+.fn-chart .grid { stroke: var(--border); stroke-width: 1; }
+.fn-chart .zero { stroke: var(--muted); stroke-width: 1; }
+.fn-chart .axis { fill: var(--muted); font-size: 10px; }
+.fn-chart .in { fill: #2e7d32; opacity: 0.75; }
+.fn-chart .out { fill: #b3261e; opacity: 0.7; }
+.fn-chart .close { stroke: currentColor; stroke-width: 2.2; }
+.fn-chart .scenario { stroke: #7a4fd6; stroke-width: 2; stroke-dasharray: 2 3; }
+.fn-chart .min { stroke: #b3261e; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.fn-chart .below { fill: #b3261e; stroke: #fff; stroke-width: 1.5; }
+.fn-chart figcaption { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.75rem; color: var(--muted); margin-top: 0.4rem; }
+.fn-chart figcaption i { display: inline-block; width: 0.8rem; height: 0.55rem; margin-right: 0.3rem; vertical-align: middle; }
+.k-in { background: #2e7d32; } .k-out { background: #b3261e; } .k-close { background: currentColor; height: 2px !important; } .k-min { border-top: 2px dashed #b3261e; height: 0 !important; } .k-scn { border-top: 2px dotted #7a4fd6; height: 0 !important; }
+.fn-asTable { margin-top: 0.5rem; font-size: 0.85rem; }
+.fn-asTable summary { cursor: pointer; color: var(--muted); }
+.fn-ageing { margin: 0; }
+.fn-ageing__bar { display: flex; height: 0.9rem; border-radius: 5px; overflow: hidden; background: var(--border); }
+.fn-ageing__bar i { display: block; height: 100%; }
+.fn-ageing ul { list-style: none; padding: 0; margin: 0.5rem 0 0; display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; font-size: 0.78rem; }
+.fn-ageing li i { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin-right: 0.3rem; vertical-align: middle; }
+.b-current { background: #2e7d32; } .b-d1_30 { background: #d99a00; } .b-d31_60 { background: #e0701a; } .b-d61_90 { background: #c8402a; } .b-d90plus { background: #7d1d14; }
+.fn-ageing li { background: none !important; }
+.fn-ageing li.b-current i { background: #2e7d32; } .fn-ageing li.b-d1_30 i { background: #d99a00; } .fn-ageing li.b-d31_60 i { background: #e0701a; } .fn-ageing li.b-d61_90 i { background: #c8402a; } .fn-ageing li.b-d90plus i { background: #7d1d14; }
+.fn-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.fn-scn { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; font-size: 0.8rem; }
+.fn-scn label { display: flex; flex-direction: column; gap: 0.2rem; color: var(--muted); }
+.fn-warn { margin: 0; padding: 0.5rem 0.8rem; border-left: 3px solid #d99a00; background: rgba(217, 154, 0, 0.1); font-size: 0.85rem; }
+@media (max-width: 640px) { .fn-table.is-cards thead { display: none; } .fn-table.is-cards tr { display: block; padding: 0.4rem 0; border-bottom: 1px solid var(--border); } .fn-table.is-cards td { display: flex; justify-content: space-between; border: 0; padding: 0.15rem 0.2rem; white-space: normal; } .fn-table.is-cards td::before { content: attr(data-label); color: var(--muted); } }
+@media print { .fn-tabs, .fn-filters, .fn-fresh, .fn-actions, header, nav { display: none !important; } }
