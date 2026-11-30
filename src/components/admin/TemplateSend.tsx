@@ -150,40 +150,38 @@ export function TemplateSendFields({
   if (!templates || !pick) return null;
   const labels = selected ? blankLabels(selected) : [];
   return (
-    <>
-      <select className={inputClass} value={`${pick.name}|${pick.lang}`} onChange={(e) => send.choose(e.target.value)} aria-label="Template">
-        {templates.map((t) => (
-          <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
-            {templateTitle(t)}
-          </option>
-        ))}
-      </select>
+    <div className="wts-layout">
+      <div className="wts-form">
+        <select className={inputClass} value={`${pick.name}|${pick.lang}`} onChange={(e) => send.choose(e.target.value)} aria-label="Template">
+          {templates.map((t) => (
+            <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>
+              {templateTitle(t)}
+            </option>
+          ))}
+        </select>
+        {pick.params.length > 0 && (
+          <div className="wts-fields">
+            {pick.params.map((p, i) => {
+              const b = selected?.blanks?.[i];
+              const example = b && b.field !== 'custom' ? FIELDS[b.field].example : '';
+              return (
+                <label key={i} className="wts-field">
+                  <span className="wts-label">
+                    {labels[i] || `Blank ${i + 1}`}
+                    {b && b.field !== 'custom' && !p && <small>{FIELDS[b.field].help}</small>}
+                  </span>
+                  <input className={inputClass} value={p} placeholder={example ? `e.g. ${example}` : ''} onChange={(e) => send.setParam(i, e.target.value)} />
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </div>
       {selected?.body && (
         <div className="wts-preview">
-          <WaTemplatePreview
-            header={selected.header}
-            body={selected.body}
-            footer={selected.footer}
-            buttons={selected.buttons}
-            values={pick.params}
-            labels={labels}
-            compact
-          />
+          <WaTemplatePreview header={selected.header} body={selected.body} footer={selected.footer} buttons={selected.buttons} values={pick.params} labels={labels} compact />
         </div>
       )}
-      {pick.params.map((p, i) => {
-        const b = selected?.blanks?.[i];
-        const example = b && b.field !== 'custom' ? FIELDS[b.field].example : '';
-        return (
-          <label key={i} className="wts-field">
-            <span className="wts-label">
-              {labels[i] || `Blank ${i + 1}`}
-              {b && b.field !== 'custom' && !p && <small>{FIELDS[b.field].help}</small>}
-            </span>
-            <input className={inputClass} value={p} placeholder={example ? `e.g. ${example}` : ''} onChange={(e) => send.setParam(i, e.target.value)} />
-          </label>
-        );
-      })}
-    </>
+    </div>
   );
 }

@@ -112,7 +112,40 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  margin-top: 0.5rem;
+  min-width: 0;
+}
+/* The template, its blanks and its preview side by side where there is room, stacked on a phone and in the dock. */
+.wts-layout {
+  display: grid;
+  gap: 0.6rem;
+  align-items: start;
+}
+.wts-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.wts-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.5rem;
+}
+@media (min-width: 760px) {
+  .wa-chat .wts-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+/* Chase if no reply, and Send, on one line. */
+.wa-tpl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.8rem;
+}
+.wa-tpl-actions > .wa-send,
+.wa-tpl-actions > .wsl-sendgroup {
+  flex: 1 1 200px;
 }
 .wts-label {
   font-size: 0.78rem;
@@ -124,7 +157,8 @@
   margin-left: 0.3rem;
 }
 .wts-preview {
-  margin: 0.5rem 0 0.25rem;
+  margin: 0;
+  min-width: 0;
 }
 .wts-manage {
   font-size: 0.8rem;

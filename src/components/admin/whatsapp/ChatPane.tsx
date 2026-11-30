@@ -794,7 +794,7 @@ export function ChatPane({
       ) : (
       <p className="wa-muted">
         {messages.some((m) => m.direction === 'in' && m.via !== 'import')
-          ? 'It’s been over 24 hours since they last messaged, so WhatsApp only allows an approved template. Free chat reopens as soon as they reply.'
+          ? 'Over 24 hours since they last messaged, so WhatsApp only allows an approved template. Free chat reopens when they reply.'
           : messages.some((m) => m.via === 'import')
             ? 'This chat was imported from the WhatsApp Business app. They haven’t messaged the CRM’s WhatsApp number yet, so start with an approved template. Once they reply you can chat freely for 24 hours.'
             : 'Start the conversation with an approved template. Once they reply you can chat freely for 24 hours.'}
@@ -815,19 +815,24 @@ export function ChatPane({
         tpl && (
           <>
             <TemplateSendFields send={tplSend} inputClass="wa-input" />
-            {chasePicker('', true, tplAt ?? tplLater.lateAt)}
             {tplAt ? (
-              <button type="button" className="wa-send" disabled={!configured || sending || !tplSend.ready} onClick={() => void sendTemplate(tplAt)}>
-                {sending ? 'Sending…' : `Send template at ${atWords(tplAt, new Date(now)).replace(/ (today|tomorrow|tonight)$/, '')}`}
-              </button>
+              <div className="wa-tpl-actions">
+                {chasePicker('', true, tplAt)}
+                <button type="button" className="wa-send" disabled={!configured || sending || !tplSend.ready} onClick={() => void sendTemplate(tplAt)}>
+                  {sending ? 'Sending…' : `Send template at ${atWords(tplAt, new Date(now)).replace(/ (today|tomorrow|tonight)$/, '')}`}
+                </button>
+              </div>
             ) : (
               <>
                 {tplLater.panel}
-                <div className="wsl-sendgroup wsl-sendgroup--wide">
-                  <button type="button" className="wa-send" disabled={!configured || sending || !tplSend.ready} onClick={tplLater.main}>
-                    {sending ? 'Sending…' : tplLater.lateTime ? `Send template at ${tplLater.lateTime}` : 'Send template'}
-                  </button>
-                  {tplLater.clock()}
+                <div className="wa-tpl-actions">
+                  {chasePicker('', true, tplLater.lateAt)}
+                  <div className="wsl-sendgroup wsl-sendgroup--wide">
+                    <button type="button" className="wa-send" disabled={!configured || sending || !tplSend.ready} onClick={tplLater.main}>
+                      {sending ? 'Sending…' : tplLater.lateTime ? `Send template at ${tplLater.lateTime}` : 'Send template'}
+                    </button>
+                    {tplLater.clock()}
+                  </div>
                 </div>
                 {tplLater.lateNote}
               </>
