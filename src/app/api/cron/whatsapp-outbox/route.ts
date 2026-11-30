@@ -12,6 +12,7 @@ import { newPart, plainText } from '@/lib/email/call-request';
 import { notifyEnquiryTeam } from '@/lib/whatsapp/inbox';
 import { finishMergeFiles } from '@/lib/crm/merge';
 import { flushDocumentNotices } from '@/lib/crm/portal-notify';
+import { dailyAutoApply } from '@/lib/seo/server';
 import { runFollowUps } from '@/lib/crm/follow-up';
 import { sendMorningBriefings } from '@/lib/assistant/morning';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -48,6 +49,8 @@ export async function GET(req: Request) {
   const briefings = await sendMorningBriefings().catch(() => 0);
   // Weekday mornings: a call task and a diary slot for each lead whose WhatsApp has had no reply (src/lib/crm/follow-up.ts).
   const followUpCalls = await runFollowUps().catch(() => 0);
+  // Daily: SEO title and description changes whose hold has ended go live (src/lib/seo/policy.ts).
+  const seoAuto = await dailyAutoApply().catch(() => 0);
   const crm = await runCrmAutomations().catch((e) => ({ error: e instanceof Error ? e.message : 'failed' }));
   const emails = await pollMailbox(async (enquiryId, name, subject, extra) => {
     await notifyEnquiryTeam(`Email from ${name}`, subject, `/admin/crm?enquiry=${enquiryId}`, { tag: `em-${enquiryId}` });
@@ -62,5 +65,5 @@ export async function GET(req: Request) {
   const portalDocs = await flushDocumentNotices(createAdminClient()).catch((e) => `error: ${e instanceof Error ? e.message : 'failed'}`);
   // Last, so a long Outlook copy never holds up the customer messages or the mailbox.
   const booking = await runBookingJobs({ until: started + 40_000 }).catch((e) => ({ error: String(e) }));
-  return NextResponse.json({ ok: true, ...result, reminded, followUps, tasksDue, tasksSoon, tasksCalendar, briefings, followUpCalls, booking, crm, emails, mergeFiles, portalDocs });
+  return NextResponse.json({ ok: true, ...result, reminded, followUps, tasksDue, tasksSoon, tasksCalendar, briefings, followUpCalls, seoAuto, booking, crm, emails, mergeFiles, portalDocs });
 }

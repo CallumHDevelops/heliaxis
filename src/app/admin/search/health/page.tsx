@@ -11,7 +11,8 @@ import { can } from '@/lib/search/settings';
 import { latestHealth } from '@/lib/search/health/server';
 import { HEALTH_LABEL, type HealthCheck, type HealthRow } from '@/lib/search/health/checks';
 import { dateLabel, n, PageHead } from '../common';
-import { ProposalCard, RunChecks } from './HealthClient';
+import { AppliedRow, ApproveAll, PolicyCard, ProposalCard, RunChecks } from './HealthClient';
+import { readPolicy } from '@/lib/seo/policy';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -33,10 +34,12 @@ const Waiting = ({ children }: { children: ReactNode }) => <p className="sx-note
 
 export default async function Health() {
   const db = createAdminClient();
-  const [s, { latest }, audits, proposals, status] = await Promise.all([searchSession(), latestHealth(db), recentAudits(2, db).catch(() => []), readProposals(db).catch(() => []), readAuditStatus(db).catch(() => null)]);
+  const [s, { latest }, audits, proposals, status, policy, { data: team }] = await Promise.all([searchSession(), latestHealth(db), recentAudits(2, db).catch(() => []), readProposals(db).catch(() => []), readAuditStatus(db).catch(() => null), readPolicy(db), db.from('profiles').select('id, full_name, email').eq('status', 'approved').eq('role', 'admin')]);
   const canSpend = !!s && can.spend(s.role);
   const audit = audits[0] ?? null;
   const waiting = proposals.filter((p) => p.status === 'proposed');
+  const live = proposals.filter((p) => p.status === 'applied').slice(0, 12);
+  const reviewers = (team ?? []).map((x) => ({ id: x.id as string, name: String(x.full_name || x.email || 'Admin') }));
   const gsc = gscConfigured();
   const dfs = dfsConfigured();
 
@@ -79,6 +82,7 @@ export default async function Health() {
 
       <section className="sx-card" id="proposals">
         <h2>Title and description suggestions ({waiting.length})</h2>
+        {s && can.publish(s.role) && <ApproveAll count={waiting.length} />}
         {waiting.length ? (
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {waiting.map((p) => (
@@ -89,6 +93,20 @@ export default async function Health() {
           <Waiting>None waiting. When a page’s title or description is missing, too short or too long, the Monday audit writes a better one here for you to approve.</Waiting>
         )}
       </section>
+
+      <PolicyCard policy={policy} people={reviewers} canPublish={!!s && can.publish(s.role)} />
+
+      {live.length > 0 && (
+        <section className="sx-card" id="live">
+          <h2>Recently live ({live.length})</h2>
+          <p className="sx-note">Changes made to titles and descriptions, by a person or automatically. Put any of them back and the page returns to what it was.</p>
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {live.map((p) => (
+              <AppliedRow key={p.id} id={p.id} path={p.path} title={p.title} oldTitle={p.oldTitle} by={p.appliedBy ?? ''} auto={!!p.auto} canPublish={!!s && can.publish(s.role)} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="sx-grid2">
         <section className="sx-card" id="index">

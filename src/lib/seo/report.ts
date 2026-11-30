@@ -3,6 +3,7 @@ import { emailShell, esc } from '@/lib/email-brand';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { canAccess } from '@/lib/portals';
 import type { WeeklyResult } from './server';
+import type { SeoPolicy } from './policy';
 import { siteBase } from './server';
 
 /** The people who should get the weekly report: approved admins, and anyone with Analytics. */
@@ -12,7 +13,7 @@ export async function reportPeople() {
 }
 
 /** The weekly email: what was checked, what changed, what needs a decision. */
-export function reportEmail(r: WeeklyResult): { subject: string; html: string; text: string } {
+export function reportEmail(r: WeeklyResult, policy?: SeoPolicy): { subject: string; html: string; text: string } {
   const s = r.audit.summary;
   const c = r.change;
   const trend = c.scoreBefore === null ? 'first check' : c.scoreNow > c.scoreBefore ? `up from ${c.scoreBefore}` : c.scoreNow < c.scoreBefore ? `down from ${c.scoreBefore}` : 'same as last week';
@@ -25,9 +26,10 @@ export function reportEmail(r: WeeklyResult): { subject: string; html: string; t
 <h3 style="margin:18px 0 0">Fixed since last week</h3>${list(c.fixed, c.scoreBefore === null ? 'This is the first check, so there is nothing to compare yet.' : 'Nothing was fixed this week.')}
 <h3 style="margin:18px 0 0">New this week</h3>${list(c.appeared, 'No new problems.')}
 <h3 style="margin:18px 0 0">Changes you approved this week</h3>${list(r.appliedThisWeek.map((p) => `${p.path}: new title and description`), 'None.')}
-<h3 style="margin:18px 0 0">Waiting for you</h3>${list(r.proposals.map((p) => `${p.path}: suggested title and description`), 'No new suggestions.')}
+${r.autoApplied.length ? `<h3 style="margin:18px 0 0">Went live automatically</h3>${list(r.autoApplied.map((p) => `${p.path}: now “${p.title}”`), '')}<p style="margin:0 0 14px;font-size:13px;color:#6E6A5E">Each one keeps what was there before: open the report to put any of them back.</p>` : ''}
+<h3 style="margin:18px 0 0">${policy && policy.mode !== 'review' ? `Queued (${policy.mode === 'auto_now' ? 'applied at once' : `applied after ${policy.holdDays} days unless you dismiss them`})` : 'Waiting for you'}</h3>${list(r.proposals.map((p) => `${p.path}: suggested title and description`), 'No new suggestions.')}
 ${top.length ? `<h3 style="margin:18px 0 0">The serious ones</h3>${list(top, '')}` : ''}
-<p style="font-size:13px;color:#6E6A5E">Nothing on the website changes until you approve it. Open the report to approve or dismiss each suggestion.</p>`;
+<p style="font-size:13px;color:#6E6A5E">${policy && policy.mode !== 'review' ? 'Suggestions go live by themselves as described above, except on protected pages. Open the report to dismiss any you do not want, or to put a live change back.' : 'Nothing on the website changes until you approve it. Open the report to approve or dismiss each suggestion.'}</p>`;
   const text = `${subject}\n\n${s.pages} pages checked. ${s.high} high, ${s.medium} medium, ${s.low} low.\n\nFixed: ${c.fixed.length}. New: ${c.appeared.length}. Suggestions waiting: ${r.proposals.length}.\n\n${siteBase()}/admin/analytics/seo`;
   return { subject, html: emailShell('Website health, this week', body, { href: `${siteBase()}/admin/analytics/seo`, label: 'Open the report' }, 'SEO and AI report', 'Sent every Monday by the Heliaxis system.'), text };
 }

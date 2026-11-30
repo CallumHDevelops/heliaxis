@@ -6,6 +6,8 @@ import { BANDS } from '@/lib/search/maths';
 import { openActions } from '@/lib/search/inbox';
 import { budget } from '@/lib/search/server';
 import { isInstaller, isOurs } from '@/lib/seo/rankings';
+import { readProposals, recentAudits } from '@/lib/seo/server';
+import { readPolicy } from '@/lib/seo/policy';
 import { channelName } from '@/lib/search/reports';
 import { BandBars, Sparkline, WeekLine } from './Charts';
 import { dateLabel, DeltaLine, filtersFrom, n, PageHead, Pos, type SP } from './common';
@@ -45,6 +47,12 @@ export default async function SearchOverview({ searchParams }: { searchParams: S
     </>
   );
   const win = o.rankRunDates.now ? await winners(db, o.rankRunDates.now, filters.device ?? 'mobile') : null;
+  const [props, policy, audits] = await Promise.all([readProposals(db).catch(() => []), readPolicy(db), recentAudits(2, db).catch(() => [])]);
+  const weekAgo = Date.now() - 7 * 86_400_000;
+  const waitingN = props.filter((p) => p.status === 'proposed').length;
+  const autoN = props.filter((p) => p.auto && p.status === 'applied' && p.appliedAt && Date.parse(p.appliedAt) >= weekAgo).length;
+  const doneN = props.filter((p) => p.status === 'applied' && p.appliedAt && Date.parse(p.appliedAt) >= weekAgo).length;
+  const audit = audits[0] ?? null;
   return (
     <>
       <PageHead title={`Overview, ${period.label.toLowerCase()}`} sub={`${dateLabel(period.start)} to ${dateLabel(period.end)}, compared with ${dateLabel(period.compareStart)} to ${dateLabel(period.compareEnd)}.`} fresh={fresh} />
@@ -62,6 +70,16 @@ export default async function SearchOverview({ searchParams }: { searchParams: S
             <span className="sx-tile__note">{t.note ?? t.source}</span>
           </article>
         ))}
+      </section>
+
+      <section className="sx-card" aria-label="Website changes">
+        <h2>Website changes</h2>
+        <p>
+          Site health <b>{audit ? `${audit.summary.score}/100` : '–'}</b>
+          {audit ? ` (${audit.summary.high} high, ${audit.summary.medium} medium problems, checked ${dateLabel(audit.id)})` : ''}. <b>{waitingN}</b> suggested title and description change{waitingN === 1 ? '' : 's'}{' '}
+          {policy.mode === 'review' ? 'waiting for a reviewer' : policy.mode === 'auto_now' ? 'queued to go live' : `going live after ${policy.holdDays} days unless dismissed`}; <b>{doneN}</b> went live in the last week{autoN ? ` (${autoN} automatically)` : ''}.{' '}
+          <Link href="/admin/search/health#proposals">Review, approve all or put one back</Link> · <Link href="/admin/search/health#policy">Change how they go live</Link> · <Link href="/admin/search/reports">Weekly reports</Link>
+        </p>
       </section>
 
       {win && (

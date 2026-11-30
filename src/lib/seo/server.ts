@@ -5,7 +5,8 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { parseKv, toKv } from '@/lib/kv-json';
 import { getCmsRendered } from '@/lib/cms-rendered';
 import { aiConfig, aiHeaders } from '@/lib/studio/ai';
-import { writeOverride } from './overrides';
+import { writeOverride, deleteOverride } from './overrides';
+import { autoApplyAt, isProtected, readPolicy } from './policy';
 import { withoutBrand } from './title';
 import { blockedCrawlers, compareAudits, duplicates, findingsFor, parsePage, summarise, type Audit, type AuditChange, type PageAudit, type SiteFinding } from './shared';
 
@@ -119,7 +120,7 @@ export async function recentAudits(n = 8, db: Db = createAdminClient()): Promise
 export type Proposal = {
   id: string;
   path: string;
-  status: 'proposed' | 'applied' | 'dismissed';
+  status: 'proposed' | 'applied' | 'dismissed' | 'reverted';
   at: string;
   reason: string;
   oldTitle: string;
@@ -130,6 +131,13 @@ export type Proposal = {
   canApply: boolean;
   appliedAt?: string;
   appliedBy?: string;
+  /** Who reviews it (profile ids), from the policy when it was written. */
+  assignedTo?: string[];
+  /** When it is applied by itself, if the policy allows (an ISO time). */
+  autoApplyAt?: string | null;
+  /** Applied by the policy, not by a person. */
+  auto?: boolean;
+  revertedAt?: string;
 };
 
 export async function readProposals(db: Db = createAdminClient()): Promise<Proposal[]> {
@@ -186,61 +194,57 @@ const slugOf = (p: string) => (p === '' ? '/' : p.startsWith('/') ? p : `/${p}`)
 
 /** Write a better title and description for pages whose are missing, short or long. At most `max` a week (each is one AI call). */
 export async function draftProposals(audit: Audit, max = 8, db: Db = createAdminClient()): Promise<Proposal[]> {
+  const policy = await readPolicy(db);
   const existing = await readProposals(db);
   const waiting = new Set(existing.filter((p) => p.status === 'proposed').map((p) => p.path));
   const dismissed = new Set(existing.filter((p) => p.status === 'dismissed').map((p) => p.path));
   const rendered = await getCmsRendered().catch(() => null);
   const cms = new Set((rendered?.pages ?? []).map((p) => slugOf(p.slug || '/')));
   const want = audit.pages.filter((p) => p.status === 200 && p.findings.some((f) => META_CODES.has(f.code)) && !waiting.has(p.path) && !dismissed.has(p.path)).slice(0, max);
-  const made: Proposal[] = [];
-  for (const p of want) {
+  const stamp = new Date();
+  // Four at a time: each is one AI call, and a big weekly batch must finish inside the cron's time.
+  const drafted = await inBatches(want, 4, async (p) => {
     const page = await get(`${siteBase()}${p.path}`);
     const meta = await draftMeta(p.path, visibleText(page.body), { title: p.title, description: p.description });
-    if (!meta) continue;
-    made.push({
+    if (!meta) return null;
+    return {
       id: randomUUID(),
       path: p.path,
-      status: 'proposed',
-      at: new Date().toISOString(),
+      status: 'proposed' as const,
+      at: stamp.toISOString(),
       reason: p.findings.filter((f) => META_CODES.has(f.code)).map((f) => f.message).join(' '),
       oldTitle: p.title,
       oldDescription: p.description,
       title: meta.title,
       description: meta.description,
       canApply: cms.has(p.path),
-    });
-  }
+      assignedTo: policy.reviewerIds,
+      autoApplyAt: autoApplyAt(policy, stamp),
+    } satisfies Proposal;
+  });
+  const made: Proposal[] = drafted.filter((x): x is Proposal => !!x);
   if (made.length) await writeProposals([...made, ...existing], db);
   return made;
 }
 
-/** Change a CMS page's title and description: in the live snapshot (so it shows at once) and in the published and draft pages (so the next Publish keeps it). */
-export async function applyProposal(
-  id: string,
+/** Writes a page's title and description to where the page reads them from (the override store for a code page; the editor's pages for a CMS one). */
+async function writeMeta(
+  page: { path: string; canApply: boolean },
+  title: string,
+  description: string,
   by: string,
-  edits: { title?: string; description?: string } = {},
-  db: Db = createAdminClient(),
+  db: Db,
+  opts: { clear?: boolean } = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const items = await readProposals(db);
-  const found = items.find((x) => x.id === id);
-  if (!found) return { ok: false, error: 'That suggestion is gone.' };
-  if (found.status !== 'proposed') return { ok: false, error: 'That one has already been dealt with.' };
-  // The wording as approved (edited on the page or as suggested), with the brand left to the layout.
-  const title = withoutBrand((edits.title ?? found.title).replace(/\s+/g, ' ').trim());
-  const description = (edits.description ?? found.description).replace(/\s+/g, ' ').trim();
-  if (title.length < 10 || title.length > 70) return { ok: false, error: 'The title should be 10 to 70 characters.' };
-  if (description.length < 50 || description.length > 170) return { ok: false, error: 'The description should be 50 to 170 characters.' };
-  const p = { ...found, title, description };
-  const done = () => writeProposals(items.map((x) => (x.id === id ? { ...p, status: 'applied' as const, appliedAt: new Date().toISOString(), appliedBy: by } : x)), db);
   // A page built in code (not in the website editor): its title comes from the override store, read on every request.
-  if (!found.canApply) {
+  if (!page.canApply) {
     try {
-      await writeOverride(p.path, { title, description, at: new Date().toISOString(), by }, db);
+      if (opts.clear && !title && !description) await deleteOverride(page.path, db);
+      else await writeOverride(page.path, { title, description, at: new Date().toISOString(), by }, db);
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : 'Couldn’t save it.' };
     }
-    await done();
-    revalidatePath(p.path);
+    revalidatePath(page.path);
     return { ok: true };
   }
   let changed = 0;
@@ -253,17 +257,81 @@ export async function applyProposal(
     } catch {
       continue;
     }
-    const page = (doc.pages ?? []).find((x) => slugOf(x.slug || '/') === p.path);
-    if (!page) continue;
-    page.seo = { ...(page.seo ?? {}), title: p.title, desc: p.description };
+    const found = (doc.pages ?? []).find((x) => slugOf(x.slug || '/') === page.path);
+    if (!found) continue;
+    found.seo = { ...(found.seo ?? {}), title, desc: description };
     const { error } = await db.from('cms_kv').update({ value: JSON.stringify(doc), updated_at: new Date().toISOString() }).eq('key', key);
     if (error) return { ok: false, error: error.message };
     changed++;
   }
   if (!changed) return { ok: false, error: 'Couldn’t find that page in the website editor.' };
-  await done();
-  revalidatePath(p.path);
+  revalidatePath(page.path);
   return { ok: true };
+}
+
+/** The same limits for a person's approval and a machine's: a suggestion that fails them is never applied. */
+export function metaProblem(title: string, description: string): string | null {
+  if (title.length < 10 || title.length > 70) return 'The title should be 10 to 70 characters.';
+  if (description.length < 50 || description.length > 170) return 'The description should be 50 to 170 characters.';
+  return null;
+}
+
+/** Change a page's title and description: in the live snapshot (so it shows at once) and in the published and draft pages (so the next Publish keeps it). */
+export async function applyProposal(
+  id: string,
+  by: string,
+  edits: { title?: string; description?: string } = {},
+  db: Db = createAdminClient(),
+  opts: { auto?: boolean } = {},
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const items = await readProposals(db);
+  const found = items.find((x) => x.id === id);
+  if (!found) return { ok: false, error: 'That suggestion is gone.' };
+  if (found.status !== 'proposed') return { ok: false, error: 'That one has already been dealt with.' };
+  // The wording as approved (edited on the page or as suggested), with the brand left to the layout.
+  const title = withoutBrand((edits.title ?? found.title).replace(/\s+/g, ' ').trim());
+  const description = (edits.description ?? found.description).replace(/\s+/g, ' ').trim();
+  const problem = metaProblem(title, description);
+  if (problem) return { ok: false, error: problem };
+  const r = await writeMeta(found, title, description, by, db);
+  if (!r.ok) return r;
+  await writeProposals(items.map((x) => (x.id === id ? { ...found, title, description, status: 'applied' as const, appliedAt: new Date().toISOString(), appliedBy: by, ...(opts.auto ? { auto: true } : {}) } : x)), db);
+  return { ok: true };
+}
+
+/** Puts back what was on the page before an applied change (a person's or the policy's), and keeps the record. */
+export async function revertProposal(id: string, by: string, db: Db = createAdminClient()): Promise<{ ok: true } | { ok: false; error: string }> {
+  const items = await readProposals(db);
+  const found = items.find((x) => x.id === id);
+  if (!found || found.status !== 'applied') return { ok: false, error: 'That change isn’t live, so there is nothing to put back.' };
+  const r = await writeMeta(found, found.oldTitle, found.oldDescription, by, db, { clear: true });
+  if (!r.ok) return r;
+  await writeProposals(items.map((x) => (x.id === id ? { ...x, status: 'reverted' as const, revertedAt: new Date().toISOString() } : x)), db);
+  return { ok: true };
+}
+
+/**
+ * The policy's own changes: every waiting suggestion whose time has come (and is allowed: not a protected page, within the weekly
+ * limit, passing the checks) is applied as "Automatic". Does nothing in review mode. Returns what was applied.
+ */
+export async function autoApplyDue(now = new Date(), db: Db = createAdminClient()): Promise<Proposal[]> {
+  const policy = await readPolicy(db);
+  if (policy.mode === 'review') return [];
+  const items = await readProposals(db);
+  const weekAgo = now.getTime() - 7 * 86_400_000;
+  let room = policy.maxPerWeek - items.filter((p) => p.auto && p.appliedAt && Date.parse(p.appliedAt) >= weekAgo).length;
+  const done: Proposal[] = [];
+  for (const p of items) {
+    if (room <= 0) break;
+    if (p.status !== 'proposed' || !p.autoApplyAt || Date.parse(p.autoApplyAt) > now.getTime()) continue;
+    if (isProtected(policy, p.path)) continue;
+    const r = await applyProposal(p.id, 'Automatic', {}, db, { auto: true });
+    if (r.ok) {
+      room--;
+      done.push({ ...p, status: 'applied', auto: true, appliedAt: now.toISOString(), appliedBy: 'Automatic' });
+    }
+  }
+  return done;
 }
 
 export async function dismissProposal(id: string, db: Db = createAdminClient()) {
@@ -273,7 +341,7 @@ export async function dismissProposal(id: string, db: Db = createAdminClient()) 
 
 /* ── The weekly round ─────────────────────────────────────────────────────────── */
 
-export type WeeklyResult = { audit: Audit; change: AuditChange; proposals: Proposal[]; appliedThisWeek: Proposal[] };
+export type WeeklyResult = { audit: Audit; change: AuditChange; proposals: Proposal[]; appliedThisWeek: Proposal[]; /** Applied by the policy in this round or since the last. */ autoApplied: Proposal[] };
 
 /** Check the site, compare with last time, draft fixes, save. The email and push are sent by the cron route. */
 export async function runWeekly(now = new Date()): Promise<WeeklyResult> {
@@ -281,8 +349,29 @@ export async function runWeekly(now = new Date()): Promise<WeeklyResult> {
   const before = (await recentAudits(2, db)).find((a) => a.id !== ukDay(now)) ?? null;
   const audit = await runAudit(now);
   await saveAudit(audit, db);
-  const proposals = await draftProposals(audit, 8, db);
+  const policy = await readPolicy(db);
+  const proposals = await draftProposals(audit, policy.draftsPerWeek, db);
+  // Suggestions whose hold is over (or, in "apply at once", all of them) go live, within the policy's limits.
+  const autoApplied = await autoApplyDue(now, db);
   const since = Date.now() - 8 * 86_400_000;
   const appliedThisWeek = (await readProposals(db)).filter((p) => p.status === 'applied' && p.appliedAt && Date.parse(p.appliedAt) >= since);
-  return { audit, change: compareAudits(before, audit), proposals, appliedThisWeek };
+  return { audit, change: compareAudits(before, audit), proposals, appliedThisWeek, autoApplied };
+}
+
+/** Once a day after 07:00: applies suggestions whose hold has ended and tells the reviewers what went live (and how to put it back). */
+export async function dailyAutoApply(now = new Date(), db: Db = createAdminClient()): Promise<number> {
+  const hour = Number(now.toLocaleString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', hour12: false }));
+  if (hour < 7) return 0;
+  const policy = await readPolicy(db);
+  if (policy.mode === 'review') return 0;
+  const today = ukDay(now);
+  const { data: last } = await db.from('cms_kv').select('value').eq('key', 'seo-auto-day').maybeSingle();
+  if (last?.value === today) return 0;
+  await db.from('cms_kv').upsert({ key: 'seo-auto-day', value: today, updated_at: now.toISOString() });
+  const done = await autoApplyDue(now, db);
+  if (!done.length) return 0;
+  const { notify } = await import('@/lib/notify');
+  const ids = policy.reviewerIds.length ? policy.reviewerIds : ((await db.from('profiles').select('id').eq('role', 'admin').eq('status', 'approved')).data ?? []).map((p) => p.id as string);
+  await Promise.all(ids.map((id) => notify({ userId: id, kind: 'seo_auto', title: `${done.length} SEO change${done.length === 1 ? '' : 's'} went live`, body: `${done.slice(0, 4).map((p) => p.path).join(', ')}${done.length > 4 ? ` and ${done.length - 4} more` : ''}. You can put any of them back.`, href: '/admin/search/health#proposals' })));
+  return done.length;
 }
