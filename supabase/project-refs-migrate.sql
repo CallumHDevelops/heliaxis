@@ -18,7 +18,8 @@ insert into jobs values
   ('HX-0113', '{PV,BS}',    null),                         -- handover
   ('HX-0114', '{PV,BS}',    null),                         -- installing
   ('HX-0126', '{PV,BS,EV}', null),                         -- ready (looks like a test job: £20 quote, £1 deposit)
-  ('HX-0183', '{PV,BS}',    '{solar,battery}');            -- won; products were empty
+  ('HX-0183', '{PV,BS}',    '{solar,battery}'),            -- won; products were empty
+  ('HX-0206', '{PV,BS,HP}', null);                         -- handover (added to the CRM after the installation was complete)
 
 -- Counts before.
 create temp table counts (tbl text primary key, before_n bigint, after_n bigint) on commit drop;
