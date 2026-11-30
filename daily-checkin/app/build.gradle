@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'uk.dailycheckin.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'uk.dailycheckin.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // Uses a fixed signing key when one is supplied (so updates install over the
+    // old version without losing your data). Falls back to the debug key.
+    def ksFile = file('release.keystore')
+    signingConfigs {
+        fixed {
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv('KS_PASS') ?: ''
+                keyAlias 'checkin'
+                keyPassword System.getenv('KS_PASS') ?: ''
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (ksFile.exists() && System.getenv('KS_PASS')) signingConfig signingConfigs.fixed
+        }
+        release {
+            minifyEnabled false
+            signingConfig (ksFile.exists() && System.getenv('KS_PASS')) ? signingConfigs.fixed : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

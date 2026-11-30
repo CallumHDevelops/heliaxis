@@ -1,0 +1,60 @@
+# Builds the Daily Check-in app (daily-checkin/), a personal app separate from Hub (android/).
+# Publishes DailyCheckin.apk as a GitHub release, without marking it the repo's latest release.
+# Secrets: DAILYCHECKIN_KEYSTORE_B64 (signing key, base64) and DAILYCHECKIN_KS_PASS.
+name: Daily Check-in app
+
+on:
+  push:
+    branches: [daily-checkin]
+    paths: ['daily-checkin/**', '.github/workflows/daily-checkin.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daily-checkin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.DAILYCHECKIN_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > app/release.keystore; else echo "No signing key secret; using a temporary debug key"; fi
+
+      - name: Build
+        env:
+          KS_PASS: ${{ secrets.DAILYCHECKIN_KS_PASS }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename
+        run: cp app/build/outputs/apk/release/app-release.apk DailyCheckin.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DailyCheckin
+          path: daily-checkin/DailyCheckin.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: daily-checkin-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Daily Check-in build ${{ github.run_number }}
+          body: Personal Daily Check-in app (not Hub). Download DailyCheckin.apk on your phone and open it to install.
+          make_latest: 'false'
+          files: daily-checkin/DailyCheckin.apk
