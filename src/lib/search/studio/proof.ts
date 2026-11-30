@@ -27,7 +27,7 @@ const PACKAGED = new Set(['solar', 'battery', 'general', '']);
  * Required items: Settings › Content rules (when it lists them), else a sensible default for the page. The town items
  * apply only when the page has a town.
  */
-export function requiredProof(brief: Pick<Brief, 'target'> | null, configured?: string[] | null): ProofKey[] {
+export function requiredProof(brief: Pick<Brief, 'target'> | null, configured?: string[] | null, opts: { pricedPackages?: number } = {}): ProofKey[] {
   const known = new Set(Object.keys(PROOF_LABEL));
   const fromSettings = (configured ?? []).filter((k): k is ProofKey => known.has(k));
   const t = brief?.target;
@@ -35,6 +35,9 @@ export function requiredProof(brief: Pick<Brief, 'target'> | null, configured?: 
   const out = new Set<ProofKey>(base);
   if (!fromSettings.length && t?.town) out.add('council');
   if (!fromSettings.length && !PACKAGED.has(t?.service ?? '')) out.delete('packages');
+  // With no active, priced package there is nothing to pick: the page quotes no prices (the claims check blocks any £
+  // figure that is not a package price), so this item cannot hold drafting up.
+  if (opts.pricedPackages === 0) out.delete('packages');
   if (!fromSettings.length && (t?.pageType === 'cost_guide' || t?.pageType === 'comparison')) out.add('figures');
   // The author is always named (decided 19 November).
   out.add('author');

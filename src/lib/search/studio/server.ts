@@ -271,7 +271,8 @@ export async function proofGate(c: ContentRow, db: Db = createAdminClient()) {
   const [rules, author] = await Promise.all([contentRules(db), getSetting('author', db)]);
   const brief = (c.brief as Brief)?.target ? (c.brief as Brief) : null;
   const proof = { ...normaliseProof(c.proof), author: { name: author.name, role: author.role, bio: author.bio, photo: author.photo } };
-  return proofStatus(proof, requiredProof(brief, rules.requiredProof));
+  const { count: pricedPackages } = await db.from('pv_packages').select('id', { count: 'exact', head: true }).eq('active', true).not('price_inc_vat', 'is', null);
+  return proofStatus(proof, requiredProof(brief, rules.requiredProof, { pricedPackages: pricedPackages ?? 0 }));
 }
 
 /* ── Draft ──────────────────────────────────────────────────────────────────────────────────────────────────────── */
