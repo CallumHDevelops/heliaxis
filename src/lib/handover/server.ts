@@ -481,7 +481,7 @@ export async function handoverView(db: Db, projectId: string): Promise<HandoverV
     designDocs: l.docs.filter((d) => d.category === 'design' && !d.archived_at && !d.handover_slot).map((d) => ({ id: d.id, name: d.name })),
     helpers: { g99Sheet: l.docs.find((d) => d.generated_key === 'HX-HO-16-SHEET' && !d.archived_at)?.id ?? null, g98Sheet: l.docs.find((d) => d.generated_key === 'HX-HO-15-SHEET' && !d.archived_at)?.id ?? null },
     invoice: { prompted: !!l.pack?.invoice_prompted_at, uploaded: l.docs.some((d) => d.handover_slot === 'HX-HO-18' && !d.archived_at && d.generated_key !== 'HX-HO-18-RECEIPT'), paid: l.invoicePaid },
-    approvals: { cover: approved(f.settings, 'cover'), completion: approved(f.settings, 'completion'), shutdown: approved(f.settings, 'shutdown') },
+    approvals: { cover: approved(f.settings, 'cover'), completion: approved(f.settings, 'completion'), shutdown: approved(f.settings, 'shutdown'), shutdownSolar: approved(f.settings, 'shutdownSolar'), shutdownBattery: approved(f.settings, 'shutdownBattery'), shutdownHeatPump: approved(f.settings, 'shutdownHeatPump') },
     sendsAt: at.getTime() <= Date.now() + 60_000 ? 'now' : sendTimeWords(at),
     prep: prepList(l, views),
     stage: f.job.stage,
