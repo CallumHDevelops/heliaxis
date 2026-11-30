@@ -1,4 +1,5 @@
 import 'server-only';
+import { defaultOwnerId } from '@/lib/crm/default-owner';
 import { cache } from 'react';
 import { fcmConfigured } from '@/lib/fcm';
 import { savedAnswers, type SavedAnswer } from '@/lib/claude-answers';
@@ -364,9 +365,11 @@ export async function visibleSetupTodos(profileId: string, isAdmin: boolean): Pr
   if (!isAdmin && !Object.values(assign).some((ids) => ids.includes(profileId))) return { mine: [], others: [] };
   const mine: SetupTodo[] = [];
   const others: SetupTodo[] = [];
+  // Claude's to-dos are for the owner (Callum): one nobody has been picked for is his alone, not every admin's.
+  const owner = await defaultOwnerId().catch(() => null);
   for (const t of await setupTodos(assign)) {
     const who = t.assignees ?? [];
-    if (who.length ? who.includes(profileId) : isAdmin) mine.push(t);
+    if (who.length ? who.includes(profileId) : isAdmin && profileId === owner) mine.push(t);
     else if (isAdmin) others.push(t);
   }
   return { mine, others };
