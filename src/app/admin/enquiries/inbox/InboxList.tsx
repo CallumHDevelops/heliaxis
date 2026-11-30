@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PushBanner } from '@/components/admin/PushBanner';
 import { refMatches, relativeTime } from '@/lib/enquiries';
@@ -43,6 +44,8 @@ const needsReply = (c: Convo) => c.last?.direction === 'in' && !c.queued && !c.s
 const waitingOnThem = (c: Convo) => c.last?.direction === 'out' || (!c.last && c.chasing);
 
 export function InboxList() {
+  // The chat open beside the list (wide screens) is marked in it.
+  const openId = /\/inbox\/([^/?#]+)/.exec(usePathname() || '')?.[1] ?? '';
   const [items, setItems] = useState<Convo[] | null>(null);
   const [configured, setConfigured] = useState(true);
   const [error, setError] = useState('');
@@ -134,7 +137,7 @@ export function InboxList() {
               : 'Opted in — not messaged yet';
             return (
               <li key={c.id}>
-                <Link href={`/admin/enquiries/inbox/${c.id}`} className={`wa-row${c.wa_unread ? ' unread' : ''}`}>
+                <Link href={`/admin/enquiries/inbox/${c.id}`} className={`wa-row${c.wa_unread ? ' unread' : ''}${c.id === openId ? ' active' : ''}`}>
                   <span className="wa-avatar">{(c.name || '?').slice(0, 1).toUpperCase()}</span>
                   <span className="wa-row-main">
                     <span className="wa-row-top">

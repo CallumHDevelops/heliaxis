@@ -38,7 +38,7 @@ export type ChatJob = {
  */
 export type ChatJobInfo = { job: ChatJob | null; last: ChatJob | null; live?: ChatJob | null; team: TeamMember[]; me: string };
 /** What was set, for the line in the chat. */
-export type Done = { text: string; jobId: string };
+export type Done = { text: string; jobId: string; /** The task made, when one was (a reminder or note makes none). */ taskId?: string };
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
@@ -173,7 +173,7 @@ export function ChatTaskSheet({
           const due = t.due_date ? `, due ${dayWords(t.due_date, Date.now())}` : '';
           const person = team.find((x) => x.id === t.assignee_id)?.name;
           const who = !t.assignee_id ? 'nobody’s on it yet' : t.assignee_id === me ? 'it’s in your My work' : `${firstName(person || 'They')} has been told`;
-          onDone({ text: `Task added: ${t.title}${due} — ${who}`, jobId: savedOn.current });
+          onDone({ text: `Task added: ${t.title}${due} — ${who}`, jobId: savedOn.current, taskId: t.id });
         }}
       >
         {lead}

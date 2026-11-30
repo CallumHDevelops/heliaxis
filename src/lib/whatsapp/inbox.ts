@@ -1,4 +1,5 @@
 import 'server-only';
+import { draftCallReply, type CallWhen } from './call-reply';
 import { appointmentReplyAlert } from '@/lib/crm/appointment-alert';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { clearChatNotifications, clearReplyNotifications, notify, type NotificationInput } from '@/lib/notify';
@@ -222,6 +223,9 @@ export async function handleInboundMessage(m: InboundMessage, profileName: strin
   // "Call me today / tomorrow": a call task on their job, so a reply like that is never missed.
   const callBack = kind === 'text' && !word ? await callBackTask(db, { enquiry, body, messageId: m.id, at }, (t, b, h) => notifyEnquiryTeam(t, b, h)).catch(() => null) : null;
 
+  // …and a friendly reply to say so, in the owner's voice, a few minutes later (not instantly).
+  const callReply = callBack?.created && callBack.when ? await queueCallBackReply(db, enquiry, { when: callBack.when as CallWhen, body, messageId: m.id }).catch(() => null) : null;
+
   // "Call me at 12": check the diary and ask whether to add it (the task above already covers "today" and "tomorrow" on their own).
   if (kind === 'text' && !word && !callBack?.created) await suggestCall({ enquiryId: enquiry.id, name: enquiry.name || '', body, source: `wa:${m.id}`, via: 'whatsapp', receivedAt: at }, (t, b, h) => notifyEnquiryTeam(t, b, h)).catch(() => null);
 
@@ -234,17 +238,20 @@ export async function handleInboundMessage(m: InboundMessage, profileName: strin
   else if (word === 'stop') lines.push('Automatic WhatsApps to them are now off. You can still reply by hand.');
   else if (word === 'start') lines.push('Automatic WhatsApps to them are back on.');
   if (callBack?.created) lines.push(`Call task added for ${callBack.when}.`);
+  if (callReply) lines.push(`Reply to say you’ll call: “${callReply.text}” goes in ~${Math.max(1, Math.round(callReply.seconds / 60))} min — tap to check, edit or cancel.`);
   if (queued) lines.push(`Smart reply “${queued.rule}” sends in ~${Math.max(1, Math.round(queued.seconds / 60))} min — tap to check, edit or cancel.`);
+  // The queued automatic reply (smart reply or the call-back one) the notification can send now or cancel.
+  const autoOutboxId = (queued ?? callReply)?.outboxId;
   await notifyEnquiryTeam(created ? `New WhatsApp lead: ${who}` : `WhatsApp from ${who}`, lines.join('\n'), inboxHref(enquiry.id), {
     tag: chatTag(enquiry.id),
     ref: chatRef(enquiry.id),
-    ...(queued?.outboxId
+    ...(autoOutboxId
       ? {
           actions: [
             { action: 'outbox-send', title: 'Send now' },
             { action: 'outbox-cancel', title: 'Cancel reply' },
           ],
-          data: { outboxId: queued.outboxId },
+          data: { outboxId: autoOutboxId },
         }
       : {}),
   });
@@ -385,6 +392,30 @@ async function queueSmartReply(db: Db, enquiry: EnquiryWa, text: string, replyTo
     .select('id')
     .single();
   return { rule: rule.name, seconds: (at.getTime() - Date.now()) / 1000, outboxId: row?.id as string | undefined };
+}
+
+/**
+ * "Call me tomorrow": a friendly "No problem, I'll give you a call tomorrow", written in the owner's own voice (call-reply.ts),
+ * a few minutes later rather than at once (so it reads as someone who thought about it), and not in quiet hours. It waits in
+ * their chat with Send now and Cancel; a reply typed by hand, or smart replies off for them, stops it. Null when none is queued.
+ */
+async function queueCallBackReply(db: Db, enquiry: EnquiryWa, x: { when: CallWhen; body: string; messageId: string }) {
+  if (enquiry.wa_auto_off) return null;
+  const since = new Date(Date.now() - HUMAN_TAKEOVER_MS).toISOString();
+  const [{ data: human }, { data: waiting }] = await Promise.all([
+    db.from('whatsapp_messages').select('id').eq('enquiry_id', enquiry.id).eq('direction', 'out').or('sent_by.not.is.null,via.eq.whatsapp-app').gte('created_at', since).limit(1),
+    // Someone's written a reply that's waiting to go, or this message already has its answer queued.
+    db.from('whatsapp_outbox').select('id').eq('enquiry_id', enquiry.id).eq('status', 'pending').or(`kind.eq.scheduled,reply_to.eq.${x.messageId}`).limit(1),
+  ]);
+  if (human?.length || waiting?.length) return null;
+  const first = (enquiry.name || '').trim().split(/\s+/)[0] || '';
+  const text = await draftCallReply({ enquiryId: enquiry.id, first, when: x.when, customerSaid: x.body });
+  const settings = await getSettings();
+  // Thinking time: four to ten minutes, never instant.
+  let at = new Date(Date.now() + pickDelaySeconds(240, 600) * 1000);
+  if (settings.smartRepliesQuietHours) at = nextAwake(at, settings);
+  const { data: row } = await db.from('whatsapp_outbox').insert({ enquiry_id: enquiry.id, kind: 'reply', body: text, reply_to: x.messageId, send_after: at.toISOString() }).select('id').single();
+  return row ? { rule: 'Call-back reply', seconds: (at.getTime() - Date.now()) / 1000, outboxId: row.id as string, text } : null;
 }
 
 /**
