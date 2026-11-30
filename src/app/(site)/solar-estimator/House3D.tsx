@@ -62,10 +62,12 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const P = planes.map((p) => ({ ...p, o: p.outer.map(loc), h: p.holes.map((r) => r.map(loc)) }));
       const zOf = (p: (typeof P)[number], x: number, y: number) => p.plane.a * x + p.plane.b * y + p.plane.c;
       /** The roof height over a point: the highest plane that covers it (or comes within 60 cm of it). */
+      // Never above the highest point any plane reaches (planes run on past a ridge or a gable when extended).
+      const top = Math.max(...P.flatMap((p) => p.o.map((q) => zOf(p, q.x, q.y))));
       const roofAt = (q: V2) => {
         let best = -Infinity;
         for (const p of P) if (inside(q, p.o) || toRing(q, p.o) < 0.6) best = Math.max(best, zOf(p, q.x, q.y));
-        return best;
+        return Math.min(best, top);
       };
       const eave = Math.max(1.5, Math.min(...P.flatMap((p) => p.o.map((q) => zOf(p, q.x, q.y)))));
 
