@@ -116,7 +116,17 @@ export const compassWord = (bearing: number) => POINTS[Math.round((((bearing % 3
 export type MapPanel = { lat: number; lng: number; o: 'p' | 'l'; az: number; pt?: number };
 type LL = { lat: number; lng: number };
 /** One roof plane as we measured it: its outline with holes cut for chimneys and skylights, and how it lies. */
-export type MapPlane = { outer: LL[]; holes: LL[][]; pitch: number; bearing: number; areaM2: number; panels: number; usable: boolean };
+export type MapPlane = {
+  outer: LL[];
+  holes: LL[][];
+  pitch: number;
+  bearing: number;
+  areaM2: number;
+  panels: number;
+  usable: boolean;
+  /** Height above the ground at a point x metres east and y metres north of the map centre: a·x + b·y + c (for the 3D view). */
+  plane?: { a: number; b: number; c: number };
+};
 /** Something on the roof that panels are kept clear of. */
 export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels'; outline: LL[]; areaM2: number; heightM: number };
 export type MapData = {

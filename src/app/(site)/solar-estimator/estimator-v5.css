@@ -147,6 +147,21 @@ body:has(.v5){overflow-x:clip}
 .v5-stage .est-obj{animation:v5-fadein .6s ease both}
 @keyframes v5-fadein{from{opacity:0}to{opacity:1}}
 
+/* 4b. The house in 3D */
+.h3d{position:relative;width:100%;aspect-ratio:4/3;overflow:hidden;background:linear-gradient(#e9e2d2,#d4cbb7)}
+.h3d canvas{display:block;width:100%!important;height:100%!important;cursor:grab;touch-action:pan-y}
+.h3d canvas:active{cursor:grabbing}
+.h3d-tag{position:absolute;left:0;top:0;pointer-events:none;font-family:var(--mono);font-size:11px;background:var(--ink);color:var(--solar);padding:3px 6px;white-space:nowrap;transition:opacity .4s;opacity:0}
+.h3d-tag--plane{border-radius:50%;width:24px;height:24px;display:grid;place-items:center;padding:0;border:2px solid var(--solar);color:#fff}
+.v5-stage .v5-h3d{aspect-ratio:1/1}
+.v5-three{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:36px;align-items:center;margin-top:30px}
+.v5-stage--3d{background:linear-gradient(#e9e2d2,#d4cbb7);border-color:var(--line-d)}
+.v5-stage--3d .v5-h3d{aspect-ratio:4/3}
+.v5-legend{list-style:none;margin:20px 0 0;padding:0;display:grid;gap:10px}
+.v5-legend li{display:flex;align-items:center;gap:10px}
+.v5-legend i{flex:none;width:16px;height:16px;border:1px solid var(--line-d)}
+.v5-dark .v5-lead,.v5-dark .v5-note{color:var(--muted-d)}
+
 /* 5. The working */
 .v5-work{padding-top:70px}
 .v5-workgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:30px 0 14px}
@@ -191,7 +206,7 @@ body:has(.v5){overflow-x:clip}
 .v5-disc{position:relative;margin:40px auto 0;font-size:.78rem;color:var(--muted-d)}
 
 @media(max-width:960px){
-  .v5-hero__in,.v5-sav,.v5-trust,.v5-final__in,.v5-workgrid{grid-template-columns:1fr}
+  .v5-hero__in,.v5-sav,.v5-trust,.v5-final__in,.v5-workgrid,.v5-three{grid-template-columns:1fr}
   .v5-systems,.v5-systems.n2{grid-template-columns:1fr;gap:32px}
   .v5-sys.rec{order:-1}
   .v5-facts{grid-template-columns:repeat(3,1fr)}.v5-facts div:nth-child(3n){border-right:0}.v5-facts div:nth-child(-n+3){border-bottom:1px solid var(--line)}

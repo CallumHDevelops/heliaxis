@@ -241,11 +241,15 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW: PANEL_W, panelH: PANEL_H, clearance: 0.4, gap: 0.02 });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
     const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
+    // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
+    const zs = faces.flatMap((f) => f.cells.map((k) => g.z[k])).filter(Number.isFinite).sort((p, q) => p - q);
+    const ground = model.groundZ ?? (zs[0] ?? 0) - 5;
     const planes: MapPlane[] = model.planes
       .filter((p) => p.areaM2 >= 3)
       .map((p) => {
         const f = faces.find((x) => x.id === p.id)!;
-        return { outer: ring(p.outer), holes: p.holes.map(ring), pitch: p.pitch, bearing: p.bearing, areaM2: p.areaM2, panels: placed.filter((x) => x.face === p.id).length, usable: isUsable(f) };
+        const r3 = (v: number) => Math.round(v * 1000) / 1000;
+        return { outer: ring(p.outer), holes: p.holes.map(ring), pitch: p.pitch, bearing: p.bearing, areaM2: p.areaM2, panels: placed.filter((x) => x.face === p.id).length, usable: isUsable(f), plane: { a: r3(p.plane.a), b: r3(p.plane.b), c: r3(p.plane.c - ground) } };
       })
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
     const objects: MapObject[] = model.objects.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM }));

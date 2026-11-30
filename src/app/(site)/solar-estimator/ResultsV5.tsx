@@ -14,6 +14,7 @@ import { SurveyModal } from './SurveyModal';
 import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, type QuoteDone } from './QuoteParts';
 import { SchemeBadge } from './SchemeBadge';
 import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
+import { House3D } from './House3D';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
 const gbpRound = (n: number, step = 50) => gbp(Math.round(n / step) * step);
@@ -215,9 +216,20 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const [booking, setBooking] = useState(false);
   const [quoteDone, setQuoteDone] = useState<QuoteDone | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
-  const [view, setView] = useState<'photo' | 'planes'>('photo');
+  const [view, setView] = useState<'photo' | 'planes' | '3d'>('photo');
+  const [view3d, setView3d] = useState<'built' | 'planes'>('built');
+  const [show3d, setShow3d] = useState(false);
+  const sec3d = useRef<HTMLElement>(null);
   const captureRef = useRef<HTMLDivElement>(null);
   useExitIntent(!quoteDone && !booking, () => setExitOpen(true));
+  // The big 3D view loads its library only once its section comes near the screen.
+  useEffect(() => {
+    const el = sec3d.current;
+    if (!el || show3d || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setShow3d(true), { rootMargin: '300px' });
+    io.observe(el);
+    return () => io.disconnect();
+  });
   useEffect(() => {
     track('est_results_viewed');
     pixel('ViewContent', { content_name: 'solar-estimate', content_category: inputs.who, currency: 'GBP', value: Math.round(r.cost), kwp: Number(r.kwp.toFixed(2)), battery: r.batteryKwh > 0 });
@@ -276,6 +288,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const hasPlanes = !!(map?.planes?.length || map?.faces?.length);
   const roofPlanes = map?.planes ?? [];
   const roofObjects = map?.objects ?? [];
+  const has3d = roofPlanes.some((p) => !!p.plane);
   const choices = systemChoices(inputs, settings);
   const shown = displayOrder(choices);
   const chosen = chosenKey(inputs, r, choices);
@@ -299,19 +312,20 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
           <div className={`v5-stage v5-rv${view === 'planes' ? ' planes' : ''}`}>
             {map && hasPlanes && (
               <div className="v5-tabs" role="group" aria-label="Roof view">
-                {(
-                  [
-                    ['photo', 'Satellite'],
-                    ['planes', 'Roof planes'],
-                  ] as const
-                ).map(([k, label]) => (
+                {([['photo', 'Satellite'], ['planes', 'Roof planes'], ...(has3d ? [['3d', '3D']] : [])] as ['photo' | 'planes' | '3d', string][]).map(([k, label]) => (
                   <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}>
                     {label}
                   </button>
                 ))}
               </div>
             )}
-            {map && roofHit ? <SolarMap map={map} panels={r.panels} address={roofHit.address} planes={view === 'planes'} /> : <PanelGrid panels={r.panels} />}
+            {map && roofHit && view === '3d' ? (
+              <House3D map={map} panels={r.panels} className="v5-h3d" />
+            ) : map && roofHit ? (
+              <SolarMap map={map} panels={r.panels} address={roofHit.address} planes={view === 'planes'} />
+            ) : (
+              <PanelGrid panels={r.panels} />
+            )}
           </div>
           <div className="v5-say v5-rv">
             <span className="v5-eb">
@@ -640,6 +654,42 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
               </div>
             </div>
             {roofHit.imageryDate && <p className="v5-note v5-rv">Satellite picture from {roofHit.imageryDate}.</p>}
+          </div>
+        </section>
+      )}
+
+      {/* 4b. The house in 3D, from the same measurements. */}
+      {map && roofHit && has3d && (
+        <section className="v5-sec v5-dark" aria-labelledby="v5-3d" ref={sec3d}>
+          <div className="wrap">
+            <span className="v5-eb v5-rv">
+              <Spark /> Your home in 3D
+            </span>
+            <h2 id="v5-3d" className="v5-rv">
+              See exactly where it goes.
+            </h2>
+            <div className="v5-three">
+              <div className="v5-stage v5-stage--3d v5-rv">
+                <div className="v5-tabs" role="group" aria-label="3D view">
+                  {([['built', 'As built'], ['planes', 'Roof planes']] as const).map(([k, label]) => (
+                    <button key={k} type="button" aria-pressed={view3d === k} onClick={() => setView3d(k)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {show3d ? <House3D map={map} panels={r.panels} planesView={view3d === 'planes'} className="v5-h3d" /> : <div className="h3d v5-h3d" />}
+              </div>
+              <div className="v5-rv">
+                <p className="v5-lead">Drag to turn your home. Switch to roof planes to see how each slope is used and what we keep clear.</p>
+                <ul className="v5-legend">
+                  <li><i style={{ background: '#F8BC1E' }} />Planes with panels</li>
+                  <li><i style={{ background: '#A69F8E' }} />Planes we leave empty</li>
+                  <li><i style={{ background: '#8a5a44' }} />Chimneys and other objects, kept clear</li>
+                  <li><i style={{ background: '#1b2230' }} />{r.panels} panels, {r.kwp.toFixed(2)} kWp</li>
+                </ul>
+                <p className="v5-note" style={{ textAlign: 'left' }}>A model from aerial height data and pictures. Your survey confirms every measurement.</p>
+              </div>
+            </div>
           </div>
         </section>
       )}

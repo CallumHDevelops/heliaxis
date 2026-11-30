@@ -29,6 +29,8 @@ export type RoofPlane = {
   /** Lowest and highest points of the plane above the ground (metres). */
   eaveM: number;
   ridgeM: number;
+  /** The plane's height: z = a·x + b·y + c (metres above sea level, x east and y north of the grid centre). */
+  plane: { a: number; b: number; c: number };
 };
 export type RoofModel = {
   planes: RoofPlane[];
@@ -221,6 +223,7 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
       holes: o.holes,
       eaveM: groundZ !== null ? Math.round((lo - groundZ) * 10) / 10 : NaN,
       ridgeM: groundZ !== null ? Math.round((hi - groundZ) * 10) / 10 : NaN,
+      plane: f.plane,
     });
   }
   const sloped = planes.filter((p) => p.pitch >= 10 && Number.isFinite(p.eaveM));
