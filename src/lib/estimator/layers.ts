@@ -3,7 +3,8 @@ import { fromArrayBuffer } from 'geotiff';
 import { convergence, toUtm } from './utm';
 import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid } from './planes';
 import { inside, type LngLat } from './overlay';
-import { usableAspect, type MapObject, type MapPanel, type MapPlane } from './roof';
+import { usableAspect, type MapNeighbour, type MapObject, type MapPanel, type MapPlane } from './roof';
+import { outlineOf } from './outline';
 import { buildRoofModel } from './roof-model';
 
 /**
@@ -82,6 +83,7 @@ export type RoofAnalysis = {
   objects: MapObject[];
   eaveM: number | null;
   storeys: number | null;
+  neighbours: MapNeighbour[];
   main: { bearing: number; pitch: number; areaM2: number } | null;
   /** The building outline moved (up to 2 m) to sit on the building in the picture, or null when none was given. */
   outline: LngLat[] | null;
@@ -94,11 +96,72 @@ export type RoofAnalysis = {
   /** What the analysis saw, for the ?debug view: each face found and how many panels it took. */
   /** The grid itself, for working on the analysis away from the site (previews only, with ?debug=raw): heights in cm (Int16), the
    * building cells (Uint8), yearly sun (Uint16) and the picture's colour (RGB, 3 bytes a cell), each base64, row by row from the north-west. */
-  raw?: { n: number; cell: number; z: string; ok: string; flux: string; rgb: string | null };
+  raw?: { n: number; cell: number; z: string; ok: string; flux: string; rgb: string | null; built?: string };
   info: { imageryQuality?: string; okCells: number; faces: { bearing: number; pitch: number; areaM2: number; cells: number; panels: number; usable: boolean; fluxMedian: number | null; centre: { x: number; y: number }; /** The face seen from above in its own frame, 40 cm squares: # on the face and sunny enough, ~ on the face but too shaded for panels, . not on it (only with ?debug, for the biggest usable face). */ plan?: string[] }[] };
 };
 
 const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
+
+/**
+ * The houses joined on to this one (a semi's other half, the next houses in a terrace): building cells that touch ours but lie outside
+ * our outline, within 16 m. Each is drawn in 3D as plain context, so ours is the only house in colour. Their roof planes come from the
+ * same plane finding as ours; heights are from the ground.
+ */
+function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: number; y: number }[]; planes: { outer: { x: number; y: number }[]; plane: { a: number; b: number; c: number } }[] }[] {
+  const { n, cell } = g;
+  const near = Math.round(16 / cell);
+  const seen = new Uint8Array(n * n);
+  const queue: number[] = [];
+  for (let k = 0; k < n * n; k++) if (g.ok[k]) { seen[k] = 1; queue.push(k); }
+  const theirs: number[] = [];
+  for (let q = 0; q < queue.length; q++) {
+    const k = queue[q];
+    const i = k % n;
+    const j = (k - i) / n;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
+      const m = nj * n + ni;
+      if (seen[m] || !built[m] || Math.abs(ni - n / 2) > near || Math.abs(nj - n / 2) > near) continue;
+      seen[m] = 1;
+      queue.push(m);
+      theirs.push(m);
+    }
+  }
+  if (!theirs.length) return [];
+  // Split into separate houses where they do not touch each other (the two sides of a mid-terrace).
+  const mine = new Uint8Array(n * n);
+  for (const k of theirs) mine[k] = 1;
+  const groups: number[][] = [];
+  const done = new Uint8Array(n * n);
+  for (const s of theirs) {
+    if (done[s]) continue;
+    const grp = [s];
+    done[s] = 1;
+    for (let q = 0; q < grp.length; q++) {
+      const k = grp[q];
+      const i = k % n;
+      const j = (k - i) / n;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const m = (j + dj) * n + i + di;
+        if (i + di >= 0 && j + dj >= 0 && i + di < n && j + dj < n && mine[m] && !done[m]) { done[m] = 1; grp.push(m); }
+      }
+    }
+    if (grp.length * cell * cell >= 12) groups.push(grp);
+  }
+  return groups.slice(0, 4).map((grp) => {
+    const ok = new Uint8Array(n * n);
+    for (const k of grp) ok[k] = 1;
+    const faces = detectFaces({ ...g, ok });
+    const outline = outlineOf(grp, n, cell, { tol: 0.3 })?.outer ?? [];
+    const planes = faces
+      .filter((f) => f.areaM2 >= 3)
+      .map((f) => ({ outer: outlineOf(f.cells, n, cell, { tol: 0.3, mainDeg: -f.bearing })?.outer ?? [], plane: { a: Math.round(f.plane.a * 1000) / 1000, b: Math.round(f.plane.b * 1000) / 1000, c: Math.round((f.plane.c - ground) * 1000) / 1000 } }))
+      .filter((p) => p.outer.length >= 3);
+    return { outline, planes };
+  }).filter((nb) => nb.outline.length >= 3);
+}
 
 export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number } } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
@@ -130,6 +193,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const mPerLat = 111320;
     const mPerLng = 111320 * Math.cos((centre.lat * Math.PI) / 180);
     let poly = outline;
+    // Every building cell in the mask, ours or not: the houses joined on to this one are found from it.
+    const built = new Uint8Array(n * n);
     let shift: { x: number; y: number } | null = null;
     const inOutline = (x: number, y: number) => {
       const area = poly;
@@ -187,6 +252,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         if (!Number.isFinite(z)) continue;
         g.z[j * n + i] = z;
         const m = mask ? at(mask, e, nn) : 1;
+        if (m > 0) built[j * n + i] = 1;
         if (m > 0 && inOutline(x, y)) g.ok[j * n + i] = 1;
         if (flux) {
           const f = at(flux, e, nn);
@@ -237,7 +303,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         zc[k] = Number.isFinite(g.z[k]) ? Math.max(-32000, Math.min(32000, Math.round(g.z[k] * 100))) : -32768;
         fl[k] = Number.isFinite(g.flux[k]) ? Math.min(65535, Math.round(g.flux[k])) : 0;
       }
-      raw = { n, cell: CELL_M, z: b64(zc), ok: b64(g.ok), flux: b64(fl), rgb: col ? b64(col) : null };
+      raw = { n, cell: CELL_M, z: b64(zc), ok: b64(g.ok), flux: b64(fl), rgb: col ? b64(col) : null, built: b64(built) };
     }
     const faces = detectFaces(g);
     if (!faces.length) return { ok: false, why: 'no roof faces found in the height map' };
@@ -259,6 +325,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       })
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
     const objects: MapObject[] = model.objects.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM }));
+    const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, built, ground).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
     // For ?debug: the biggest usable face drawn square-on in its own frame (rows run along the eaves), so holes and edges show.
     const planFace = faces.filter(isUsable).reduce<(typeof faces)[number] | null>((a, b) => (!a || b.areaM2 > a.areaM2 ? b : a), null);
     const planOf = (f: (typeof faces)[number]) => {
@@ -302,6 +369,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         objects,
         eaveM: model.eaveM,
         storeys: model.storeys,
+        neighbours,
         outline: poly,
         shift,
         main: { bearing: Math.round(mainFace.bearing), pitch: Math.round(mainFace.pitch), areaM2: Math.round(mainFace.areaM2) },

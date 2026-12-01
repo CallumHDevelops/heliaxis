@@ -142,7 +142,10 @@ export type MapData = {
   /** Height of the eaves above the ground (metres) and the storeys that suggests. */
   eaveM?: number | null;
   storeys?: number | null;
+  /** The houses joined on (semi-detached and terraced), for the 3D view: each one's footprint and roof planes, heights from the ground. */
+  neighbours?: MapNeighbour[];
 };
+export type MapNeighbour = { outline: LL[]; planes: { outer: LL[]; plane: { a: number; b: number; c: number } }[] };
 
 export function mapFromGoogle(b: GoogleBuilding | null | undefined, fallbackCentre: { lat: number; lng: number }): MapData | null {
   const sp = b?.solarPotential;

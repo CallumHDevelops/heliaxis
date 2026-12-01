@@ -31,7 +31,7 @@ export function SolarMap({ map, panels, address, plain = false, planes = false }
             <>
               {/* The rest of the picture is dimmed a little, and the property lit with a light wash, so it is clear which building we mean. */}
               <path d={`M0,0H${MAP_SIZE}V${MAP_SIZE}H0Z M${outline.map((o) => `${o.x.toFixed(1)},${o.y.toFixed(1)}`).join(' L')}Z`} fill="rgba(12,12,10,.28)" fillRule="evenodd" />
-              <polygon points={pointsAttr(outline)} fill="rgba(255,214,90,.2)" stroke="#fff" strokeWidth="2" strokeLinejoin="round" />
+              <polygon points={pointsAttr(outline)} fill="rgba(255,214,90,.2)" stroke={planes && !plain ? '#f8bc1e' : '#fff'} strokeWidth={planes && !plain ? 2.6 : 2} strokeDasharray={planes && !plain ? '7 4' : undefined} strokeLinejoin="round" />
             </>
           )}
           {!plain && planes && map.planes?.length ? (

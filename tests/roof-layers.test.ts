@@ -85,3 +85,25 @@ describe('analyseRoof with the admin’s own panel', () => {
     expect([big.roof.panelW, big.roof.panelH]).toEqual([1.3, 2.4]);
   });
 });
+
+describe('analyseRoof on a semi', () => {
+  it('finds the other half as a neighbour, with its roof, and keeps our panels on our half', async () => {
+    vi.stubGlobal('fetch', async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? mask : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    });
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    // Our half: the west 5 m of the 10 m building (x from -5 to 0), as an outline in latitude and longitude.
+    const mLat = 111320;
+    const mLng = 111320 * Math.cos((centre.lat * Math.PI) / 180);
+    const ll = (x: number, y: number) => ({ lat: centre.lat + y / mLat, lng: centre.lng + x / mLng });
+    const outline = [ll(-5, -3.5), ll(0, -3.5), ll(0, 3.5), ll(-5, 3.5)];
+    const out = await analyseRoof(centre, outline, 'k', 'https://heliaxis.co.uk');
+    if (!out.ok) throw new Error(out.why);
+    expect(out.roof.neighbours).toHaveLength(1);
+    expect(out.roof.neighbours[0].planes.length).toBeGreaterThanOrEqual(1);
+    for (const p of out.roof.panels) expect((p.lng - centre.lng) * mLng).toBeLessThan(0.1);
+  });
+});

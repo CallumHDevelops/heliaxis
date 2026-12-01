@@ -166,6 +166,80 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       walls.castShadow = walls.receiveShadow = true;
       scene.add(walls);
 
+      // The houses joined on (a semi's other half, the rest of a terrace), as plain grey context, so ours is the house in colour.
+      const greyWall = new THREE.MeshStandardMaterial({ color: 0xd6d1c6, roughness: 1, side: THREE.DoubleSide });
+      const greyRoof = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 0.95, side: THREE.DoubleSide });
+      for (const nb of map.neighbours ?? []) {
+        const NP = nb.planes.map((p) => ({ plane: p.plane, o: p.outer.map(loc) }));
+        if (!NP.length) continue;
+        const nz = (p: (typeof NP)[number], x: number, y: number) => p.plane.a * x + p.plane.b * y + p.plane.c;
+        const ntop = Math.max(...NP.flatMap((p) => p.o.map((q) => nz(p, q.x, q.y))));
+        const neave = Math.max(1.5, Math.min(...NP.flatMap((p) => p.o.map((q) => nz(p, q.x, q.y)))));
+        const nAt = (q: V2) => {
+          let best = -Infinity;
+          for (const p of NP) if (inside(q, p.o) || toRing(q, p.o) < 0.6) best = Math.max(best, nz(p, q.x, q.y));
+          return Math.min(Math.max(best, neave), ntop);
+        };
+        for (const p of NP) {
+          const tris = THREE.ShapeUtils.triangulateShape(p.o.map((q) => new THREE.Vector2(q.x, q.y)), []);
+          const pos: number[] = [];
+          for (const t of tris) for (const k of t) {
+            const v = V(p.o[k].x, p.o[k].y, nz(p, p.o[k].x, p.o[k].y));
+            pos.push(v.x, v.y, v.z);
+          }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          geo.computeVertexNormals();
+          const mesh = new THREE.Mesh(geo, greyRoof);
+          mesh.castShadow = mesh.receiveShadow = true;
+          scene.add(mesh);
+        }
+        const ring = nb.outline.map(loc);
+        const wp: number[] = [];
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i];
+          const b = ring[(i + 1) % ring.length];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.5));
+          for (let st = 0; st < steps; st++) {
+            const p0 = { x: a.x + ((b.x - a.x) * st) / steps, y: a.y + ((b.y - a.y) * st) / steps };
+            const p1 = { x: a.x + ((b.x - a.x) * (st + 1)) / steps, y: a.y + ((b.y - a.y) * (st + 1)) / steps };
+            const q = [V(p0.x, p0.y, 0), V(p1.x, p1.y, 0), V(p1.x, p1.y, nAt(p1)), V(p0.x, p0.y, nAt(p0))];
+            for (const k of [0, 1, 2, 0, 2, 3]) wp.push(q[k].x, q[k].y, q[k].z);
+          }
+        }
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.Float32BufferAttribute(wp, 3));
+        wg.computeVertexNormals();
+        const nw = new THREE.Mesh(wg, greyWall);
+        nw.castShadow = nw.receiveShadow = true;
+        scene.add(nw);
+      }
+
+      // The boundary of the property: a gold line round the outline on the ground, and over the roof where it meets a neighbour's.
+      if (map.outline?.length) {
+        const gold = new THREE.MeshBasicMaterial({ color: 0xf8bc1e });
+        const tube = (pts: import('three').Vector3[]) => {
+          const path = new THREE.CurvePath<import('three').Vector3>();
+          for (let i = 0; i < pts.length - 1; i++) path.add(new THREE.LineCurve3(pts[i], pts[i + 1]));
+          scene.add(new THREE.Mesh(new THREE.TubeGeometry(path, Math.max(8, pts.length * 2), 0.06, 6, false), gold));
+        };
+        const ring = map.outline.map(loc);
+        const roofLine: import('three').Vector3[] = [];
+        const groundLine: import('three').Vector3[] = [];
+        for (let i = 0; i <= ring.length; i++) {
+          const a = ring[i % ring.length];
+          const b = ring[(i + 1) % ring.length];
+          const steps = i === ring.length ? 1 : Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.4));
+          for (let st = 0; st < steps; st++) {
+            const q = i === ring.length ? a : { x: a.x + ((b.x - a.x) * st) / steps, y: a.y + ((b.y - a.y) * st) / steps };
+            groundLine.push(V(q.x, q.y, 0.04));
+            roofLine.push(V(q.x, q.y, Math.max(eave, roofAt(q)) + 0.08));
+          }
+        }
+        tube(groundLine);
+        if (map.neighbours?.length) tube(roofLine);
+      }
+
       // Objects on the roof, at their real height above the plane they sit on.
       const tags: { el: HTMLSpanElement; at: import('three').Vector3 }[] = [];
       for (const o of map.objects ?? []) {

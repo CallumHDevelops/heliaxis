@@ -685,6 +685,8 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                   <li><i style={{ background: '#F8BC1E' }} />Planes with panels</li>
                   <li><i style={{ background: '#A69F8E' }} />Planes we leave empty</li>
                   <li><i style={{ background: '#8a5a44' }} />Chimneys and other objects, kept clear</li>
+                  {map.outline?.length ? <li><i style={{ background: '#f8bc1e', height: 4 }} />Your property’s boundary</li> : null}
+                  {map.neighbours?.length ? <li><i style={{ background: '#9a948a' }} />The {map.neighbours.length > 1 ? 'houses' : 'house'} joined on to yours</li> : null}
                   <li><i style={{ background: '#1b2230' }} />{r.panels} panels, {r.kwp.toFixed(2)} kWp</li>
                 </ul>
                 <p className="v5-note" style={{ textAlign: 'left' }}>A model from aerial height data and pictures. Your survey confirms every measurement.</p>
