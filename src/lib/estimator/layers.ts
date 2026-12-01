@@ -167,7 +167,7 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
   }).filter((nb) => nb.outline.length >= 3);
 }
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number } } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number }; block?: LngLat[][] } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -206,8 +206,10 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       // A little give each way (30 cm): the outline and the picture never line up exactly, but a party wall is a hard limit.
       return [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dy]) => inside({ lat: centre.lat + (y + dy) / mPerLat, lng: centre.lng + (x + dx) / mPerLng }, area));
     };
-    // The outline is surveyed at the eaves and the picture is taken from above at an angle, so they can sit a metre or two apart.
-    // Slide the outline until it covers as much of the building mask as it can (the smallest move that does), within 2 m.
+    // The outline is surveyed at the eaves and the picture is taken from above at an angle, so they can sit a metre or two apart, and
+    // Google's older pictures can be several metres off the map. Slide the outline until it sits on the building in the picture. With
+    // the whole block it belongs to (a semi's pair, a terrace's row) that fit is clear-cut, so it may move up to 6 m; alone, 2 m.
+    const block = opts.block && opts.block.length > 1 ? opts.block : null;
     if (outline && mask) {
       const mk = new Uint8Array(n * n);
       const inside0: number[] = [];
@@ -217,27 +219,33 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
           const e = c.e + x * Math.cos(gam) - y * Math.sin(gam);
           const nn = c.n + x * Math.sin(gam) + y * Math.cos(gam);
           if (at(mask, e, nn) > 0) mk[j * n + i] = 1;
-          if (inside({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng }, outline)) inside0.push(j * n + i);
+          const ll = { lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng };
+          if (block ? block.some((r) => inside(ll, r)) : inside(ll, outline)) inside0.push(j * n + i);
         }
       }
-      const R = Math.round(2 / CELL_M);
+      const R = Math.round((block ? 6 : 2) / CELL_M);
+      // Building cells covered, less half for each cell of the outline that lands off the building.
       const score = (si: number, sj: number) => {
         let hit = 0;
+        let miss = 0;
         for (const k of inside0) {
           const i = (k % n) + si;
           const j = (k - (k % n)) / n + sj;
           if (i >= 0 && j >= 0 && i < n && j < n && mk[j * n + i]) hit++;
+          else miss++;
         }
-        return hit;
+        return hit - (block ? 0.5 * miss : 0);
       };
       const base = score(0, 0);
       let best = { si: 0, sj: 0, v: base - 0 };
-      for (let sj = -R; sj <= R; sj++) {
-        for (let si = -R; si <= R; si++) {
-          const v = score(si, sj) - 0.6 * Math.hypot(si, sj);
-          if (v > best.v) best = { si, sj, v };
-        }
-      }
+      const tryAt = (si: number, sj: number) => {
+        const v = score(si, sj) - 0.6 * Math.hypot(si, sj);
+        if (v > best.v) best = { si, sj, v };
+      };
+      // Every other cell first, then the cells round the best of those.
+      for (let sj = -R; sj <= R; sj += 2) for (let si = -R; si <= R; si += 2) tryAt(si, sj);
+      const c0 = { ...best };
+      for (let sj = c0.sj - 1; sj <= c0.sj + 1; sj++) for (let si = c0.si - 1; si <= c0.si + 1; si++) tryAt(si, sj);
       // Only worth moving for a real improvement (3% of the outline's area or more).
       if ((best.si || best.sj) && score(best.si, best.sj) - base >= inside0.length * 0.03) {
         const dx = best.si * CELL_M;

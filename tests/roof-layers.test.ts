@@ -107,3 +107,26 @@ describe('analyseRoof on a semi', () => {
     for (const p of out.roof.panels) expect((p.lng - centre.lng) * mLng).toBeLessThan(0.1);
   });
 });
+
+describe('lining the map up with the picture', () => {
+  it('slides a semi’s outline 4 m back onto the building when the map and picture disagree', async () => {
+    vi.stubGlobal('fetch', async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? mask : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    });
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const mLat = 111320;
+    const mLng = 111320 * Math.cos((centre.lat * Math.PI) / 180);
+    // The map has the pair 4 m further east than the picture does.
+    const ll = (x: number, y: number) => ({ lat: centre.lat + y / mLat, lng: centre.lng + (x + 4) / mLng });
+    const ours = [ll(-5, -3.5), ll(0, -3.5), ll(0, 3.5), ll(-5, 3.5)];
+    const theirs = [ll(0, -3.5), ll(5, -3.5), ll(5, 3.5), ll(0, 3.5)];
+    const out = await analyseRoof(centre, ours, 'k', 'https://heliaxis.co.uk', { block: [ours, theirs] });
+    if (!out.ok) throw new Error(out.why);
+    expect(out.roof.shift?.x).toBeCloseTo(-4, 0);
+    // Our panels end up on our half of the picture (west of the middle).
+    for (const p of out.roof.panels) expect((p.lng - centre.lng) * mLng).toBeLessThan(0.1);
+  });
+});

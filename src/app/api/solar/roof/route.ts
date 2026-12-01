@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { fallbackYield } from '@/lib/estimator/calc';
 import { pvgisYield } from '@/lib/estimator/pvgis';
 import { buildingOutline, osmRings } from '@/lib/estimator/osm';
-import { osBuildingOutline, osDebug } from '@/lib/estimator/os-buildings';
+import { osBuildingBlock, osDebug } from '@/lib/estimator/os-buildings';
 import { place, postcodeAddresses } from '@/lib/estimator/address-lookup';
+import { matchHouse } from '@/lib/estimator/house-match';
 import { analyseRoof } from '@/lib/estimator/layers';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
@@ -92,6 +93,12 @@ async function geocode(line: string, pc: string): Promise<GeoOut> {
   return { geo: null, why };
 }
 
+/** The house in Royal Mail's list of addresses on the postcode (Ideal Postcodes). Null when it is not there. */
+async function housePoint(line: string, pc: string): Promise<Geo | null> {
+  const hit = matchHouse(line, await postcodeAddresses(pc));
+  return hit ? { lat: hit.lat, lng: hit.lng, address: `${hit.address}, ${pc.toUpperCase()}` } : null;
+}
+
 async function solar(lat: number, lng: number, key: string): Promise<{ b: GoogleBuilding & { imageryDate?: { year: number; month: number; day: number } } | null; error: boolean; why: string }> {
   const referer = process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk';
   for (const quality of ['HIGH', 'MEDIUM']) {
@@ -146,7 +153,10 @@ export async function GET(req: Request) {
 
   let result: Found | Miss = { found: false, reason: 'error' };
   try {
-    const { geo, why } = picked && picked.lat !== null && picked.lng !== null ? { geo: { lat: picked.lat, lng: picked.lng, address: picked.address }, why: 'ok' } : await geocode(line, pc);
+    // The house's point: the picked address's own, else the house found in Royal Mail's list for the postcode (Ideal Postcodes),
+    // else Google's geocoding, which can land a few doors along a terrace.
+    const listed = picked ? null : await housePoint(line, pc);
+    const { geo, why } = picked && picked.lat !== null && picked.lng !== null ? { geo: { lat: picked.lat, lng: picked.lng, address: picked.address }, why: 'ok' } : listed ? { geo: listed, why: 'ok' } : await geocode(line, pc);
     if (!geo) result = { found: false, reason: 'bad_address', detail: why };
     else {
       const { b, error, why: swhy } = await solar(geo.lat, geo.lng, key);
@@ -161,14 +171,15 @@ export async function GET(req: Request) {
         // The house's own outline is found at the address, not at the middle of Google's building: Google often treats a semi or a
         // whole terrace as one building, so its middle can sit on the party wall or a neighbour's house.
         const at = { lat: geo.lat, lng: geo.lng };
-        const outline = (await osBuildingOutline(at)) ?? (await buildingOutline(at));
+        const os = await osBuildingBlock(at);
+        const outline = os?.outline ?? (await buildingOutline(at));
         if (u.searchParams.get('debug') === 'where' && process.env.VERCEL_ENV !== 'production') {
           return json({ found: false, reason: 'error', detail: 'debug=where', where: { address: geo.address, point: at, from: picked ? 'Ideal Postcodes (picked)' : 'geocoded text', googleCentre: centre, outline, os: await osDebug(at), osm: await osmRings(at), postcode: await postcodeAddresses(pc) } } as unknown as Miss);
         }
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
         // ?debug=raw hands back the grids themselves, to work on the analysis away from the site: previews only, never the live site.
         const raw = u.searchParams.get('debug') === 'raw' && process.env.VERCEL_ENV !== 'production';
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw, panel });
+        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw, panel, block: os?.block });
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;

@@ -51,6 +51,30 @@ async function ngdOutline(p: LngLat, key: string): Promise<LngLat[] | null> {
   return typeof rings === 'string' ? null : (rings.find((ring) => inside(p, ring)) ?? null);
 }
 
+/**
+ * The house's outline and the block it belongs to: every OS NGD building that touches it, and those touching them (a semi's pair, a
+ * terrace's whole row), for lining the map up with Google's picture. The block is just the outline when NGD is not available.
+ */
+export async function osBuildingBlock(p: LngLat): Promise<{ outline: LngLat[]; block: LngLat[][] } | null> {
+  const key = process.env.OS_DATAHUB_KEY;
+  if (!key) return null;
+  const rings = await ngdRings(p, key);
+  if (typeof rings !== 'string') {
+    const own = rings.find((ring) => inside(p, ring));
+    if (own) {
+      // Joined when two outlines share a corner (to about 30 cm).
+      const m = 111320;
+      const k = Math.cos((p.lat * Math.PI) / 180);
+      const touch = (a: LngLat[], b: LngLat[]) => a.some((x) => b.some((y) => Math.hypot((x.lat - y.lat) * m, (x.lng - y.lng) * m * k) < 0.3));
+      const block = [own];
+      for (let q = 0; q < block.length; q++) for (const r of rings) if (!block.includes(r) && touch(block[q], r)) block.push(r);
+      return { outline: own, block };
+    }
+  }
+  const outline = await osBuildingOutline(p);
+  return outline ? { outline, block: [outline] } : null;
+}
+
 export async function osBuildingOutline(p: LngLat): Promise<LngLat[] | null> {
   const key = process.env.OS_DATAHUB_KEY;
   if (!key) return null;
