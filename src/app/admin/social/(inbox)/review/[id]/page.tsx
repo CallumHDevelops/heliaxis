@@ -4,11 +4,10 @@ import { notFound, redirect } from 'next/navigation';
 import { requirePortal } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { schemaReady } from '@/lib/schema-ready';
-import { AdminShell } from '@/components/admin/AdminShell';
-import { addNote, approveDraft, dismissMention, editDraft, markPosted, regenerateDraft } from '../../actions';
-import { CopyDraft } from '../../CopyDraft';
-import { ago, PLATFORM_LABEL, SEVERITY_LABEL, STATUS_LABEL, TYPE_LABEL } from '../../labels';
-import '../../social.css';
+import { addNote, approveDraft, dismissMention, editDraft, markPosted, regenerateDraft } from '../../../actions';
+import { CopyDraft } from '../../../CopyDraft';
+import { ago, PLATFORM_LABEL, SEVERITY_LABEL, STATUS_LABEL, TYPE_LABEL } from '../../../labels';
+import '../../../social.css';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Review · Social monitoring · Heliaxis', robots: { index: false, follow: false } };
@@ -65,7 +64,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
   const why = !draft?.guardrail_pass ? 'This reply has not passed the checks.' : needsApproval ? (isAdmin ? 'Approve it first.' : 'An admin needs to approve this reply first.') : undefined;
 
   return (
-    <AdminShell active="social">
+    <>
       <div className="sm-page">
         <p className="sm-back">
           <Link href="/admin/social">← Inbox</Link>
@@ -237,6 +236,6 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           </section>
         )}
       </div>
-    </AdminShell>
+    </>
   );
 }
