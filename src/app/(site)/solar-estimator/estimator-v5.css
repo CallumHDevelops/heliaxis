@@ -229,3 +229,31 @@ body:has(.v5){overflow-x:clip}
   .v5-cash .line{stroke-dashoffset:0}.v5-cash .area,.v5-cash .be,.v5-cash .belab,.v5-cash .endlab{opacity:1}
 }
 @media print{.v5-rv{opacity:1;transform:none}.v5-step,.v5-tabs,.v5-acts,.v5-final .est-quotecard,.v5-sml,.v5-again,.v5-sys .btn,.v5-work .est-adjust{display:none!important}.v5-dark{background:#fff;color:#000}}
+
+/* ── The questions: one focused screen at a time ─────────────────────────────
+   Step one is the landing page (banner, card, then the sections that sell). From the second question on, the banner and
+   those sections are put away, so the only thing on screen is the question, with the footer well below it. */
+body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
+.est-wrap.est-wrap--quiz{margin-top:0;padding-top:clamp(18px,4vh,44px);min-height:calc(100svh - 110px);background:radial-gradient(70% 55% at 50% 0%,rgba(248,188,30,.10),transparent 70%)}
+.est-wrap--quiz .est-wiz{box-shadow:0 18px 50px -24px rgba(33,31,24,.28)}
+.est-wiz{position:relative;overflow:hidden}
+/* The progress bar fills as you go. */
+.est-prog i{background:linear-gradient(var(--solar),var(--solar)) left/0% 100% no-repeat,var(--paper-2);transition:background-size .45s cubic-bezier(.2,.7,.2,1),border-color .3s}
+.est-prog .now i{background-size:100% 100%,auto}
+.est-prog .done i{background:var(--ink)}
+/* Each new question slides in from the side it came from. */
+.est-q--fwd{animation:estIn .38s cubic-bezier(.2,.7,.2,1) both}
+.est-q--back{animation:estInBack .38s cubic-bezier(.2,.7,.2,1) both}
+@keyframes estIn{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes estInBack{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
+/* A picked answer gives a small nod before the next question comes in. */
+.est-opt.on{animation:estPick .26s ease-out}
+@keyframes estPick{40%{transform:scale(.97)}to{transform:none}}
+/* The results arrive: the page rises into place behind the counting numbers. */
+.est-v5--in{animation:estResIn .7s cubic-bezier(.2,.7,.2,1) both}
+@keyframes estResIn{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+@media(max-width:840px){.est-wrap.est-wrap--quiz{padding-top:14px;min-height:calc(100svh - 100px)}}
+@media(prefers-reduced-motion:reduce){.est-q--fwd,.est-q--back,.est-opt.on,.est-v5--in{animation:none}}
+.est-quizhead{max-width:860px;margin:0 auto 12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between;font-family:var(--mono);font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);animation:estFade .4s ease-out both}
+.est-quizhead b{color:var(--amber-2);font-weight:600}
+.est-quizhead span{text-transform:none;letter-spacing:0;font-family:var(--body);font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}

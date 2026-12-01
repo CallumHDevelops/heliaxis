@@ -78,6 +78,8 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
   };
   return (
     <>
+      {/* Everything that sells: shown on the landing step and under the results, put away while the visitor answers the questions. */}
+      <div className="est-extras">
       <section className="sec est-handle" aria-labelledby="est-handle-h">
         <div className="wrap">
           <div className="sec-head center reveal">
@@ -225,6 +227,7 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
         primary={{ label: 'Book a free survey', href: '/book-a-survey?type=solar' }}
         secondary={{ label: 'Get a quote in a minute', href: '/get-a-quote' }}
       />
+      </div>
       <SiteFooter />
       <ScrollReveal />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />

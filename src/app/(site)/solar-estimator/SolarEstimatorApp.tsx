@@ -64,6 +64,10 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   const [debugText, setDebugText] = useState('');
   const [step, setStep] = useState(0);
   const [done, setDone] = useState(false);
+  // Between the last question and the results: a short "building your estimate" moment.
+  const [building, setBuilding] = useState(false);
+  // Which way the last change of question went, so the next one slides in from the right side.
+  const [dirn, setDirn] = useState<'fwd' | 'back'>('fwd');
   const [who, setWho] = useState<Who>('home');
   const [postcode, setPostcode] = useState('');
   const [dir, setDir] = useState<DirectionKey>('se_sw');
@@ -167,10 +171,32 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   const withBattery = battery ? null : estimate({ ...inputs, battery: true }, live);
 
   function go(n: number) {
+    setDirn(n < step ? 'back' : 'fwd');
     setStep(n);
     track('est_step', { step: n + 1 });
-    setTimeout(() => head.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+    toTop();
   }
+  /** Back to the top of the page, where the question (or the results) now starts: nothing is left hidden under the header. */
+  function toTop() {
+    setTimeout(() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 20);
+  }
+  /** A single-choice answer: show it picked, then move on by itself. */
+  function pickThen(set: () => void) {
+    set();
+    setTimeout(() => go(step + 1), 280);
+  }
+  /** The last question answered: a short build-up, then the results. Quick enough not to feel slow, long enough to land. */
+  function showEstimate() {
+    track('est_step', { step: STEPS.length + 1 });
+    setBuilding(true);
+    const quick = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      setDone(true);
+      setBuilding(false);
+      window.scrollTo({ top: 0 });
+    }, quick ? 600 : 2300);
+  }
+  const view = done ? 'result' : step === 0 ? 'start' : 'quiz';
   const needHouse = roofLookup && !skipLookup;
   const canNext = step === 0 ? (picker ? !!pickedId && !looking : pcOk && !looking && (!needHouse || house.trim().length > 0)) : true;
 
@@ -214,7 +240,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   return (
     <>
       {debugText && <textarea readOnly value={debugText} onFocus={(e) => e.currentTarget.select()} aria-label="Roof lookup debug" style={{ position: 'fixed', left: 8, right: 8, bottom: 8, height: 90, zIndex: 9999, fontSize: 11 }} />}
-      {!done && <section className="est-hero">
+      {view === 'start' && <section className="est-hero">
         <div className="glow" />
         <div className="wrap">
           <span className="eyebrow">South Wales · Free instant estimate</span>
@@ -224,10 +250,17 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
         </div>
       </section>}
 
-      <div className={done ? 'est-v5' : 'wrap est-wrap'} id="estimator" ref={head}>
+      <div className={done ? 'est-v5 est-v5--in' : `wrap est-wrap est-wrap--${view}`} id="estimator" ref={head} data-phase={view}>
+        {view === 'quiz' && (
+          <p className="est-quizhead">
+            <b>Your free solar estimate · {STEPS.length - step === 1 ? 'last question' : `${STEPS.length - step} quick questions left`}</b>
+            {knownAddress && <span>{knownAddress}</span>}
+          </p>
+        )}
         {!done ? (
           <div className="est-card est-wiz">
             {looking && <Finding address={picker ? query : [house, postcode].filter(Boolean).join(', ')} done={lookDone} />}
+            {building && <Finding lines={BUILDING} pace={480} address={knownAddress || 'Your estimate is nearly ready.'} done={false} />}
             <div className="est-prog" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-label={`Question ${step + 1} of ${STEPS.length}`}>
               {STEPS.map((s, i) => (
                 <span key={s} className={i < step ? 'done' : i === step ? 'now' : ''}>
@@ -240,7 +273,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
               Step {step + 1} of {STEPS.length}
             </p>
 
-            <div className="est-q">
+            <div className={`est-q est-q--${dirn}`} key={`${step}-${roofChoice}`}>
               {step === 0 && (
                 <>
                   <h2>Where is the property?</h2>
@@ -374,9 +407,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                   <h2>Does anything shade the roof?</h2>
                   <p className="est-sub">Trees, a tall building next door, a chimney. Shade cuts how much the panels make.</p>
                   <div className="est-opts three">
-                    <Opt on={shade === 'none'} onClick={() => setShade('none')} title="Hardly any" sub="Open roof, sun most of the day" />
-                    <Opt on={shade === 'some'} onClick={() => setShade('some')} title="Some" sub="Shaded for part of the day" />
-                    <Opt on={shade === 'lots'} onClick={() => setShade('lots')} title="A lot" sub="Shaded for much of the day" />
+                    <Opt on={shade === 'none'} onClick={() => pickThen(() => setShade('none'))} title="Hardly any" sub="Open roof, sun most of the day" />
+                    <Opt on={shade === 'some'} onClick={() => pickThen(() => setShade('some'))} title="Some" sub="Shaded for part of the day" />
+                    <Opt on={shade === 'lots'} onClick={() => pickThen(() => setShade('lots'))} title="A lot" sub="Shaded for much of the day" />
                   </div>
                 </>
               )}
@@ -419,7 +452,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                       <p className="est-sub">Solar makes power in daylight, so the more of your electricity you use while the sun is up, the more you save.</p>
                       <div className="est-opts two">
                         {BUSINESS_HOURS.map((h) => (
-                          <Opt key={h.key} on={daytime === h.key} onClick={() => setDaytime(h.key)} title={h.label} sub={h.sub} />
+                          <Opt key={h.key} on={daytime === h.key} onClick={() => pickThen(() => setDaytime(h.key))} title={h.label} sub={h.sub} />
                         ))}
                       </div>
                     </>
@@ -428,9 +461,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                       <h2>Who is in during the day?</h2>
                       <p className="est-sub">Solar makes power in daylight. The more you use then, the more you save.</p>
                       <div className="est-opts three">
-                        <Opt on={daytime === 'out'} onClick={() => setDaytime('out')} title="Out at work" sub="Mostly empty 9 to 5" />
-                        <Opt on={daytime === 'some'} onClick={() => setDaytime('some')} title="Some of the time" sub="Part-time or shifts" />
-                        <Opt on={daytime === 'home'} onClick={() => setDaytime('home')} title="Home most days" sub="Retired, working from home" />
+                        <Opt on={daytime === 'out'} onClick={() => pickThen(() => setDaytime('out'))} title="Out at work" sub="Mostly empty 9 to 5" />
+                        <Opt on={daytime === 'some'} onClick={() => pickThen(() => setDaytime('some'))} title="Some of the time" sub="Part-time or shifts" />
+                        <Opt on={daytime === 'home'} onClick={() => pickThen(() => setDaytime('home'))} title="Home most days" sub="Retired, working from home" />
                       </div>
                     </>
                   )}
@@ -464,15 +497,15 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                   {looking ? 'Finding your roof…' : 'Next'}
                 </button>
               ) : (
-                <button type="button" className="btn btn-solar" onClick={() => { setDone(true); go(0); }}>
-                  Show my estimate
+                <button type="button" className="btn btn-solar" disabled={building} onClick={showEstimate}>
+                  {building ? 'Working it out…' : 'Show my estimate'}
                 </button>
               )}
             </div>
             <TalkLine />
           </div>
         ) : (
-          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); }} />
+          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
         )}
       </div>
     </>
@@ -481,13 +514,14 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
 
 /** The lookup as one big spark: its top arm lights first, then the right, the bottom and the left. */
 const FINDING = ['Finding your property', 'Reading your roof from above', 'Measuring each face and its shade', 'Laying out your panels'];
-function Finding({ address, done }: { address: string; done: boolean }) {
+const BUILDING = ['Sizing your system', 'Pricing three options', 'Working out your savings', 'Putting your results together'];
+function Finding({ address, done, lines = FINDING, pace = 2200 }: { address: string; done: boolean; lines?: string[]; pace?: number }) {
   // The arm that is lighting now. It moves on every couple of seconds while we wait, and runs to the end when the answer is in.
   const [now, setNow] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setNow((n) => (done ? Math.min(n + 1, FINDING.length) : Math.min(n + 1, FINDING.length - 1))), done ? 200 : 2200);
+    const t = setInterval(() => setNow((n) => (done ? Math.min(n + 1, lines.length) : Math.min(n + 1, lines.length - 1))), done ? 200 : pace);
     return () => clearInterval(t);
-  }, [done]);
+  }, [done, lines, pace]);
   return (
     <div className="est-finding" role="status" aria-live="polite">
       <svg className="est-bigspark" viewBox="0 0 24 24" aria-hidden="true">
@@ -497,7 +531,7 @@ function Finding({ address, done }: { address: string; done: boolean }) {
           </g>
         ))}
       </svg>
-      <h2 key={Math.min(now, FINDING.length - 1)}>{FINDING[Math.min(now, FINDING.length - 1)]}…</h2>
+      <h2 key={Math.min(now, lines.length - 1)}>{lines[Math.min(now, lines.length - 1)]}…</h2>
       <p>{address || 'This takes a few seconds.'}</p>
     </div>
   );
