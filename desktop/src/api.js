@@ -142,8 +142,8 @@ async function downloadDocument(id) {
 }
 
 /** Send a message and call back with each server-sent event: tool, done or error. */
-async function send(text, threadId, emit) {
-  const r = await hap('/api/desktop/chat', { method: 'POST', body: JSON.stringify({ text, threadId: threadId || undefined }) });
+async function send(text, threadId, images, emit) {
+  const r = await hap('/api/desktop/chat', { method: 'POST', body: JSON.stringify({ text, threadId: threadId || undefined, ...(images?.length ? { images } : {}) }) });
   if (!r.ok) throw await readError(r);
   const reader = r.body.getReader();
   const dec = new TextDecoder();

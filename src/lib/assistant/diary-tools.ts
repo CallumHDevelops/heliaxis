@@ -39,6 +39,21 @@ export const DIARY_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Whose diary: the person's own, found from their profile email. Never guessed. */
+export async function ownDiary(userId: string, settings: Awaited<ReturnType<typeof getBookingSettings>>): Promise<{ key: string } | { error: string }> {
+  const { data: profile } = await createAdminClient().from('profiles').select('email').eq('id', userId).maybeSingle();
+  const email = String(profile?.email ?? '').toLowerCase();
+  const mine = settings.surveyors.filter((sv) => sv.profileEmail.toLowerCase() === email);
+  if (mine.length !== 1) return { error: `I can't tell which diary is yours (${settings.surveyors.map((sv) => sv.name).join(', ') || 'none are set up'}), so I have not added anything. Add it from the Diary page in HAP, or ask an admin to link your profile to your diary.` };
+  return { key: mine[0].key };
+}
+
+/** Timed entries already in that diary which overlap the given times. */
+export async function clashesIn(key: string, startsAt: string, endsAt: string) {
+  const { data } = await createAdminClient().from('diary_entries').select('title, kind, starts_at, ends_at').eq('surveyor_key', key).is('deleted_at', null).eq('all_day', false).lt('starts_at', endsAt).gt('ends_at', startsAt).limit(5);
+  return data ?? [];
+}
+
 export const DIARY_NAMES = new Set(DIARY_TOOLS.map((t) => t.name));
 
 export async function runDiaryTool(name: string, input: Record<string, unknown>, me: { id: string; name: string }, actions: AssistantAction[]): Promise<string> {
@@ -47,11 +62,9 @@ export async function runDiaryTool(name: string, input: Record<string, unknown>,
   const db = createAdminClient();
   const settings = await getBookingSettings();
 
-  // Whose diary: the person's own. Never guessed.
-  const { data: profile } = await db.from('profiles').select('email').eq('id', me.id).maybeSingle();
-  const email = String(profile?.email ?? '').toLowerCase();
-  const mine = settings.surveyors.filter((sv) => sv.profileEmail.toLowerCase() === email);
-  if (mine.length !== 1) return `I can't tell which diary is yours (${settings.surveyors.map((sv) => sv.name).join(', ') || 'none are set up'}), so I have not added anything. Add it from the Diary page in HAP, or ask an admin to link your profile to your diary.`;
+  const own = await ownDiary(me.id, settings);
+  if ('error' in own) return own.error;
+  const mine = [{ key: own.key }];
 
   const allDay = input.all_day === true;
   const raw: Record<string, unknown> = { surveyor_key: mine[0].key, kind: s(input.kind), title: s(input.title), all_day: allDay, where_kind: s(input.where_kind) || 'address', postcode: s(input.postcode) || null, address: s(input.address) || null, project_id: s(input.project_id) || null };

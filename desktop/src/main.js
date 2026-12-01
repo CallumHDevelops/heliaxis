@@ -176,8 +176,9 @@ function ipc() {
   ipcMain.handle('threads:open', guard((id) => api.history(String(id || ''))));
   ipcMain.handle('threads:new', guard(() => api.newThread()));
   ipcMain.handle('threads:patch', guard((id, patch) => api.patchThread(String(id), { ...(typeof patch?.title === 'string' ? { title: patch.title } : {}), ...(typeof patch?.archived === 'boolean' ? { archived: patch.archived } : {}) })));
-  ipcMain.handle('chat:send', guard(async (text, threadId) => {
-    await api.send(String(text || ''), threadId ? String(threadId) : '', (ev) => send('chat:event', ev));
+  ipcMain.handle('chat:send', guard(async (text, threadId, images) => {
+    const pics = (Array.isArray(images) ? images : []).slice(0, 4).map((i) => ({ mediaType: String(i?.mediaType || ''), data: String(i?.data || ''), name: typeof i?.name === 'string' ? i.name.slice(0, 60) : undefined }));
+    await api.send(String(text || ''), threadId ? String(threadId) : '', pics, (ev) => send('chat:event', ev));
   }));
   ipcMain.handle('settings:set', guard(async (patch) => {
     const allowed = {};
