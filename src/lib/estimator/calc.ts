@@ -516,16 +516,6 @@ export function consumptionFrom(usage: Inputs['usage'], s: EstimatorSettings): n
   return Math.max(0, (yearly - (s.standingPence / 100) * 365) / (s.importPence / 100));
 }
 
-/** A smooth minimum: close to the smaller of two numbers, without a sharp corner where they cross. */
-const softMin = (a: number, b: number) => (a <= 0 || b <= 0 ? 0 : Math.pow(Math.pow(a, -4) + Math.pow(b, -4), -0.25));
-
-/** The share of a home's (or site's) electricity used while the sun is up, before any battery. */
-/** The share of what is used that falls while the sun is up (before a battery, an electric car or a heat pump). */
-const DAY_SHARE: Record<'home' | 'business', Record<Daytime, number>> = {
-  home: { out: 0.25, some: 0.33, home: 0.42, office: 0.33, long: 0.33, always: 0.33, evening: 0.33 },
-  business: { out: 0.45, some: 0.5, home: 0.55, office: 0.62, long: 0.52, always: 0.42, evening: 0.28 },
-};
-
 export function estimate(i: Inputs, s: EstimatorSettings = DEFAULT_SETTINGS): Estimate {
   const home = i.who === 'home';
   const profile = profileOf(i.who, i.daytime);
