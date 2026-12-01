@@ -4,6 +4,7 @@ import { logActivity } from '@/lib/crm/server';
 import { notify } from '@/lib/notify';
 import { canAccess } from '@/lib/portals';
 import { verifyStripe } from '@/lib/stripe';
+import { autoAskPin } from '@/lib/crm/install-date';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,5 +29,7 @@ export async function POST(req: Request) {
       .filter((x) => canAccess(x, 'crm'))
       .map((x) => notify({ userId: x.id, kind: 'crm_deposit', title: `💷 Deposit paid: ${p.title}`, body: `£${amount.toFixed(2)}`, href: `/admin/crm/${p.id}` }))
   );
+  // Paid: ask them to confirm the pin for the property, once, if we don't already have it.
+  await autoAskPin(p.id as string, 'payment');
   return NextResponse.json({ ok: true });
 }

@@ -31,6 +31,8 @@ export type Project = {
   site_lat?: number | null;
   site_lng?: number | null;
   location_confirmed_at?: string | null;
+  /** What the customer asked for in their portal (dates, provisional), what we confirmed or suggested. */
+  install_pref?: { dates?: string[]; provisional?: boolean; flexible?: boolean; notes?: string; at?: string; confirmed?: { date: string; at: string; by: string }; proposed?: { date: string; at: string; by: string } } | null;
   survey_at: string | null;
   install_at: string | null;
   simpliheat_url: string | null;
