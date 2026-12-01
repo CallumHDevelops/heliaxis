@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { MetisIcon } from '@/components/admin/MetisIcon';
+import '@/app/admin/crm/crm.css';
 import './metis-float.css';
 
 // The chat is only loaded once someone opens it, so every other page stays as light as before.
@@ -21,9 +22,11 @@ export function MetisFloat({ firstName }: { firstName: string }) {
     <>
       {open && (
         <section className="mf-panel" role="dialog" aria-label="Metis">
-          <button type="button" className="crm-btn crm-btn--ghost crm-btn--small mf-close" onClick={() => setOpen(false)}>
-            Close
-          </button>
+          <span className="crm mf-close">
+            <button type="button" className="crm-btn crm-btn--ghost crm-btn--small" onClick={() => setOpen(false)}>
+              Close
+            </button>
+          </span>
           <div className="mf-body">
             <AssistantView firstName={firstName} initialText="" />
           </div>

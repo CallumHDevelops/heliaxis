@@ -6,9 +6,34 @@ import type { AssistantAction } from '@/lib/assistant/tools';
 import { atWords } from '@/lib/whatsapp/schedule';
 import { MetisIcon } from '@/components/admin/MetisIcon';
 import { fixName, heard, joinSaid } from '@/lib/assistant/dictation';
+import { FileButton } from '@/app/admin/crm/CrmUi';
+import '@/app/admin/crm/crm.css';
 import './assistant.css';
 
-type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean };
+type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean; /** Pictures sent with this message (kept only until the page is reloaded). */ pics?: string[] };
+
+/** A picture Metis is going to read: shrunk to fit a request, as a JPEG (a photo or screenshot of any size and type). */
+type Pic = { url: string; mediaType: 'image/jpeg'; data: string; name: string };
+const MAX_PICS = 4;
+const MAX_TOTAL = 3_600_000; // base64 characters across all pictures (the server allows 4,000,000)
+
+async function preparePic(file: File): Promise<Pic> {
+  if (!/^image\/(png|jpe?g|gif|webp|heic|heif|bmp)$/i.test(file.type) && !file.type.startsWith('image/')) throw new Error('That isn’t a picture I can read.');
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) throw new Error('I couldn’t open that picture.');
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d');
+  if (!g) throw new Error('I couldn’t open that picture.');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  const url = c.toDataURL('image/jpeg', 0.86);
+  return { url, mediaType: 'image/jpeg', data: url.slice(url.indexOf(',') + 1), name: file.name || 'picture' };
+}
 type Draft = {
   id: string;
   kind: 'email' | 'whatsapp';
@@ -110,6 +135,9 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
   const box = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [aloud, setAloud] = useState(false);
+  /** Pictures waiting to go with the next message. */
+  const [pics, setPics] = useState<Pic[]>([]);
+  const [picErr, setPicErr] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [listening, setListening] = useState(false);
   const canListen = useSyncExternalStore(noSubscribe, hasSpeech, () => false);
@@ -278,21 +306,49 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     begin();
   }
 
+  async function addPics(files: File[]) {
+    setPicErr('');
+    for (const f of files) {
+      try {
+        const p = await preparePic(f);
+        let blocked = '';
+        setPics((cur) => {
+          if (cur.length >= MAX_PICS) {
+            blocked = `Up to ${MAX_PICS} pictures at a time.`;
+            return cur;
+          }
+          if (cur.reduce((n, x) => n + x.data.length, p.data.length) > MAX_TOTAL) {
+            blocked = 'Those pictures are too big to send together. Try one at a time.';
+            return cur;
+          }
+          return [...cur, p];
+        });
+        if (blocked) setPicErr(blocked);
+      } catch (e) {
+        setPicErr(e instanceof Error ? e.message : 'I couldn’t open that picture.');
+      }
+    }
+    box.current?.focus();
+  }
+
   async function send(msg = text) {
     const t = msg.trim();
-    if (!t || busy) return;
+    const sending = pics;
+    if ((!t && !sending.length) || busy) return;
     // Sent: anything the mic hears after this mustn't put the words back in the box.
     hush(mic.current);
     mic.current = null;
     setListening(false);
     setText('');
-    setLines((l) => [...l, { role: 'user', text: t }]);
+    setPics([]);
+    setPicErr('');
+    setLines((l) => [...l, { role: 'user', text: t || 'Here is a picture.', ...(sending.length ? { pics: sending.map((p) => p.url) } : {}) }]);
     setBusy(true);
     try {
       const r = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: t }),
+        body: JSON.stringify({ text: t, ...(sending.length ? { images: sending.map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })) } : {}) }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok && aloud && d.reply) say(d.reply);
@@ -387,6 +443,14 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
         {shown.map((l, i) => (
           <div key={hidden + i} className={`as-msg is-${l.role}${l.error ? ' is-error' : ''}`}>
             {l.role === 'assistant' && <MetisIcon size={22} className="as-avatar" />}
+            {l.pics && l.pics.length > 0 && (
+              <span className="as-pics">
+                {l.pics.map((u, k) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={k} src={u} alt="Picture you sent" />
+                ))}
+              </span>
+            )}
             <p>{l.role === 'assistant' ? withLinks(l.text) : l.text}</p>
             {l.actions && l.actions.length > 0 && (
               <ul className="as-actions">
@@ -419,9 +483,32 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
           send();
         }}
       >
+        {(pics.length > 0 || picErr) && (
+          <div className="as-attached">
+            {pics.map((p, k) => (
+              <span key={k} className="as-attached__pic">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.url} alt={p.name} />
+                <button type="button" aria-label="Remove picture" onClick={() => setPics((cur) => cur.filter((_, j) => j !== k))}>
+                  ×
+                </button>
+              </span>
+            ))}
+            {picErr && <small className="as-err">{picErr}</small>}
+          </div>
+        )}
         <textarea
           ref={box}
           value={text}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData?.items ?? [])
+              .map((i) => (i.kind === 'file' && i.type.startsWith('image/') ? i.getAsFile() : null))
+              .filter((f): f is File => !!f);
+            if (files.length) {
+              e.preventDefault();
+              void addPics(files);
+            }
+          }}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(pointer: fine)').matches) {
@@ -432,6 +519,9 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
           placeholder={listening ? 'Listening…' : 'Message Metis'}
           rows={text.length > 80 ? 4 : 1}
         />
+        <span className="crm as-attach">
+          <FileButton label="Picture" accept="image/*" multiple disabled={busy} onFiles={(f) => void addPics(f)} />
+        </span>
         {canListen && (
           <button
             type="button"
@@ -445,7 +535,7 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
             </svg>
           </button>
         )}
-        <button type="submit" className="as-send" disabled={busy || !text.trim()} aria-label="Send">
+        <button type="submit" className="as-send" disabled={busy || (!text.trim() && !pics.length)} aria-label="Send">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" />
           </svg>
