@@ -40,19 +40,25 @@ eq('hx43 does not find HX-0042', refMatches('hx43', 'HX-0042'), false);
 eq('no ref yet', refMatches('HX-0042', null), false);
 eq('hx… is only a ref; 0042 could be a phone too', [refOnly('hx42'), refOnly('0042')], [true, false]);
 eq('patterns for HX-0042', refPatterns('HX-0042'), ['HX-0042%']);
-eq('patterns for hx42', refPatterns('hx42'), ['HX-42%', 'HX-0042', 'HX-0042-%']);
+eq('patterns for hx42', refPatterns('hx42'), ['HX-42%', 'HX-0042', 'HX-0042_%']);
+eq('patterns for hx42pv', refPatterns('hx42pv'), ['HX-42PV%', 'HX-0042PV%']);
+eq('patterns for HX-0042PVBS', refPatterns('HX-0042PVBS'), ['HX-0042PVBS%']);
 eq('patterns for hx-0042-2', refPatterns('hx-0042-2'), ['HX-0042-2%']);
 eq('patterns for 0042', refPatterns('0042'), ['HX-0042%']);
 eq('patterns for hx 42-2', refPatterns('hx 42-2'), ['HX-42-2%', 'HX-0042-2']);
 eq('patterns for HX-12345', refPatterns('HX-12345'), ['HX-12345%']);
 eq('no patterns for a name', refPatterns('Jane'), []);
 // Every pattern is something refMatches agrees with (turn the ilike into a regex and check both refs).
-const like = (pat) => new RegExp(`^${pat.replace(/%/g, '.*')}$`, 'i');
-for (const q of ['HX-0042', 'hx42', '0042', 'hx-0042-2', 'hx 42-2', 'HX-004']) {
-  for (const ref of ['HX-0042', 'HX-0042-2', 'HX-0042-3', 'HX-0043']) {
+const like = (pat) => new RegExp(`^${pat.replace(/%/g, '.*').replace(/_/g, '.')}$`, 'i');
+for (const q of ['HX-0042', 'hx42', '0042', 'hx-0042-2', 'hx 42-2', 'HX-004', 'hx42pv', 'HX-0042PVBS', 'hx42pv2', '0042bs']) {
+  for (const ref of ['HX-0042', 'HX-0042-2', 'HX-0042-3', 'HX-0043', 'HX-0042PV', 'HX-0042PVBS', 'HX-0042PV2', 'HX-0042HP', 'HX-0043PV']) {
     eq(`${q} → ${ref}: database and screen agree`, refPatterns(q).some((p) => like(p).test(ref)), refMatches(q, ref));
   }
 }
+eq('hx42 finds every project of that customer', ['HX-0042PV', 'HX-0042PVBS', 'HX-0042PV2'].map((r) => refMatches('hx42', r)), [true, true, true]);
+eq('hx42pv finds PV, PVBS and PV2 but not HP', ['HX-0042PV', 'HX-0042PVBS', 'HX-0042PV2', 'HX-0042HP'].map((r) => refMatches('hx42pv', r)), [true, true, true, false]);
+eq('HX-0042PVBS finds only PVBS', ['HX-0042PV', 'HX-0042PVBS', 'HX-0042PVBSEV'].map((r) => refMatches('HX-0042PVBS', r)), [false, true, true]);
+eq('another customer is never found', refMatches('hx42pv', 'HX-0043PV'), false);
 eq('shown: job ref first', shownRef({ project_ref: 'HX-0042-2', customer_ref: 'HX-0042', postcode: 'NP20 4AB' }), 'HX-0042-2');
 eq('shown: customer ref next', shownRef({ project_ref: null, customer_ref: 'HX-0042', postcode: 'NP20 4AB' }), 'HX-0042');
 eq('shown: postcode before the SQL', shownRef({ postcode: 'NP20 4AB' }), 'NP20 4AB');

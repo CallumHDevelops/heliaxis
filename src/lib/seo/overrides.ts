@@ -35,6 +35,16 @@ export async function writeOverride(path: string, o: MetaOverride, db: Db = crea
   if (error) throw new Error(error.message);
 }
 
+/** Takes a page's override away (it then uses the title and description built into the page). */
+export async function deleteOverride(path: string, db: Db = createAdminClient()) {
+  const { data } = await db.from('cms_kv').select('value').eq('key', KEY).maybeSingle();
+  const v = parseKv<{ pages?: Record<string, MetaOverride> }>(data?.value);
+  const pages = { ...(v.pages ?? {}) };
+  delete pages[path];
+  const { error } = await db.from('cms_kv').upsert({ key: KEY, value: toKv({ pages }), updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+}
+
 /** The page's own metadata with any approved title and description on top (the brand is added by the layout, so it is stripped here). */
 export function applyOverride(base: Metadata, o: MetaOverride | undefined): Metadata {
   if (!o) return base;

@@ -5,6 +5,8 @@ import { docFileName } from '@/lib/documents/pdf-kit';
 import { saveGenerated } from '@/lib/documents/store';
 import { customerRefOf, readQuote, renderQuote } from '@/lib/quotes/server';
 import { totalsOf } from '@/lib/quotes/types';
+import { fillProductsFromQuote } from '@/lib/crm/products-from-quote';
+import { defaultDepositPence, readQuoteSettings } from '@/lib/quotes/settings';
 import { quoteEmailHtml } from '@/lib/quotes/email';
 import { defaultQuoteMessage, firstOf, quoteSms, quoteSubject, quoteWhatsApp } from '@/lib/quotes/message';
 import { msConfigured, sendMail } from '@/lib/ms365';
@@ -30,8 +32,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const opts = (await req.json().catch(() => ({}))) as { email?: boolean; whatsapp?: boolean; sms?: boolean; message?: string };
   const totals = totalsOf(q.content);
   if (totals.gross <= 0) return json({ error: 'Add at least one priced item before sending.' }, 400);
+  // Metis marks anything she could not price. Those must be priced (or removed) before the customer sees the quote.
+  const unpriced = q.content.blocks.flatMap((b) => (b.type === 'items' ? b.lines : [])).filter((l) => /^PRICE REQUIRED\b/i.test(l.description.trim()));
+  if (unpriced.length) return json({ error: `${unpriced.length} line${unpriced.length === 1 ? ' is' : 's are'} still marked PRICE REQUIRED. Price or remove ${unpriced.length === 1 ? 'it' : 'them'} before sending.` }, 400);
 
   const db = createAdminClient();
+  // A deposit nobody set: the default share of the total (25% unless changed in Quote settings). A quote set to no deposit on purpose keeps 0.
+  if (q.deposit_pence == null) {
+    const dep = defaultDepositPence(totals.gross, (await readQuoteSettings().catch(() => null))?.defaultDepositPct ?? 0);
+    if (dep > 0) {
+      q.deposit_pence = dep;
+      await db.from('crm_quotes').update({ deposit_pence: dep }).eq('id', id);
+    }
+  }
   const ref = await customerRefOf(q.enquiry_id);
   let bytes: Uint8Array;
   try {
@@ -67,6 +80,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     .update({ value: Math.round(totals.gross) / 100, ...(q.deposit_pence ? { deposit_amount: q.deposit_pence / 100 } : {}), updated_at: now })
     .eq('id', q.project_id);
   await logActivity({ enquiryId: q.enquiry_id, projectId: q.project_id, kind: 'system', body: `Quote ${q.number} sent for signing`, byId: s.user.id });
+  await fillProductsFromQuote(q.project_id);
   const { data: c } = await db.from('enquiries').select('name, email, phone').eq('id', q.enquiry_id).maybeSingle();
   const name = (c?.name as string) || '';
   const message = String(opts.message || '').trim().slice(0, 3000) || defaultQuoteMessage(name, q.title);

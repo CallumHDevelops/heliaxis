@@ -44,7 +44,7 @@ export const DEFAULT_HANDOVER_SETTINGS: HandoverSettings = {
 
 /* ── The drafts the owner approves ─────────────────────────────────────────── */
 
-export type DraftKey = 'cover' | 'completion' | 'shutdown';
+export type DraftKey = 'cover' | 'completion' | 'shutdown' | 'shutdownSolar' | 'shutdownBattery' | 'shutdownHeatPump';
 
 /**
  * Bump a version when its words change: the old approval then no longer counts. {first}, {installed}
@@ -71,15 +71,52 @@ export const DRAFTS: Record<DraftKey, { version: string; title: string; text: st
     text: 'I’m happy that the work at {address} has been finished, and I’ve been shown how the system works and how to switch it off.',
   },
   shutdown: {
-    version: 'shutdown-1',
-    title: 'Switching off (HX-HO-09)',
+    // shutdown-3 (30 Nov 2026): the EV charger's steps only. Solar, battery and heat pump each have their own wording below.
+    version: 'shutdown-3',
+    title: 'Switching off: EV charger (HX-HO-09)',
     text: [
-      '1. Switch off the circuit at your consumer unit (fuse box): {cu}.',
+      'Before you start: stop any charge, in the app or on the charger.',
+      '1. Switch off the charger’s own isolator: {ev}.',
+      '2. Switch off the charger’s circuit at your consumer unit (fuse box): {evcu}.',
+      'To switch it back on, go the other way: 2, then 1.',
+      'If anything sparks, smells of burning or looks damaged, keep away from it and call us on 01633 965205.',
+    ].join('\n'),
+  },
+  shutdownSolar: {
+    version: 'solar-1',
+    title: 'Switching off: solar panels (HX-HO-09)',
+    text: [
+      '1. Switch off the circuit for your solar system at your consumer unit (fuse box): {cu}.',
       '2. Switch off the AC isolator: {ac}.',
-      '3. Solar: switch off the DC isolator: {dc}.',
-      '4. Battery: switch it off at its own isolator, as its manual shows: {battery}.',
-      'To switch it back on, go the other way: 4, 3, 2, then 1.',
+      '3. Switch off the DC isolator: {dc}.',
+      'To switch it back on, go the other way: 3, 2, then 1.',
+      'Your solar panels make electricity whenever it is light, even with everything above switched off. The cables from the panels to the DC isolator stay live in daylight: do not touch them, and call us before anyone works on them.',
+      'If anything sparks, smells of burning or looks damaged, keep away from it and call us on 01633 965205.',
+    ].join('\n'),
+  },
+  shutdownBattery: {
+    version: 'battery-1',
+    title: 'Switching off: battery (HX-HO-09)',
+    text: [
+      '1. Switch off the circuit for your battery at your consumer unit (fuse box): {cu}.',
+      '2. Switch off the AC isolator: {ac}.',
+      '3. Switch the battery off at its own isolator, as its manual shows: {battery}.',
+      'To switch it back on, go the other way: 3, 2, then 1.',
+      'If you also have solar panels, the first two steps are the same switches as in the solar steps: do them once, then switch the battery off.',
+      'If you also have solar panels, switch the battery back on first, then go back through the solar steps the other way.',
       'If your battery gives back-up power, some circuits stay on in a power cut and when the consumer unit is switched off. Switch the battery off at its own isolator too before anyone works on them.',
+      'If anything sparks, smells of burning or looks damaged, keep away from it and call us on 01633 965205.',
+    ].join('\n'),
+  },
+  shutdownHeatPump: {
+    version: 'heatpump-1',
+    title: 'Switching off: heat pump (HX-HO-09)',
+    text: [
+      'Before you start: turn the heat pump off at its controller or in its app, so it stops running.',
+      '1. Switch off the heat pump’s own isolator, next to the outdoor unit: {hp}.',
+      '2. Switch off the heat pump’s circuit at your consumer unit (fuse box): {hpcu}.',
+      'To switch it back on, go the other way: 2, then 1. Then turn it on at the controller or in its app.',
+      'If it will be off for any length of time in cold weather, call us first: the water in the system can freeze.',
       'If anything sparks, smells of burning or looks damaged, keep away from it and call us on 01633 965205.',
     ].join('\n'),
   },

@@ -321,3 +321,32 @@
   line-height: 1.5;
   resize: vertical;
 }
+
+/* The inbox as two panes, filling the screen under the header (AdminShell flush): comments on the left, the open one on the right
+   (900px and up). Below that, one at a time. Same pattern as the WhatsApp inbox. */
+.sm-split { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; background: var(--bg); }
+.sm-split__list,
+.sm-split__pane { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.sm-split__list { padding: 0.75rem 1rem 1rem; display: flex; flex-direction: column; gap: 0.8rem; }
+.sm-split__pane { padding: 0.75rem 1rem 1.5rem; }
+.sm-split:not(.has-open) .sm-split__pane { display: none; }
+.sm-split.has-open .sm-split__list { display: none; }
+.sm-split__empty { display: grid; place-items: center; min-height: 240px; height: 100%; color: var(--muted); text-align: center; padding: 2rem; }
+.sm-head--list { display: flex; flex-direction: column; gap: 0.5rem; }
+.sm-head--list h1 { font-size: 1.35rem; margin: 0; }
+.sm-split .sm-tabs { gap: 0.3rem; }
+.sm-split .sm-tab { min-height: 34px; padding: 0 0.7rem; font-size: 0.8rem; }
+.sm-row.is-open { outline: 2px solid var(--accent-text, #c77f04); outline-offset: -2px; }
+.sm-split .sm-conn { font-size: 0.78rem; }
+@media (min-width: 900px) {
+  .sm-split { display: grid; grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); }
+  .sm-split:not(.has-open) .sm-split__pane { display: block; }
+  .sm-split.has-open .sm-split__list { display: flex; }
+  .sm-split__list { border-right: 1px solid var(--border); }
+  .sm-split__pane { padding: 1rem 1.5rem 2rem; }
+  /* The list is always beside the comment, so no way back is needed. */
+  .sm-split .sm-back { display: none; }
+}
+/* A thin scrollbar, like the other inbox. */
+.sm-split__list,
+.sm-split__pane { scrollbar-width: thin; scrollbar-color: rgb(120 112 96 / 0.35) transparent; }

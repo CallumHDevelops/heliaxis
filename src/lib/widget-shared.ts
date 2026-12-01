@@ -1,5 +1,5 @@
 /**
- * The Hestia widget's content, and the small JSON the phone gets (android/…/HestiaWidget.java reads it). Pure, so
+ * The Metis widget's content, and the small JSON the phone gets (android/…/MetisWidget.java reads it). Pure, so
  * it's tested on its own (tests/widget.test.ts). Field names are short because a Firebase message must stay under
  * 4 KB: the widget shows a handful of lines anyway, so lists and text are trimmed until it fits.
  */
@@ -10,14 +10,15 @@ export type WidgetData = {
   /** Null when your Outlook calendar can't be read. */
   calendar: { today: WidgetEvent[]; tomorrow: WidgetEvent[] } | null;
   tasks: { title: string; due: string; late: boolean; sub: string; href: string }[];
-  /** Null when your mailbox isn't connected to Hestia. */
+  /** Null when your mailbox isn't connected to Metis. */
   email: { need: number; urgent: number; top: { who: string; what: string; urgent: boolean; href: string }[] } | null;
 };
-export type WidgetEvent = { time: string; title: string; where: string; allDay: boolean };
+/** href: the job a survey / install appointment is for (/admin/crm/<id>), when we know it. */
+export type WidgetEvent = { time: string; title: string; where: string; allDay: boolean; href?: string };
 
 /**
  * The phone's format, version 1:
- * { v, at, d (day), c (today's events) / m (tomorrow's): [{t time, n title, w where}], k (tasks): [{n, d due, l late 1/0,
+ * { v, at, d (day), c (today's events) / m (tomorrow's): [{t time, n title, w where, h href (a CRM job, when it's one of ours)}], k (tasks): [{n, d due, l late 1/0,
  * s sub, h href}], e (email): {n need, u urgent, i: [{n who, s what, u 1/0, h href}]} }. c, m or e are left out when
  * there's nothing to read (so the widget can say "Calendar not connected").
  */
@@ -36,7 +37,7 @@ export function widgetPayload(w: WidgetData, maxBytes = WIDGET_MAX_BYTES): strin
   ];
   let out = '';
   for (const { items, text } of shapes) {
-    const ev = (e: WidgetEvent) => ({ t: e.time, n: cut(e.title, text), ...(e.where ? { w: cut(e.where, 20) } : {}) });
+    const ev = (e: WidgetEvent) => ({ t: e.time, n: cut(e.title, text), ...(e.where ? { w: cut(e.where, 20) } : {}), ...(e.href ? { h: e.href } : {}) });
     const body: Record<string, unknown> = { v: 1, at: w.at, d: w.day };
     if (w.calendar) {
       body.c = w.calendar.today.slice(0, items).map(ev);

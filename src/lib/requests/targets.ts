@@ -1,4 +1,4 @@
-import { SUMMARY_FIELDS, SWITCH_FIELDS } from '../handover/inputs';
+import { SUMMARY_FIELDS, switchFieldsFor } from '../handover/inputs';
 import { isSlot } from '../handover/slots';
 import { templateByCode, templatesForProducts } from '../templates/registry';
 import type { DocTemplate } from '../templates/types';
@@ -21,7 +21,7 @@ const VALUES: Record<string, { title: string; intro: string; fields: (products: 
     fields: (products) => ({
       type: 'fields',
       title: 'The switches',
-      fields: SWITCH_FIELDS.filter((x) => !x.for || products.includes(x.for)).map((x) => ({ key: x.key, label: x.label, kind: 'text' as const, hint: x.hint, required: true })),
+      fields: switchFieldsFor(products).map((x) => ({ key: x.key, label: x.label, kind: 'text' as const, hint: x.hint, required: true })),
     }),
   },
   'HX-HO-15': {

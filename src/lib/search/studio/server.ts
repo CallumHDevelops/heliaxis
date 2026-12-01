@@ -2,6 +2,7 @@ import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getCmsRendered } from '@/lib/cms-rendered';
 import { generatePage, normalizeBlocks } from '@/lib/cms/ai-page';
+import { readFacts } from '@/lib/cms/facts-server';
 import { generateBlogPost } from '@/lib/blog/ai';
 import { getSetting } from '@/lib/search/server';
 import { clearAction, raiseAction } from '@/lib/search/inbox';
@@ -270,7 +271,8 @@ export async function proofGate(c: ContentRow, db: Db = createAdminClient()) {
   const [rules, author] = await Promise.all([contentRules(db), getSetting('author', db)]);
   const brief = (c.brief as Brief)?.target ? (c.brief as Brief) : null;
   const proof = { ...normaliseProof(c.proof), author: { name: author.name, role: author.role, bio: author.bio, photo: author.photo } };
-  return proofStatus(proof, requiredProof(brief, rules.requiredProof));
+  const { count: pricedPackages } = await db.from('pv_packages').select('id', { count: 'exact', head: true }).eq('active', true).not('price_inc_vat', 'is', null);
+  return proofStatus(proof, requiredProof(brief, rules.requiredProof, { pricedPackages: pricedPackages ?? 0 }));
 }
 
 /* ── Draft ──────────────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -325,7 +327,9 @@ export async function writeDraft(id: number, by: string, opts: { fixes?: boolean
       draft = baseDraft(c.kind, a.seoTitle || a.title, a.seoDescription || '', a.slug, process.env.AI_BLOG_CLAUDE_MODEL || 'claude-sonnet-5-5', today);
       draft.article = a as unknown as Record<string, unknown>;
     } else {
-      const r = await generatePage(prompt, undefined, { usageRef });
+      const { facts } = await readFacts();
+      const r = await generatePage(prompt, undefined, { usageRef, facts });
+      r.blocks = r.blocks.filter((b) => b.t !== 'accbanner'); // its logos are picked in the editor
       if (!r.blocks.length) throw new Error('The writer returned no usable sections. Try again.');
       draft = baseDraft(c.kind, r.seo.title, r.seo.description, r.seo.slug, r.debug.model, today);
       draft.blocks = withIds(r.blocks);

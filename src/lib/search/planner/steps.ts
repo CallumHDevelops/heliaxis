@@ -32,6 +32,24 @@ export function researchSteps(rivals: string[], relatedSeeds: string[]): Step[] 
   ];
 }
 
+/**
+ * The rival-gap request: keywords the rival ranks for and we don't. DataForSEO Labs domain_intersection takes the two
+ * domains as top-level `target1` and `target2` (not a `targets` object: that was rejected "Invalid Field: 'target1'",
+ * 30 Nov 2026). `intersections: false` = in target1's results but not target2's.
+ */
+export function gapRequest(rival: string, ours: string, limit: number = LIMITS.gapRows) {
+  return {
+    target1: rival,
+    target2: ours,
+    intersections: false,
+    location_code: 2826,
+    language_code: 'en',
+    limit,
+    order_by: ['keyword_data.keyword_info.search_volume,desc'],
+    filters: [['keyword_data.keyword_info.search_volume', '>', 10]],
+  };
+}
+
 export const estimateOf = (steps: Step[]) => Math.round(steps.reduce((a, s) => a + s.estimate, 0) * 100) / 100;
 
 /** The related-keywords seeds: the first head term of each service we track (all services when nothing is tracked). */

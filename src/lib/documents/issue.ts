@@ -21,6 +21,7 @@ export const ISSUE: Record<string, string> = {
   'HX-HO-16': 'Issue 1',
   'HX-HO-18': 'Issue 1',
   'HX-EV-01': 'Issue 1',
+  'HX-EV-03': 'Issue 1',
   'HX-HP-01': 'Issue 1',
   // The In-House pack (internal, never sent to a customer). Provisional until the owner approves the codes.
   'HX-IH-01': 'Issue 1',
@@ -38,6 +39,15 @@ export const ISSUE: Record<string, string> = {
   'HX-PP-01': 'Issue 1',
   'HX-PP-04': 'Issue 1',
   'HX-PP-08': 'Issue 1',
+  // The off-grid (non-MCS) contract pack (src/lib/templates/seed/off-grid.ts). Draft until approved after legal review.
+  'HX-OG-01': 'Issue 1',
+  'HX-OG-02': 'Issue 1',
+  'HX-OG-03': 'Issue 1',
+  'HX-OG-04': 'Issue 1',
+  'HX-OG-05': 'Issue 1',
+  'HX-OG-06': 'Issue 1',
+  // The desktop design pack (src/lib/pvdesign/design-pdf.ts).
+  'HX-DS-01': 'Issue 1',
   PACK: 'Issue 1',
 };
 export const issueOf = (code: string) => ISSUE[code] ?? 'Issue 1';

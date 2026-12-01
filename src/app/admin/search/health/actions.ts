@@ -5,7 +5,8 @@ import { revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireSearch } from '@/lib/search/server';
 import { clearAction } from '@/lib/search/inbox';
-import { applyProposal, dismissProposal, readProposals, runWeekly } from '@/lib/seo/server';
+import { applyProposal, dismissProposal, readProposals, revertProposal, runWeekly } from '@/lib/seo/server';
+import { cleanPolicy, isProtected, readPolicy, writePolicy, type SeoPolicy } from '@/lib/seo/policy';
 import { setAuditStatus } from '@/lib/seo/serp';
 import { runHealthChecks, runIndexChecks } from '@/lib/search/health/server';
 
@@ -74,6 +75,58 @@ export async function runAuditNow(): Promise<Result> {
       revalidatePath('/admin/search/health');
     });
     return { ok: true, message: 'The audit is running: refresh in a minute or two.' };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+
+/** Every waiting suggestion that is allowed (not a protected page, passing the length checks) goes live now: the mass update. */
+export async function approveAllProposals(): Promise<Result> {
+  try {
+    const s = await requireSearch('publish');
+    const db = createAdminClient();
+    const policy = await readPolicy(db);
+    let done = 0;
+    let skipped = 0;
+    for (const p of (await readProposals(db)).filter((x) => x.status === 'proposed')) {
+      if (isProtected(policy, p.path)) {
+        skipped++;
+        continue;
+      }
+      const r = await applyProposal(p.id, s.name, {}, db);
+      if (r.ok) {
+        done++;
+        await clearAction('meta', `meta:${p.path}`, db);
+      } else skipped++;
+    }
+    revalidatePath('/admin/search/health');
+    return { ok: true, message: `${done} change${done === 1 ? '' : 's'} went live${skipped ? `; ${skipped} left for you to look at (protected pages or wording that needs a fix)` : ''}.` };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Put a live change back as it was. */
+export async function revertChange(id: string): Promise<Result> {
+  try {
+    const s = await requireSearch('publish');
+    const r = await revertProposal(id, s.name);
+    if (!r.ok) return { ok: false, error: r.error };
+    revalidatePath('/admin/search/health');
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** How suggestions reach the website (review, or automatically), who reviews them and which pages are never touched. */
+export async function savePolicy(input: Partial<Record<keyof SeoPolicy, unknown>>): Promise<Result> {
+  try {
+    await requireSearch('publish');
+    await writePolicy(cleanPolicy(input));
+    revalidatePath('/admin/search/health');
+    return { ok: true, message: 'Saved.' };
   } catch (e) {
     return fail(e);
   }

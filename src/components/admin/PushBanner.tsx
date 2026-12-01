@@ -18,7 +18,7 @@ export function PushBanner({ what = 'WhatsApp messages' }: { what?: string }) {
     };
   }, []);
 
-  if (!state || state === 'on' || state === 'native') return null;
+  if (!state || state === 'on' || state === 'native' || state === 'desktop') return null;
   const iPhone = typeof navigator !== 'undefined' && /iPhone|iPad/.test(navigator.userAgent);
 
   return (

@@ -7,6 +7,7 @@ import { logActivity } from '@/lib/crm/server';
 import { cleanPref } from '@/lib/install-dates';
 import { calendarFor } from '@/lib/install-availability';
 import { notify } from '@/lib/notify';
+import { autoAskPin } from '@/lib/crm/install-date';
 import { canAccess } from '@/lib/portals';
 
 export const dynamic = 'force-dynamic';
@@ -42,6 +43,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   if (error) return reply({ error: 'Couldn’t save your dates just now. Please try again, or message us.' }, 500);
   const words = r.pref.dates.map((d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })).join(', ');
   await logActivity({ enquiryId: p.enquiry_id, projectId: p.id, kind: 'system', body: `${provisional ? 'Customer provisionally booked installation for' : 'Customer asked for installation on'}: ${words}${r.pref.flexible ? ' (flexible)' : ''}${r.pref.notes ? `. Note: ${r.pref.notes}` : ''}` });
+  // They have picked a date: if we still don't know exactly where the property is, ask now (once).
+  after(() => autoAskPin(p.id, 'date').then(() => null, () => null));
   after(async () => {
     const { data: people } = await db.from('profiles').select('*').eq('status', 'approved');
     const team = (people ?? []).filter((x) => canAccess(x, 'crm')).map((x) => x.id as string);

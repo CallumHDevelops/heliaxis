@@ -1,0 +1,96 @@
+{
+  "name": "metis-desktop",
+  "productName": "Metis",
+  "version": "0.3.3",
+  "description": "Metis for Windows: the Heliaxis assistant on your desktop",
+  "author": "Heliaxis Limited",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "test": "node --test test",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "pack": "electron-builder --win dir --x64 --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "publish": "node scripts/publish.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2",
+    "marked": "^18.1.1"
+  },
+  "devDependencies": {
+    "@vercel/blob": "^2.9.0",
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "uk.co.heliaxis.metis",
+    "productName": "Metis",
+    "copyright": "Heliaxis Limited",
+    "releaseInfo": {
+      "releaseNotesFile": "release-notes.md"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Metis",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Metis-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://updates.invalid/metis"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "dmg": {
+      "artifactName": "Metis-${version}-mac.${ext}"
+    }
+  }
+}

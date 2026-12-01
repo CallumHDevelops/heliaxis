@@ -9,7 +9,7 @@ import './margin.css';
 
 const monthName = (m: string) => new Date(`${m}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-export function MarginView({ ready, report, period, target }: { ready: boolean; report: Report; period: string; target: number }) {
+export function MarginView({ ready, report, period, target, defaultDeposit = 25 }: { ready: boolean; report: Report; period: string; target: number; defaultDeposit?: number }) {
   const settings = { minMarginPct: target };
   const below = report.rows.filter((r) => r.belowTarget);
   return (
@@ -60,7 +60,7 @@ export function MarginView({ ready, report, period, target }: { ready: boolean; 
               </div>
             </div>
 
-            <TargetForm initial={settings.minMarginPct} />
+            <TargetForm initial={settings.minMarginPct} initialDeposit={defaultDeposit} />
 
             {report.rows.length === 0 ? (
               <div className="crm-emptystate">
