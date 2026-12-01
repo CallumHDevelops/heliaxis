@@ -15,6 +15,7 @@ import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, 
 import { SchemeBadge } from './SchemeBadge';
 import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
 import { House3D } from './House3D';
+import { AiWorkings } from './AiWorkings';
 import type { OffPeak } from '@/lib/estimator/energy';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
@@ -569,6 +570,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                     Our estimate, worked out hour by hour {ownTariff ? 'on the tariff you entered' : `on a smart tariff: cheap electricity at ${smartTariff.pence}p from ${hourName(smartTariff.start)} to ${hourName(smartTariff.start + smartTariff.hours)}`}
                     {settings.smartExportHours > 0 ? `, and ${settings.smartExportPence}p for exports from ${hourName(settings.smartExportStart)} to ${hourName(settings.smartExportStart + settings.smartExportHours)}` : ''}. Tariffs change, and what you save depends on yours. We help you choose one.
                   </p>
+                  <AiWorkings without={smart.workings.without} withAi={smart.workings.with} billNow={r.billNow} labels={[ownTariff ? 'Battery, no AI' : 'Battery, no AI, your tariff', 'With AI, smart tariff']} dark />
                 </div>
               )}
             </div>

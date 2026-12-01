@@ -47,6 +47,10 @@ export type EnergyOut = {
   billBefore: number;
   billAfter: number;
   exportIncome: number;
+  /** kWh a year exported in the export peak (smart control only), the cost of what is bought, and the standing charge (£). */
+  exportedPeak: number;
+  buyCost: number;
+  standing: number;
 };
 
 export type Profile = 'out' | 'some' | 'home' | 'office' | 'long' | 'always' | 'evening';
@@ -126,7 +130,7 @@ export function simulate(x: EnergyIn): EnergyOut {
   // Buying cheap to sell at the peak pays when the peak price beats the cheap rate after losses there and back.
   const arbitrage = !!xp && !!o && xp.pence * eff * eff > o.pence;
 
-  let used = 0, generation = 0, exported = 0, imported = 0, importedOff = 0, batteryOut = 0, before = 0, after = 0, income = 0;
+  let used = 0, generation = 0, exported = 0, imported = 0, importedOff = 0, batteryOut = 0, before = 0, after = 0, income = 0, expPeak = 0;
   for (let m = 0; m < 12; m++) {
     const sun = sunShape(DAYLIGHT[m]);
     const dayBase = (x.baseKwh * SEASON[m]) / seasonSum;
@@ -155,7 +159,7 @@ export function simulate(x: EnergyIn): EnergyOut {
       let soc = 0;
       for (let pass = 0; pass < 2; pass++) {
         const count = pass === 1;
-        let dUsed = 0, dGen = 0, dExp = 0, dImp = 0, dImpOff = 0, dOut = 0, dBefore = 0, dAfter = 0, dInc = 0;
+        let dUsed = 0, dGen = 0, dExp = 0, dImp = 0, dImpOff = 0, dOut = 0, dBefore = 0, dAfter = 0, dInc = 0, dExpPeak = 0;
         for (let h = 0; h < 24; h++) {
           const L = load[h];
           const S = pv[h];
@@ -211,6 +215,7 @@ export function simulate(x: EnergyIn): EnergyOut {
           dExp += sell;
           dAfter += buy * grid(h);
           dInc += sell * sellPrice(h);
+          if (xp && inOffPeak(h, xp)) dExpPeak += sell;
         }
         if (count) {
           const n = DAYS[m] * dt.w;
@@ -223,6 +228,7 @@ export function simulate(x: EnergyIn): EnergyOut {
           before += dBefore * n;
           after += dAfter * n;
           income += dInc * n;
+          expPeak += dExpPeak * n;
         }
       }
     }
@@ -240,6 +246,9 @@ export function simulate(x: EnergyIn): EnergyOut {
     billBefore: before + standing,
     billAfter: after + standing - income,
     exportIncome: income,
+    exportedPeak: expPeak,
+    buyCost: after,
+    standing,
   };
 }
 

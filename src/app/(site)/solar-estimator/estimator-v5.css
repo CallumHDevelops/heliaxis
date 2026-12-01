@@ -319,3 +319,24 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
 @media(prefers-reduced-motion:reduce){.est-ai__badge{animation:none}}
 .est-ai h2{font-family:var(--display);font-weight:900;font-size:clamp(1.9rem,3.8vw,3rem);line-height:1.05;letter-spacing:-.01em;margin-top:12px;text-wrap:balance}
 .est-ai__badge{margin-right:10px;vertical-align:middle}
+/* The AI figure's workings. */
+.ai-calc{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;position:relative;z-index:1}
+.ai-calc summary{cursor:pointer;font-weight:700;font-size:.9rem}
+.ai-calc__scroll{overflow-x:auto;margin-top:10px}
+.ai-calc table{width:100%;border-collapse:collapse;font-size:.84rem;min-width:420px}
+.ai-calc th,.ai-calc td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+.ai-calc th[scope="row"]{text-align:left;font-weight:500;white-space:normal}
+.ai-calc thead th{font-family:var(--mono);font-size:.66rem;letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+.ai-calc tfoot th,.ai-calc tfoot td{font-weight:800;border-bottom:0}
+.ai-calc tfoot tr:last-child td:last-child{color:var(--amber-2)}
+.ai-calc p{font-size:.76rem;margin-top:10px;opacity:.85}
+.ai-calc--dark{border-top-color:rgba(255,255,255,.15)}
+.ai-calc--dark th,.ai-calc--dark td{border-bottom-color:rgba(255,255,255,.12);color:#e6f2ed}
+.ai-calc--dark thead th{color:#9fe0c8}
+.ai-calc--dark tfoot tr:last-child td:last-child{color:#9fe0c8}
+.ai-calc--dark summary{color:#fff}
+.ai-calc table{min-width:360px}
+.ai-calc th[scope="row"]{width:46%}
+.est-ai__calc{margin-top:30px;max-width:860px}
+.est-ai__calc .ai-calc{border:1px solid rgba(159,224,200,.25);padding:14px 18px;background:rgba(255,255,255,.04)}
+.est-ai__calc .ai-calc summary{font-size:1rem}

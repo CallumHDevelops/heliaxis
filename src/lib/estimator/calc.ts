@@ -440,6 +440,10 @@ export type Inputs = {
   standingPence?: number;
 };
 
+/** One side of the AI workings: a year's kWh and pounds, so the page can show how the figure is reached. */
+export type Workings = { boughtDay: number; boughtCheap: number; buyCost: number; exported: number; exportedPeak: number; exportIncome: number; standing: number; bill: number; batteryOut: number };
+const workingsOf = (r: ReturnType<typeof simulate>): Workings => ({ boughtDay: r.imported - r.importedOffPeak, boughtCheap: r.importedOffPeak, buyCost: r.buyCost, exported: r.exported, exportedPeak: r.exportedPeak, exportIncome: r.exportIncome, standing: r.standing, bill: r.billAfter, batteryOut: r.batteryOut });
+
 export type Estimate = {
   /** kWh a year the home or site is expected to use, including an EV or heat pump if ticked. */
   consumption: number;
@@ -495,7 +499,7 @@ export type Estimate = {
   /** The share of the battery's capacity used on an average day (0 with no battery; above 1 when it fills more than once a day). */
   batteryUse: number;
   /** The same system run by smart (AI) battery control on a smart tariff (or on their own cheap-rate tariff): null without a battery. */
-  smart: { saving: number; billAfter: number; batteryUse: number; net25: number; paybackYears: number } | null;
+  smart: { saving: number; billAfter: number; batteryUse: number; net25: number; paybackYears: number; workings: { without: Workings; with: Workings } } | null;
 };
 
 const EV_KWH = 2000;
@@ -634,7 +638,7 @@ export function estimate(i: Inputs, s: EstimatorSettings = DEFAULT_SETTINGS): Es
   const smartSim = batteryKwh > 0 && smartTariff.hours > 0 ? run(batteryKwh, smartTariff, true) : null;
   // Against the bill they pay now: a move to the smart tariff counts too.
   const smartSaving = smartSim ? Math.max(0, sim.billBefore - smartSim.billAfter) : 0;
-  const smart = smartSim ? { saving: smartSaving, billAfter: Math.max(billNow - smartSaving, 0), batteryUse: smartSim.batteryUse, net25: over25(smartSaving).total - cost, paybackYears: smartSaving > 0 ? cost / smartSaving : 0 } : null;
+  const smart = smartSim ? { saving: smartSaving, billAfter: Math.max(billNow - smartSaving, 0), batteryUse: smartSim.batteryUse, net25: over25(smartSaving).total - cost, paybackYears: smartSaving > 0 ? cost / smartSaving : 0, workings: { without: workingsOf(sim), with: workingsOf(smartSim) } } : null;
   void imp;
   return {
     consumption,

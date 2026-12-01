@@ -10,6 +10,7 @@ import { brandAlt, type BrandLogo } from '@/lib/brand-logos';
 import { TIMELINE } from '@/lib/estimator/copy';
 import { homePrice, monthlyPayment } from '@/lib/estimator/pricing';
 import { AddToQuote, ToEstimator } from './AddToQuote';
+import { AiWorkings } from './AiWorkings';
 
 const PHONE = '01633 965205';
 
@@ -126,6 +127,9 @@ function AiBattery({ settings }: { settings: EstimatorSettings }) {
               Our estimate for a South Wales home with a £120 monthly bill and {solar.e.panels} panels, worked out hour by hour, with AI control on a smart tariff (cheap electricity at {settings.smartOffPeakPence}p overnight{settings.smartExportHours > 0 ? `, ${settings.smartExportPence}p for exports at the evening peak` : ''}). What you save depends on your roof, your use and your tariff.
             </p>
           </div>
+        </div>
+        <div className="est-ai__calc reveal">
+          <AiWorkings without={smart.workings.without} withAi={smart.workings.with} billNow={bat.e.billNow} labels={[`${bat.kwh} kWh battery, no AI`, 'The same battery with AI']} dark />
         </div>
       </div>
     </section>
