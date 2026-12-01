@@ -6,6 +6,7 @@ const store = require('./store');
 const api = require('./api');
 const { createHapWindow, PARTITION: HAP_PARTITION } = require('./hap-window');
 const notify = require('./notify');
+const { badgePng, badgeText } = require('./badge');
 
 const MICA = process.platform === 'win32' && Number(process.getSystemVersion().split('.')[2]) >= 22621;
 /** Set only by automated tests, so they never launch a browser or a PDF reader on someone's computer. */
@@ -81,6 +82,18 @@ function openExternal(url) {
     if (u.protocol === 'https:' || u.protocol === 'http:') shell.openExternal(u.toString());
   } catch {
     /* ignore */
+  }
+}
+
+/** The unread count on the app's icon: a red number over the taskbar icon on Windows, on the Dock icon on a Mac. */
+function setBadge(n) {
+  try {
+    if (IS_MAC) return app.setBadgeCount(n > 0 ? n : 0);
+    const png = badgePng(n);
+    const img = png ? nativeImage.createFromBuffer(png) : null;
+    for (const w of [win, hapWin]) if (w && !w.isDestroyed()) w.setOverlayIcon(img, png ? `${badgeText(n)} unread` : '');
+  } catch {
+    /* a badge is a nicety */
   }
 }
 
@@ -359,7 +372,7 @@ ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isP
 
 app.whenReady().then(() => {
   // New HAP notifications (WhatsApp, enquiries, tasks) as desktop notifications: Electron has no web push service.
-  if (!NO_OPEN) notify.start({ partition: HAP_PARTITION, base: () => api.hapBase(), show: showHap, open: (href) => hapWin && !hapWin.isDestroyed() && hapWin.loadURL(`${api.hapBase().replace(/\/$/, '')}${href}`) });
+  if (!NO_OPEN) notify.start({ onCount: setBadge, partition: HAP_PARTITION, base: () => api.hapBase(), show: showHap, open: (href) => hapWin && !hapWin.isDestroyed() && hapWin.loadURL(`${api.hapBase().replace(/\/$/, '')}${href}`) });
   setTimeout(checkNow, 30_000);
   setInterval(checkNow, 4 * 3600_000);
   // A tray app can run for weeks without anyone quitting it. An update that has waited an hour, with nothing on screen, is

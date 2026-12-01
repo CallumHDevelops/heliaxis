@@ -20,7 +20,7 @@ function fresh(list, seen) {
   return out;
 }
 
-function start({ partition, base, show, open }) {
+function start({ partition, base, show, open, onCount }) {
   const { Notification, session } = require('electron');
   const seen = new Set();
   let first = true;
@@ -32,6 +32,7 @@ function start({ partition, base, show, open }) {
       const r = await session.fromPartition(partition).fetch(`${base().replace(/\/$/, '')}/api/notifications`, { credentials: 'include', headers: { 'Cache-Control': 'no-cache' } });
       if (!r.ok) return; // signed out in the HAP window, or HAP is down: try again next time
       const d = await r.json();
+      if (typeof d.unread === 'number') onCount?.(d.unread);
       const news = fresh(d.notifications, seen);
       if (first) {
         first = false;
