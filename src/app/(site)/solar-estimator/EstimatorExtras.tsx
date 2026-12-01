@@ -4,7 +4,8 @@ import { CtaBand, FaqAccordion, ScrollReveal, SiteFooter } from '@/components/ho
 import { Eyebrow } from '@/components/home/Eyebrow';
 import type { Faq } from '@/components/home/FaqAccordion';
 import { whatsappHref } from '@/components/site/WhatsAppButton';
-import type { EstimatorSettings } from '@/lib/estimator/calc';
+import type { EstimatorSettings, Inputs } from '@/lib/estimator/calc';
+import { recommendedBattery, systemChoices } from '@/lib/estimator/choices';
 import { brandAlt, type BrandLogo } from '@/lib/brand-logos';
 import { TIMELINE } from '@/lib/estimator/copy';
 import { homePrice, monthlyPayment } from '@/lib/estimator/pricing';
@@ -61,6 +62,76 @@ function Brands({ logos }: { logos: BrandLogo[] }) {
   );
 }
 
+/**
+ * AI battery technology, up front: what smart battery control does, and what it is worth on a typical home, worked out by the same
+ * hour-by-hour model as the estimate (solar alone, with the battery we would recommend, and with AI control on a smart tariff).
+ */
+function AiBattery({ settings }: { settings: EstimatorSettings }) {
+  const typical: Inputs = { who: 'home', yieldKwhPerKwp: 950, shade: 'none', usage: { kind: 'bill', value: 120 }, daytime: 'some', battery: false, ev: false, heatpump: false, maxPanels: 10, sizeMode: 'roof' };
+  const list = systemChoices(typical, settings);
+  const solar = list.find((c) => !c.battery);
+  const bat = recommendedBattery(list, settings);
+  const smart = bat?.e.smart;
+  if (!solar || !bat || !smart) return null;
+  const gbp = (n: number) => `£${(Math.round(n / 10) * 10).toLocaleString('en-GB')}`;
+  return (
+    <section className="sec est-ai" aria-labelledby="est-ai-h">
+      <div className="wrap">
+        <div className="est-ai__grid">
+          <div className="reveal">
+            <span className="est-ai__badge">AI</span>
+            <Eyebrow>AI battery technology</Eyebrow>
+            <h2 id="est-ai-h">A battery that thinks ahead saves you more.</h2>
+            <p className="est-ai__lead">Today’s batteries come with smart control. It reads tomorrow’s weather forecast and your tariff’s prices, then decides when to store, when to use and when to sell. Your estimate shows what that could be worth to you.</p>
+            <ul className="est-ai__how">
+              <li>
+                <b>Reads the forecast</b>
+                <span>A sunny day ahead? It leaves room for your own solar. A dull one? It tops up overnight instead.</span>
+              </li>
+              <li>
+                <b>Buys cheap</b>
+                <span>It charges in your tariff’s cheapest hours, so the evening runs on cheap electricity, not peak price.</span>
+              </li>
+              <li>
+                <b>Sells when it pays</b>
+                <span>What your home will not need, it exports when export prices are highest.</span>
+              </li>
+            </ul>
+            <div className="est-cta-row est-ai__cta">
+              <ToEstimator from="ai">See what AI could save me</ToEstimator>
+            </div>
+          </div>
+          <div className="est-ai__card reveal d1" aria-label="What a typical home saves">
+            <p className="est-ai__k">A typical home, a year</p>
+            <ol className="est-ai__rows">
+              <li>
+                <span>Solar panels</span>
+                <b>{gbp(solar.e.saving)}</b>
+              </li>
+              <li>
+                <span>Plus a {bat.kwh} kWh battery</span>
+                <b>{gbp(bat.e.saving)}</b>
+              </li>
+              <li className="ai">
+                <span>
+                  Plus AI battery control <i>AI</i>
+                </span>
+                <b>{gbp(smart.saving)}</b>
+              </li>
+            </ol>
+            <p className="est-ai__more">
+              That is <b>{gbp(smart.saving - bat.e.saving)} more a year</b> from the same battery.
+            </p>
+            <p className="est-ai__fine">
+              Our estimate for a South Wales home with a £120 monthly bill and {solar.e.panels} panels, worked out hour by hour, with AI control on a smart tariff (cheap electricity at {settings.smartOffPeakPence}p overnight{settings.smartExportHours > 0 ? `, ${settings.smartExportPence}p for exports at the evening peak` : ''}). What you save depends on your roof, your use and your tariff.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** The rest of the page under the estimator: what we handle, the award, the brands, more than solar, why now, finance, questions, the last call to action. */
 export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettings; logos: BrandLogo[] }) {
   const notices = liveNotices(settings.notices);
@@ -80,6 +151,7 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
     <>
       {/* Everything that sells: shown on the landing step and under the results, put away while the visitor answers the questions. */}
       <div className="est-extras">
+      <AiBattery settings={settings} />
       <section className="sec est-handle" aria-labelledby="est-handle-h">
         <div className="wrap">
           <div className="sec-head center reveal">

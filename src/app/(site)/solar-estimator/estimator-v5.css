@@ -285,3 +285,37 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
 .est-adv .est-tog3{margin:8px 0 10px}
 .est-step button:disabled{opacity:.35;cursor:default}
 @media(max-width:840px){.v5-batt{grid-template-columns:minmax(0,1fr);padding:18px}.v5-batt__facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ── AI battery technology: on the landing banner, its own section, and the results hero ── */
+.est-hero__ai{display:inline-flex;align-items:center;gap:10px;margin:14px 0 4px;font:inherit;font-size:.9rem;font-weight:600;color:#eef6f2;background:rgba(43,110,92,.35);border:1px solid rgba(159,224,200,.45);border-radius:999px;padding:6px 14px 6px 6px;cursor:pointer;transition:background .2s}
+.est-hero__ai:hover{background:rgba(43,110,92,.6)}
+.est-hero__ai i,.est-ai__rows i{font-style:normal;font-family:var(--mono);font-size:.66rem;font-weight:700;letter-spacing:.06em;color:#fff;background:linear-gradient(135deg,#2b6e5c,#3f9a80);border-radius:999px;padding:3px 8px}
+.est-ai{background:linear-gradient(160deg,#122c26,#1d463b);color:#eef6f2;position:relative;overflow:hidden}
+.est-ai::before{content:"";position:absolute;width:60vw;aspect-ratio:1;right:-20vw;top:-30vw;background:radial-gradient(circle,rgba(63,154,128,.35),transparent 62%);pointer-events:none}
+.est-ai .wrap{position:relative}
+.est-ai h2{color:#fff}
+.est-ai__grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:44px;align-items:center}
+.est-ai__badge{display:inline-grid;place-items:center;font-family:var(--mono);font-weight:700;font-size:.85rem;color:#fff;background:linear-gradient(135deg,#2b6e5c,#3f9a80);border-radius:6px;padding:6px 10px;margin-bottom:12px;box-shadow:0 0 0 6px rgba(63,154,128,.18);animation:estAiPulse 3s ease-in-out infinite}
+@keyframes estAiPulse{50%{box-shadow:0 0 0 12px rgba(63,154,128,0)}}
+.est-ai__lead{color:#cfe3dc;max-width:56ch;margin-top:10px}
+.est-ai__how{list-style:none;padding:0;margin:22px 0 0;display:grid;gap:14px}
+.est-ai__how li{display:grid;gap:2px;padding-left:16px;border-left:2px solid #3f9a80}
+.est-ai__how b{color:#fff}
+.est-ai__how span{color:#cfe3dc;font-size:.94rem}
+.est-ai__cta{justify-content:flex-start;margin-top:24px}
+.est-ai__card{background:rgba(255,255,255,.06);border:1px solid rgba(159,224,200,.25);padding:24px;backdrop-filter:blur(2px)}
+.est-ai__k{font-family:var(--mono);font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:#9fe0c8;margin:0 0 10px}
+.est-ai__rows{list-style:none;padding:0;margin:0;display:grid}
+.est-ai__rows li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.1)}
+.est-ai__rows li b{font-family:var(--display);font-size:1.25rem;color:#fff}
+.est-ai__rows li.ai b{font-size:1.9rem;color:#9fe0c8}
+.est-ai__more{margin:14px 0 0;color:#eef6f2}
+.est-ai__more b{color:#9fe0c8}
+.est-ai__fine{font-size:.76rem;color:#a9c7bd;margin-top:12px}
+.v5-aichip{display:flex;align-items:center;gap:10px;margin:14px 0 0;font:inherit;text-align:left;color:#eef6f2;background:rgba(43,110,92,.3);border:1px solid rgba(159,224,200,.4);padding:10px 14px;cursor:pointer;transition:background .2s}
+.v5-aichip:hover{background:rgba(43,110,92,.5)}
+.v5-aichip b{color:#9fe0c8}
+@media(max-width:840px){.est-ai__grid{grid-template-columns:minmax(0,1fr);gap:26px}}
+@media(prefers-reduced-motion:reduce){.est-ai__badge{animation:none}}
+.est-ai h2{font-family:var(--display);font-weight:900;font-size:clamp(1.9rem,3.8vw,3rem);line-height:1.05;letter-spacing:-.01em;margin-top:12px;text-wrap:balance}
+.est-ai__badge{margin-right:10px;vertical-align:middle}

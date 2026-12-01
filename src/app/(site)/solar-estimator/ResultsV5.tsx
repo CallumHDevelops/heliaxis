@@ -376,6 +376,14 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                 </span>
               )}
             </div>
+            {smart && (
+              <button type="button" className="v5-aichip" onClick={() => document.getElementById('v5-ai')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' })}>
+                <i className="v5-ai">AI</i>
+                <span>
+                  With {r.batteryKwh ? 'your battery' : 'our recommended battery'} and AI control: about <b>{gbpRound(smart.saving, 10)} a year</b>
+                </span>
+              </button>
+            )}
             <div className="v5-ctl">
               <div className="v5-step" role="group" aria-label="Number of panels">
                 <button type="button" aria-label="One panel fewer" disabled={r.panels <= r.panelsMin} onClick={() => { track('est_panels_changed', { dir: -1 }); controls.setPanelsOwn(r.panels - 1); }}>
@@ -509,7 +517,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
             </div>
           </div>
           {batChoice && batE && (
-            <div className="v5-batt v5-rv">
+            <div className="v5-batt v5-rv" id="v5-ai">
               <div className="v5-batt__say">
                 <span className="v5-eb">
                   <Spark /> {r.batteryKwh ? 'Your battery' : 'Our recommended battery'}

@@ -252,6 +252,11 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
           <span className="eyebrow">South Wales · Free instant estimate</span>
           <h1>{who === 'business' ? 'See what solar could do for your business.' : 'See what solar could do for your home.'}</h1>
           <p>Answer six quick questions. You’ll get a system size, a price range and your savings, and we’ll send you a full quote as a PDF.</p>
+          {who === 'home' && settings.smartOffPeakHours > 0 && (
+            <button type="button" className="est-hero__ai" onClick={() => document.getElementById('est-ai-h')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+              <i>AI</i> New: see what AI battery technology could save you
+            </button>
+          )}
           <TrustBar award={settings.award} />
         </div>
       </section>}
