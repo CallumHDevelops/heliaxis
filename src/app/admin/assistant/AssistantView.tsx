@@ -403,6 +403,8 @@ function DraftCard({ d, open, onToggle, onDone }: { d: Draft; open: boolean; onT
   const [later, setLater] = useState<string | null>(null);
   /** It's late, but their free window shuts before the morning: Send becomes Send now, while it's still free. */
   const [shut, setShut] = useState(false);
+  /** WhatsApp wouldn't take it, so it went another way. */
+  const [sentVia, setSentVia] = useState<'email' | 'text' | null>(null);
   const [error, setError] = useState('');
 
   const patch = (b: Record<string, unknown>) =>
@@ -430,6 +432,29 @@ function DraftCard({ d, open, onToggle, onDone }: { d: Draft; open: boolean; onT
             body: JSON.stringify(now ? { text: body, now: true } : { text: body }),
           }).catch(() => null);
     const res = await r?.json().catch(() => ({}));
+    // WhatsApp won't take it (the free 24-hour window has closed): send the same words by email, or failing that as a text.
+    if (!r?.ok && d.kind === 'whatsapp' && /window is closed|only allows a template/i.test(String(res?.error ?? ''))) {
+      const ch = await fetch(`/api/assistant/drafts/${d.id}/channels`).then((x) => x.json()).catch(() => null);
+      let via: 'email' | 'text' | null = null;
+      if (ch?.email && ch.projectId) {
+        const m = await fetch(`/api/crm/projects/${ch.projectId}/email`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subject: subject || 'Your Heliaxis enquiry', text: body }) }).catch(() => null);
+        if (m?.ok) via = 'email';
+      }
+      if (!via && ch?.text && ch.enquiryId) {
+        const t = await fetch(`/api/crm/customers/${ch.enquiryId}/text`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: body }) }).catch(() => null);
+        if (t?.ok) via = 'text';
+      }
+      if (via) {
+        await patch({ status: 'sent', subject, body });
+        setSentVia(via);
+        setState('sent');
+        setTimeout(onDone, 2500);
+        return;
+      }
+      setState('idle');
+      setError('WhatsApp can’t take this until they message back (the 24-hour window has closed), and there is no email or UK mobile to send it by instead. Send a WhatsApp template from the chat, or ring them.');
+      return;
+    }
     if (!r?.ok) {
       setState('idle');
       setError(res?.error || 'Not sent — check your connection.');
@@ -481,7 +506,7 @@ function DraftCard({ d, open, onToggle, onDone }: { d: Draft; open: boolean; onT
           )}
           <div className="as-draft-actions">
             <button type="button" className="as-btn is-primary" onClick={() => void send(shut)} disabled={state !== 'idle' || !body.trim()}>
-              {state === 'sending' ? 'Sending…' : state === 'sent' ? (later ? `Scheduled for ${later} ✓` : 'Sent ✓') : shut ? 'Send now (free)' : 'Send'}
+              {state === 'sending' ? 'Sending…' : state === 'sent' ? (sentVia ? `Sent by ${sentVia} instead ✓` : later ? `Scheduled for ${later} ✓` : 'Sent ✓') : shut ? 'Send now (free)' : 'Send'}
             </button>
             {d.project_id && (
               <Link href={`/admin/crm/${d.project_id}`} className="as-btn">
