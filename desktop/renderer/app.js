@@ -496,9 +496,18 @@
     const text = u.state === 'downloading' ? `Downloading Metis ${u.version}…` : u.state === 'ready' ? `Metis ${u.version} is ready.` : `This version of Metis is too old for HAP. Please update to ${u.version} or later.`;
     $('update-text').textContent = text;
     $('update-btn').hidden = u.state !== 'ready';
+    // The (i): what is in this update. Shown only when the release came with notes.
+    $('update-notes').textContent = u.notes || '';
+    $('update-info').hidden = !u.notes;
+    if (!u.notes) setNotes(false);
     $('update-banner').hidden = false;
   });
   $('update-btn').addEventListener('click', () => window.metis.installUpdate());
+  function setNotes(open) {
+    $('update-notes').hidden = !open;
+    $('update-info').setAttribute('aria-expanded', String(open));
+  }
+  $('update-info').addEventListener('click', () => setNotes($('update-notes').hidden));
 
   // Settings: which version this is, and a way to check for an update right now.
   const UPDATE_WORDS = {

@@ -309,6 +309,13 @@ function installNow(hidden) {
   updater.quitAndInstall(true, true); // silent, and start again afterwards
 }
 
+/** What is new in an update, as plain text (it comes from release-notes.md, through latest.yml). */
+function notesOf(info) {
+  const n = info && info.releaseNotes;
+  const text = typeof n === 'string' ? n : Array.isArray(n) ? n.map((x) => x && x.note).filter(Boolean).join('\n\n') : '';
+  return text.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim().slice(0, 4000);
+}
+
 function wireUpdater() {
   if (updater) return;
   ({ autoUpdater: updater } = require('electron-updater'));
@@ -317,13 +324,13 @@ function wireUpdater() {
   updater.logger = { info: (m) => ulog('info', m), warn: (m) => ulog('warn', m), error: (m) => ulog('error', m), debug: () => {} };
   updater.on('update-available', (i) => {
     ulog('update available', i.version);
-    setStatus({ state: 'downloading', version: i.version });
+    setStatus({ state: 'downloading', version: i.version, notes: notesOf(i) });
   });
   updater.on('update-not-available', () => ulog('up to date'));
   updater.on('update-downloaded', (i) => {
     ulog('update downloaded', i.version);
     pending = { version: i.version, at: Date.now() };
-    setStatus({ state: 'ready', version: i.version });
+    setStatus({ state: 'ready', version: i.version, notes: notesOf(i) });
     if (Notification.isSupported()) {
       const n = new Notification({ title: 'Metis update ready', body: `Version ${i.version} is ready. Click to restart and update.`, icon: icon() });
       n.on('click', () => installNow(false));
