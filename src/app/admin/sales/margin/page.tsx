@@ -39,7 +39,7 @@ export default async function MarginReport({ searchParams }: { searchParams: Pro
   }
   return (
     <AdminShell active="sales" fluid>
-      <MarginView ready={ready} report={report} period={period} target={settings.minMarginPct} />
+      <MarginView ready={ready} report={report} period={period} target={settings.minMarginPct} defaultDeposit={settings.defaultDepositPct} />
     </AdminShell>
   );
 }

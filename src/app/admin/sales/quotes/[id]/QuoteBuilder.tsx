@@ -66,15 +66,21 @@ function MoneyInput({ pence, onChange, label, disabled, placeholder }: { pence: 
   );
 }
 
-export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls, savedItems: savedIn, minMarginPct }: { initial: QuoteRow; customer: Customer; library: { id: string; name: string }[]; imageUrls: Record<string, string>; savedItems: SavedItem[]; minMarginPct: number }) {
+export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls, savedItems: savedIn, minMarginPct, defaultDepositPct }: { initial: QuoteRow; customer: Customer; library: { id: string; name: string }[]; imageUrls: Record<string, string>; savedItems: SavedItem[]; minMarginPct: number; defaultDepositPct: number }) {
   const [saved, setSaved] = useState(savedIn);
   const [library, setLibrary] = useState(libraryIn);
   const [title, setTitle] = useState(initial.title);
   const [content, setContent] = useState<QuoteContent>(initial.content);
   const [validUntil, setValidUntil] = useState(initial.valid_until ?? '');
   const [deposit, setDeposit] = useState(textFromPence(initial.deposit_pence ?? 0));
-  const [depMode, setDepMode] = useState<'gbp' | 'pct'>('gbp');
+  // Never set on this quote: the default share (25% unless changed in Quote settings) of the total, until someone types their own.
+  const [depAuto, setDepAuto] = useState(initial.deposit_pence == null && defaultDepositPct > 0);
+  /** No deposit, on purpose (kept as 0, so the default doesn't come back when it is sent). */
+  const [noDep, setNoDep] = useState(initial.deposit_pence === 0);
+  const [depMode, setDepMode] = useState<'gbp' | 'pct'>(initial.deposit_pence == null && defaultDepositPct > 0 ? 'pct' : 'gbp');
   const [depPct, setDepPct] = useState('');
+  const grossNow = totalsOf(content).gross;
+  const effDeposit = noDep ? '' : depAuto ? textFromPence(Math.round((grossNow * defaultDepositPct) / 100)) : deposit;
   const [urls, setUrls] = useState(imageUrls);
   const [state, setState] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
   const [status, setStatus] = useState(initial.status);
@@ -88,8 +94,8 @@ export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls,
   const [viaSms, setViaSms] = useState(false);
   const [message, setMessage] = useState(() => defaultQuoteMessage(customer.name, initial.title));
   const first = useRef(true);
-  const payload = useRef({ title, content, validUntil, deposit });
-  payload.current = { title, content, validUntil, deposit };
+  const payload = useRef({ title, content, validUntil, deposit: effDeposit, noDep });
+  payload.current = { title, content, validUntil, deposit: effDeposit, noDep };
 
   const save = useCallback(async () => {
     setState('saving');
@@ -97,7 +103,7 @@ export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls,
     const r = await fetch(`/api/crm/quotes/${initial.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: p.title, content: p.content, valid_until: p.validUntil || null, deposit_pence: penceFromText(p.deposit) }),
+      body: JSON.stringify({ title: p.title, content: p.content, valid_until: p.validUntil || null, deposit_pence: p.noDep ? 0 : penceFromText(p.deposit) }),
     }).catch(() => null);
     setState(r?.ok ? 'saved' : 'error');
     return !!r?.ok;
@@ -111,7 +117,7 @@ export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls,
     setState('dirty');
     const t = setTimeout(() => void save(), 1200);
     return () => clearTimeout(t);
-  }, [title, content, validUntil, deposit, save]);
+  }, [title, content, validUntil, effDeposit, noDep, save]);
 
   const totals = totalsOf(content);
   const prof = profitOf(content);
@@ -1157,21 +1163,35 @@ export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls,
               <span>Total to pay</span>
               <span>{money(totals.gross)}</span>
             </div>
-            <label className="qb-lab">Deposit once they accept (optional)</label>
+            <label className="qb-lab">Deposit once they accept</label>
             <div className="crm-actions">
               <div style={{ flex: 1 }}>
                 {depMode === 'gbp' ? (
-                  <input className="crm-input" inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value)} disabled={locked} placeholder="e.g. 500" aria-label="Deposit in pounds" />
+                  <input
+                    className="crm-input"
+                    inputMode="decimal"
+                    value={effDeposit}
+                    onChange={(e) => {
+                      setDepAuto(false);
+                      setNoDep(false);
+                      setDeposit(e.target.value);
+                    }}
+                    disabled={locked || noDep}
+                    placeholder="e.g. 500"
+                    aria-label="Deposit in pounds"
+                  />
                 ) : (
                   <input
                     className="crm-input"
                     inputMode="decimal"
-                    value={depPct}
-                    disabled={locked}
+                    value={depAuto ? String(defaultDepositPct) : depPct}
+                    disabled={locked || noDep}
                     placeholder="e.g. 25"
                     aria-label="Deposit as a percentage of the total"
                     onChange={(e) => {
                       const v = e.target.value.replace(/[^\d.]/g, '').slice(0, 5);
+                      setDepAuto(false);
+                      setNoDep(false);
                       setDepPct(v);
                       const n = Math.min(100, Number(v) || 0);
                       setDeposit(textFromPence(Math.round((totals.gross * n) / 100)));
@@ -1179,12 +1199,25 @@ export function QuoteBuilder({ initial, customer, library: libraryIn, imageUrls,
                   />
                 )}
               </div>
-              <select className="crm-input" style={{ width: 'auto' }} value={depMode} disabled={locked} aria-label="Deposit units" onChange={(e) => setDepMode(e.target.value as 'gbp' | 'pct')}>
+              <select className="crm-input" style={{ width: 'auto' }} value={depMode} disabled={locked || noDep} aria-label="Deposit units" onChange={(e) => setDepMode(e.target.value as 'gbp' | 'pct')}>
                 <option value="gbp">£</option>
                 <option value="pct">%</option>
               </select>
             </div>
-            {depMode === 'pct' && depPct ? <p className="crm-small crm-muted">{depPct}% of the total to pay is £{deposit || '0'}. Re-enter the % if the total changes.</p> : null}
+            {depAuto && !noDep ? <p className="crm-small crm-muted">The usual {defaultDepositPct}% deposit: £{effDeposit || '0'} of the total. It follows the total as you edit. Type your own to change it.</p> : null}
+            {!depAuto && !noDep && depMode === 'pct' && depPct ? <p className="crm-small crm-muted">{depPct}% of the total to pay is £{deposit || '0'}. Re-enter the % if the total changes.</p> : null}
+            <label className="crm-small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                type="checkbox"
+                checked={noDep}
+                disabled={locked}
+                onChange={(e) => {
+                  setNoDep(e.target.checked);
+                  if (!e.target.checked && defaultDepositPct > 0 && !deposit) setDepAuto(true);
+                }}
+              />
+              No deposit on this quote
+            </label>
             <label className="qb-lab">Valid until</label>
             <input className="crm-input" type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} disabled={locked} />
           </section>

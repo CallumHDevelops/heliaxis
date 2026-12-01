@@ -5,6 +5,7 @@ import { docFileName } from '@/lib/documents/pdf-kit';
 import { saveGenerated } from '@/lib/documents/store';
 import { customerRefOf, readQuote, renderQuote } from '@/lib/quotes/server';
 import { totalsOf } from '@/lib/quotes/types';
+import { defaultDepositPence, readQuoteSettings } from '@/lib/quotes/settings';
 import { quoteEmailHtml } from '@/lib/quotes/email';
 import { defaultQuoteMessage, firstOf, quoteSms, quoteSubject, quoteWhatsApp } from '@/lib/quotes/message';
 import { msConfigured, sendMail } from '@/lib/ms365';
@@ -35,6 +36,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (unpriced.length) return json({ error: `${unpriced.length} line${unpriced.length === 1 ? ' is' : 's are'} still marked PRICE REQUIRED. Price or remove ${unpriced.length === 1 ? 'it' : 'them'} before sending.` }, 400);
 
   const db = createAdminClient();
+  // A deposit nobody set: the default share of the total (25% unless changed in Quote settings). A quote set to no deposit on purpose keeps 0.
+  if (q.deposit_pence == null) {
+    const dep = defaultDepositPence(totals.gross, (await readQuoteSettings().catch(() => null))?.defaultDepositPct ?? 0);
+    if (dep > 0) {
+      q.deposit_pence = dep;
+      await db.from('crm_quotes').update({ deposit_pence: dep }).eq('id', id);
+    }
+  }
   const ref = await customerRefOf(q.enquiry_id);
   let bytes: Uint8Array;
   try {

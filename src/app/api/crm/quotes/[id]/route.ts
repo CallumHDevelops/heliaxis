@@ -33,7 +33,8 @@ export async function PUT(req: Request, { params }: Ctx) {
     patch.content = content;
   }
   if ('valid_until' in b) patch.valid_until = /^\d{4}-\d{2}-\d{2}$/.test(String(b.valid_until)) ? b.valid_until : null;
-  if ('deposit_pence' in b) patch.deposit_pence = Number(b.deposit_pence) > 0 ? Math.round(Number(b.deposit_pence)) : null;
+  // null = not set (the default deposit applies when it is sent); 0 = no deposit on this quote, on purpose.
+  if ('deposit_pence' in b) patch.deposit_pence = Number(b.deposit_pence) > 0 ? Math.round(Number(b.deposit_pence)) : b.deposit_pence === 0 ? 0 : null;
   const { data, error } = await createAdminClient().from('crm_quotes').update(patch).eq('id', id).select('*').maybeSingle();
   if (error) return json({ error: error.message }, 500);
   if (!data) return json({ error: 'Not found' }, 404);

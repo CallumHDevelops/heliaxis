@@ -24,7 +24,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
     db.from('crm_library').select('id, name, mime').eq('mime', 'application/pdf').order('name'),
     imageUrls(q.content.blocks.flatMap((b) => (b.type === 'images' ? b.images.map((i) => i.path) : []))),
     readSavedItems().catch(() => []),
-    readQuoteSettings().catch(() => ({ minMarginPct: 0 })),
+    readQuoteSettings().catch(() => ({ minMarginPct: 0, defaultDepositPct: 25 })),
   ]);
   return (
     <AdminShell active="sales" fluid>
@@ -35,6 +35,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
         imageUrls={urls}
         savedItems={saved}
         minMarginPct={settings.minMarginPct}
+        defaultDepositPct={settings.defaultDepositPct}
       />
     </AdminShell>
   );
