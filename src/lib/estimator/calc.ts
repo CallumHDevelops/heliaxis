@@ -8,6 +8,7 @@
  * visitor and changed by Heliaxis without touching code.
  */
 
+import { blendedPence, simulate, type OffPeak, type Profile } from './energy';
 import {
   batteryOption,
   buildPriceTable,
@@ -79,6 +80,16 @@ export type EstimatorSettings = {
   /** The panel's size in metres (short side, long side): the roof layout packs panels of this size. */
   panelWidthM: number;
   panelHeightM: number;
+  /** The battery we recommend is the one used closest to this share of its capacity on an average day (percent). */
+  batteryTargetPct: number;
+  /** The smart tariff the "with AI" figure assumes: its cheap rate (pence), when the cheap hours start (0 to 23) and how many there are. */
+  smartOffPeakPence: number;
+  smartOffPeakStart: number;
+  smartOffPeakHours: number;
+  /** The export tariff's evening peak the smart control sells into: its price (pence), start hour and length (0 hours: none). */
+  smartExportPence: number;
+  smartExportStart: number;
+  smartExportHours: number;
   /** On a semi or terrace, panels stay at least this far (metres) from each party wall, where the roof meets next door's. */
   partyWallGapM: number;
   /** Installed price: a fixed part (scaffold, inverter, labour, grid paperwork) plus a price per kWp, for homes and businesses (pounds). Indicative: a survey sets the real price. */
@@ -130,7 +141,7 @@ export type EstimatorSettings = {
 };
 
 /** The settings that are plain numbers. */
-export type NumKey = 'importPence' | 'standingPence' | 'exportPence' | 'panelWatts' | 'panelWidthM' | 'panelHeightM' | 'partyWallGapM' | 'homeFixed' | 'homePerKwp' | 'businessFixed' | 'businessPerKwp' | 'batteryPerKwh' | 'batteryKwh' | 'priceRisePct' | 'degradationPct' | 'co2PerKwh' | 'marginLow' | 'marginHigh' | 'minProfit' | 'maxDcAcRatio' | 'batteryKwPerKwh' | 'workmanshipYears';
+export type NumKey = 'importPence' | 'standingPence' | 'exportPence' | 'panelWatts' | 'panelWidthM' | 'panelHeightM' | 'partyWallGapM' | 'batteryTargetPct' | 'smartOffPeakPence' | 'smartOffPeakStart' | 'smartOffPeakHours' | 'smartExportPence' | 'smartExportStart' | 'smartExportHours' | 'homeFixed' | 'homePerKwp' | 'businessFixed' | 'businessPerKwp' | 'batteryPerKwh' | 'batteryKwh' | 'priceRisePct' | 'degradationPct' | 'co2PerKwh' | 'marginLow' | 'marginHigh' | 'minProfit' | 'maxDcAcRatio' | 'batteryKwPerKwh' | 'workmanshipYears';
 
 export const DEFAULT_SETTINGS: EstimatorSettings = {
   packages: [],
@@ -141,6 +152,13 @@ export const DEFAULT_SETTINGS: EstimatorSettings = {
   panelWidthM: 1.05,
   panelHeightM: 1.76,
   partyWallGapM: 0.5,
+  batteryTargetPct: 75,
+  smartOffPeakPence: 8,
+  smartOffPeakStart: 23,
+  smartOffPeakHours: 6,
+  smartExportPence: 24,
+  smartExportStart: 16,
+  smartExportHours: 3,
   homeFixed: 1500,
   homePerKwp: 1000,
   businessFixed: 2000,
@@ -288,6 +306,13 @@ export function cleanSettings(v: unknown): EstimatorSettings {
     panelWidthM: num('panelWidthM', 0.8, 1.5),
     panelHeightM: num('panelHeightM', 1.4, 2.6),
     partyWallGapM: num('partyWallGapM', 0.3, 1.5),
+    batteryTargetPct: num('batteryTargetPct', 30, 100),
+    smartOffPeakPence: num('smartOffPeakPence', 0, 40),
+    smartOffPeakStart: Math.round(num('smartOffPeakStart', 0, 23)),
+    smartOffPeakHours: Math.round(num('smartOffPeakHours', 0, 12)),
+    smartExportPence: num('smartExportPence', 0, 60),
+    smartExportStart: Math.round(num('smartExportStart', 0, 23)),
+    smartExportHours: Math.round(num('smartExportHours', 0, 8)),
     // Settings saved before fixed costs existed keep their old flat price per kWp.
     homeFixed: o.homeFixed === undefined && o.homePerKwp !== undefined ? 0 : num('homeFixed', 0, 50000),
     homePerKwp: num('homePerKwp', 300, 5000),
@@ -409,6 +434,10 @@ export type Inputs = {
   phase?: Phase | 'unknown';
   /** The visitor's own panel count (the − and + on the results), held within what the roof and the supply take. Missing: we size it. */
   panels?: number;
+  /** Their tariff's cheap overnight rate, if they have one (the advanced tariff option). Missing: a single rate. */
+  offPeak?: OffPeak | null;
+  /** Their standing charge, pence a day, when they have given it (the advanced tariff option). */
+  standingPence?: number;
 };
 
 export type Estimate = {
@@ -463,9 +492,14 @@ export type Estimate = {
   panelsSuggested: number;
   panelsMin: number;
   panelsMax: number;
+  /** The share of the battery's capacity used on an average day (0 with no battery; above 1 when it fills more than once a day). */
+  batteryUse: number;
+  /** The same system run by smart (AI) battery control on a smart tariff (or on their own cheap-rate tariff): null without a battery. */
+  smart: { saving: number; billAfter: number; batteryUse: number; net25: number; paybackYears: number } | null;
 };
 
 const EV_KWH = 2000;
+const profileOf = (who: Who, d: Daytime): Profile => (who === 'home' ? (d === 'out' || d === 'home' ? d : 'some') : d === 'office' || d === 'long' || d === 'always' || d === 'evening' ? d : 'office');
 const HEATPUMP_KWH = 3000;
 const SPREAD = 0.12; // the range shown either side of the central figure
 
@@ -490,7 +524,10 @@ const DAY_SHARE: Record<'home' | 'business', Record<Daytime, number>> = {
 
 export function estimate(i: Inputs, s: EstimatorSettings = DEFAULT_SETTINGS): Estimate {
   const home = i.who === 'home';
-  const base = consumptionFrom(i.usage, s);
+  const profile = profileOf(i.who, i.daytime);
+  const standingPence = i.standingPence ?? s.standingPence;
+  // A bill is turned into kWh at the price they pay on average through the day (their cheap hours included).
+  const base = i.usage.kind === 'kwh' ? Math.max(0, i.usage.value) : Math.max(0, (Math.max(0, i.usage.value) * 12 - (standingPence / 100) * 365) / (blendedPence(profile, s.importPence, i.offPeak) / 100));
   const consumption = base + (i.ev ? EV_KWH : 0) + (i.heatpump ? HEATPUMP_KWH : 0);
   const shadeF = SHADE_FACTOR[i.shade];
   const panelKw = s.panelWatts / 1000;
@@ -537,14 +574,20 @@ export function estimate(i: Inputs, s: EstimatorSettings = DEFAULT_SETTINGS): Es
   const useCostModel = home && !useBands && s.homeUsesCostModel;
   const wantKwh = i.batteryKwh ?? s.batteryKwh;
   const batteryKwh = !i.battery ? 0 : useCostModel ? (batteryOption(s, wantKwh)?.kwh ?? wantKwh) : (pkgBattery?.batteryKwh || wantKwh);
-  const batteryBonus = batteryKwh > 0 ? (home ? 0.3 : 0.2) * ((1 - Math.exp(-batteryKwh / 4)) / (1 - Math.exp(-5 / 4))) : 0;
-  const dayShare = Math.min(0.9, DAY_SHARE[home ? 'home' : 'business'][i.daytime] + batteryBonus + (i.ev ? 0.04 : 0) + (i.heatpump ? 0.04 : 0));
-  const selfUsed = Math.min(generation, softMin(generation * 0.95, consumption * dayShare * 1.15));
+  // The year hour by hour: what is used straight from the panels, what the battery moves into the evening, what is bought and sold.
+  const monthlyGen = (i.monthlyPerKwp && i.monthlyPerKwp.length === 12 ? (() => {
+    const sum = i.monthlyPerKwp.reduce((a, b) => a + b, 0) || 1;
+    return i.monthlyPerKwp.map((m) => (m / sum) * generation);
+  })() : MONTH_SHARE.map((m) => m * generation));
+  const run = (kwh: number, offPeak: OffPeak | null | undefined, smart = false) =>
+    simulate({ monthlyGen, baseKwh: base, profile, evKwh: i.ev ? EV_KWH : 0, heatpumpKwh: i.heatpump ? HEATPUMP_KWH : 0, batteryKwh: kwh, importPence: s.importPence, exportPence: s.exportPence, standingPence, offPeak, smart, exportPeak: smart ? { pence: s.smartExportPence, start: s.smartExportStart, hours: s.smartExportHours } : null });
+  const sim = run(batteryKwh, i.offPeak);
+  const selfUsed = Math.min(generation, sim.selfUsed);
   const exported = Math.max(generation - selfUsed, 0);
   const selfPct = generation > 0 ? selfUsed / generation : 0;
 
   const imp = s.importPence / 100;
-  const saving = selfUsed * imp + exported * (s.exportPence / 100);
+  const saving = Math.max(0, sim.billBefore - sim.billAfter);
   const formulaSolar = home ? s.homeFixed + kwp * s.homePerKwp : s.businessFixed + kwp * s.businessPerKwp;
   const fromBattery = pkgBattery ? priceFromBands(pkgBattery.bands, panels) : null;
   const fromSolar = pkgSolar ? priceFromBands(pkgSolar.bands, panels) : null;
@@ -573,19 +616,26 @@ export function estimate(i: Inputs, s: EstimatorSettings = DEFAULT_SETTINGS): Es
   const savingHigh = saving * (1 + SPREAD);
   const gridRoute = home ? (sized ? gridRouteFor(sized.acKw) : kwp > 3.68 ? 'G99' : 'G98') : null;
 
-  const cashflow = [-cost];
-  let total = 0;
-  for (let y = 0; y < 25; y++) {
-    total += saving * Math.pow(1 - s.degradationPct / 100, y) * Math.pow(1 + s.priceRisePct / 100, y);
-    cashflow.push(total - cost);
-  }
+  const over25 = (save: number) => {
+    const flow = [-cost];
+    let t = 0;
+    for (let y = 0; y < 25; y++) {
+      t += save * Math.pow(1 - s.degradationPct / 100, y) * Math.pow(1 + s.priceRisePct / 100, y);
+      flow.push(t - cost);
+    }
+    return { flow, total: t };
+  };
+  const { flow: cashflow, total } = over25(saving);
+  const monthly = monthlyGen;
 
-  const monthly = (i.monthlyPerKwp && i.monthlyPerKwp.length === 12 ? (() => {
-    const sum = i.monthlyPerKwp.reduce((a, b) => a + b, 0) || 1;
-    return i.monthlyPerKwp.map((m) => (m / sum) * generation);
-  })() : MONTH_SHARE.map((m) => m * generation));
-
-  const billNow = i.usage.kind === 'bill' ? i.usage.value * 12 : consumption * imp + (s.standingPence / 100) * 365;
+  const billNow = i.usage.kind === 'bill' ? i.usage.value * 12 : sim.billBefore;
+  // With a battery: the same system run by smart (AI) control, charging in the cheap hours of a smart tariff (or of their own).
+  const smartTariff: OffPeak = i.offPeak && i.offPeak.hours > 0 ? i.offPeak : { pence: s.smartOffPeakPence, start: s.smartOffPeakStart, hours: s.smartOffPeakHours };
+  const smartSim = batteryKwh > 0 && smartTariff.hours > 0 ? run(batteryKwh, smartTariff, true) : null;
+  // Against the bill they pay now: a move to the smart tariff counts too.
+  const smartSaving = smartSim ? Math.max(0, sim.billBefore - smartSim.billAfter) : 0;
+  const smart = smartSim ? { saving: smartSaving, billAfter: Math.max(billNow - smartSaving, 0), batteryUse: smartSim.batteryUse, net25: over25(smartSaving).total - cost, paybackYears: smartSaving > 0 ? cost / smartSaving : 0 } : null;
+  void imp;
   return {
     consumption,
     kwp,
@@ -625,6 +675,8 @@ export function estimate(i: Inputs, s: EstimatorSettings = DEFAULT_SETTINGS): Es
     roofPanels: roofCap,
     cashflow,
     packageName,
+    batteryUse: sim.batteryUse,
+    smart,
   };
 }
 

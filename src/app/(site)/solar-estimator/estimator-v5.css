@@ -258,3 +258,30 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
 .est-quizhead b{color:var(--amber-2);font-weight:600}
 .est-quizhead span{text-transform:none;letter-spacing:0;font-family:var(--body);font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .h3d-note{position:absolute;right:10px;bottom:10px;z-index:2;pointer-events:none;font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#fff;background:rgba(33,31,24,.62);padding:4px 7px}
+
+/* ── The battery we recommend, and AI battery control ───────────────────── */
+.v5-bar.bat i{background:linear-gradient(90deg,#c77f04,#e39a0c)}
+.v5-bar.ai i{background:linear-gradient(90deg,#2b6e5c,#3f9a80)}
+.v5-ai{display:inline-grid;place-items:center;font-style:normal;font-family:var(--mono);font-size:.62rem;font-weight:700;letter-spacing:.06em;color:#fff;background:linear-gradient(135deg,#2b6e5c,#3f9a80);border-radius:4px;padding:2px 5px;margin-left:4px;vertical-align:middle}
+.v5-ai--big{font-size:.8rem;padding:5px 9px;margin:0 0 10px}
+.v5-batt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;margin-top:34px;padding:26px;background:var(--card);border:1px solid var(--line)}
+.v5-batt h3{font-family:var(--display);font-size:1.35rem;margin:8px 0 6px}
+.v5-batt__say p{color:var(--muted);max-width:52ch}
+.v5-batt__say p b{color:var(--ink)}
+.v5-batt__facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 18px}
+.v5-batt__facts div{border-top:2px solid var(--solar);padding-top:8px}
+.v5-batt__facts dt{font-size:.78rem;color:var(--muted)}
+.v5-batt__facts dd{margin:2px 0 0;font-family:var(--display);font-weight:800;font-size:1.2rem}
+.v5-aibox{position:relative;padding:22px;background:linear-gradient(160deg,#16362e,#1f4a3e);color:#eef6f2;border-radius:2px;overflow:hidden}
+.v5-aibox::after{content:"";position:absolute;inset:auto -30% -60% auto;width:70%;aspect-ratio:1;background:radial-gradient(circle,rgba(63,154,128,.45),transparent 65%);pointer-events:none}
+.v5-aibox h3{color:#fff;margin-top:0}
+.v5-aibox p{color:#cfe3dc}
+.v5-aibox ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:6px}
+.v5-aibox li b{color:#9fe0c8}
+.v5-aibox__fine{font-size:.78rem;opacity:.8;margin-top:10px}
+.v5-sys__ai{font-size:.86rem;margin:8px 0 0;color:var(--ink)}
+.est-adv{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
+.est-adv summary{cursor:pointer;font-weight:700;font-size:.9rem}
+.est-adv .est-tog3{margin:8px 0 10px}
+.est-step button:disabled{opacity:.35;cursor:default}
+@media(max-width:840px){.v5-batt{grid-template-columns:minmax(0,1fr);padding:18px}.v5-batt__facts{grid-template-columns:repeat(2,minmax(0,1fr))}}

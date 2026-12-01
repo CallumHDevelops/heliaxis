@@ -19,6 +19,7 @@ import { compassWord } from '@/lib/estimator/roof';
 import { TalkLine } from './QuoteParts';
 import { TrustBar } from './TrustBar';
 import { track } from '@/lib/estimator/analytics';
+import type { OffPeak } from '@/lib/estimator/energy';
 import { Result } from './ResultsV5';
 import { SolarMap, type RoofHit } from './RoofMap';
 
@@ -85,6 +86,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   // The visitor's own panel count from the − and + on the results (0: our suggested size).
   const [panelsOwn, setPanelsOwn] = useState(0);
   const [ev, setEv] = useState(false);
+  // The advanced tariff option on the results: a cheap overnight rate (null: a single rate) and their standing charge.
+  const [offPeak, setOffPeak] = useState<OffPeak | null>(null);
+  const [standing, setStanding] = useState<number | null>(null);
   const [heatpump, setHeatpump] = useState(false);
   const [house, setHouse] = useState('');
   // The address picker: what they have typed, the suggestions for it, and the property they chose.
@@ -165,6 +169,8 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
     heatpump,
     phase,
     panels: panelsOwn || undefined,
+    offPeak,
+    standingPence: standing ?? undefined,
   };
   const live: EstimatorSettings = { ...settings, importPence: rates.imp, exportPence: rates.exp };
   const r = estimate(inputs, live);
@@ -505,7 +511,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
             <TalkLine />
           </div>
         ) : (
-          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
+          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ offPeak, setOffPeak, standing: standing ?? settings.standingPence, setStanding, panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
         )}
       </div>
     </>

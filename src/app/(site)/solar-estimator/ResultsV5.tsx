@@ -15,6 +15,7 @@ import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, 
 import { SchemeBadge } from './SchemeBadge';
 import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
 import { House3D } from './House3D';
+import type { OffPeak } from '@/lib/estimator/energy';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
 const gbpRound = (n: number, step = 50) => gbp(Math.round(n / step) * step);
@@ -23,7 +24,7 @@ const yrs = (n: number) => (Math.round(n * 2) / 2).toString().replace(/\.0$/, ''
 const MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-export type Controls = { panelsOwn: number; setPanelsOwn: (n: number) => void; batteryKwh: number; setBatteryKwh: (k: number) => void; phase: 'unknown' | 'single' | 'three'; setPhase: (p: 'unknown' | 'single' | 'three') => void; sizeMode: 'usage' | 'roof'; setSizeMode: (m: 'usage' | 'roof') => void; shade: Shade; setShade: (s: Shade) => void; daytime: Daytime; setDaytime: (d: Daytime) => void; battery: boolean; setBattery: (b: boolean) => void; ev: boolean; setEv: (b: boolean) => void; heatpump: boolean; setHeatpump: (b: boolean) => void };
+export type Controls = { offPeak: OffPeak | null; setOffPeak: (o: OffPeak | null) => void; standing: number; setStanding: (p: number) => void; panelsOwn: number; setPanelsOwn: (n: number) => void; batteryKwh: number; setBatteryKwh: (k: number) => void; phase: 'unknown' | 'single' | 'three'; setPhase: (p: 'unknown' | 'single' | 'three') => void; sizeMode: 'usage' | 'roof'; setSizeMode: (m: 'usage' | 'roof') => void; shade: Shade; setShade: (s: Shade) => void; daytime: Daytime; setDaytime: (d: Daytime) => void; battery: boolean; setBattery: (b: boolean) => void; ev: boolean; setEv: (b: boolean) => void; heatpump: boolean; setHeatpump: (b: boolean) => void };
 type Est = ReturnType<typeof estimate>;
 
 /** The open monopitch spark from the brand kit, for the eyebrows. */
@@ -168,16 +169,16 @@ function KitDrawing({ battery }: { battery: number }) {
 }
 
 /** − and + for a price in pence, one step at a time. */
-function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+function Stepper({ label, value, onChange, step = 1, min = 1, max = Infinity, show = (n: number) => `${Math.round(n * 10) / 10}p` }: { label: string; value: number; onChange: (n: number) => void; step?: number; min?: number; max?: number; show?: (n: number) => string }) {
   return (
     <div className="est-step">
       <span>{label}</span>
       <div>
-        <button type="button" aria-label={`Lower ${label}`} onClick={() => onChange(Math.max(1, Math.round((value - 1) * 10) / 10))}>
+        <button type="button" aria-label={`Lower ${label}`} disabled={value <= min} onClick={() => onChange(Math.max(min, Math.round((value - step) * 10) / 10))}>
           −
         </button>
-        <b>{(Math.round(value * 10) / 10).toString()}p</b>
-        <button type="button" aria-label={`Raise ${label}`} onClick={() => onChange(Math.round((value + 1) * 10) / 10)}>
+        <b>{show(value)}</b>
+        <button type="button" aria-label={`Raise ${label}`} disabled={value >= max} onClick={() => onChange(Math.min(max, Math.round((value + step) * 10) / 10))}>
           +
         </button>
       </div>
@@ -295,6 +296,15 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const shown = displayOrder(choices);
   const chosen = chosenKey(inputs, r, choices);
   const chosenChoice = choices.find((c) => c.key === chosen);
+  // The battery to talk about: theirs when they have chosen one, otherwise the one we recommend (used closest to 75% a day).
+  const recBat = home ? (choices.find((c) => c.pick && c.battery) ?? null) : null;
+  const batChoice = r.batteryKwh ? (chosenChoice?.battery ? chosenChoice : null) : recBat;
+  const batE = r.batteryKwh ? r : (recBat?.e ?? null);
+  const smart = batE?.smart ?? null;
+  const capPct = (u: number) => Math.min(100, Math.round(u * 100));
+  const hourName = (h: number) => { const x = ((h % 24) + 24) % 24; return x === 0 ? 'midnight' : x === 12 ? 'noon' : x < 12 ? `${x}am` : `${x - 12}pm`; };
+  const ownTariff = !!controls.offPeak;
+  const smartTariff = controls.offPeak ?? { pence: settings.smartOffPeakPence, start: settings.smartOffPeakStart, hours: settings.smartOffPeakHours };
   const batteryName = r.batteryKwh ? (settings.batteries.find((b) => Math.abs(b.kwh - r.batteryKwh) < 0.01)?.name ?? `${r.batteryKwh} kWh battery`) : null;
   const pkgOf = settings.packages.find((p) => p.active && p.kind === (r.batteryKwh ? 'solar_battery' : 'solar'));
   const included = includedItems({ panels: r.panels, inverter: r.inverter, batteryName, scaffolding: settings.costs.scaffoldingOn || !home, workmanshipYears: settings.workmanshipYears, packageIncludes: pkgOf?.includes, panelModel: settings.panelModel });
@@ -447,6 +457,30 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                   <i style={{ width: `${Math.max(3, (r.billAfter / Math.max(r.billNow, 1)) * 100)}%` }} />
                 </div>
               </div>
+              {!r.batteryKwh && recBat && (
+                <div className="v5-bill">
+                  <div className="lb">
+                    <span>With our recommended battery</span>
+                    <span className="mono">{gbp(recBat.e.billAfter)} a year</span>
+                  </div>
+                  <div className="v5-bar bat">
+                    <i style={{ width: `${Math.max(3, (recBat.e.billAfter / Math.max(r.billNow, 1)) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
+              {smart && (
+                <div className="v5-bill">
+                  <div className="lb">
+                    <span>
+                      And with AI battery control <i className="v5-ai">AI</i>
+                    </span>
+                    <span className="mono">{gbp(smart.billAfter)} a year</span>
+                  </div>
+                  <div className="v5-bar ai">
+                    <i style={{ width: `${Math.max(3, (smart.billAfter / Math.max(r.billNow, 1)) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
               <div className="v5-stats">
                 <div>
                   <b>
@@ -474,6 +508,63 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
               <CashChart cashflow={r.cashflow} />
             </div>
           </div>
+          {batChoice && batE && (
+            <div className="v5-batt v5-rv">
+              <div className="v5-batt__say">
+                <span className="v5-eb">
+                  <Spark /> {r.batteryKwh ? 'Your battery' : 'Our recommended battery'}
+                </span>
+                <h3>{batChoice.batteryName ?? `${batE.batteryKwh} kWh battery`}</h3>
+                <p>
+                  Sized for you: on an average day it is used about <b>{capPct(batE.batteryUse)}%</b> of its capacity. Big enough to carry your daytime sun into the evening, without paying for storage that sits empty.
+                </p>
+                <dl className="v5-batt__facts">
+                  <div>
+                    <dt>Saves a year</dt>
+                    <dd>about {gbpRound(batE.saving, 10)}</dd>
+                  </div>
+                  {!r.batteryKwh && (
+                    <div>
+                      <dt>More than solar alone</dt>
+                      <dd>+{gbpRound(Math.max(0, batE.saving - r.saving), 10)}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Your solar used at home</dt>
+                    <dd>{Math.round(batE.selfPct * 100)}%</dd>
+                  </div>
+                </dl>
+                {!r.batteryKwh && recBat && (
+                  <button type="button" className="btn btn-solar" onClick={() => choose(recBat)}>
+                    Add this battery to my estimate
+                  </button>
+                )}
+              </div>
+              {smart && (
+                <div className="v5-aibox">
+                  <span className="v5-ai v5-ai--big">AI</span>
+                  <h3>With AI battery control: about {gbpRound(smart.saving, 10)} a year</h3>
+                  <p>
+                    The battery’s smart control reads tomorrow’s weather forecast and your tariff’s prices. It buys cheap electricity overnight, keeps what your home will need, and sells what is left when export prices are highest.
+                  </p>
+                  <ul>
+                    <li>
+                      <b>+{gbpRound(Math.max(0, smart.saving - batE.saving), 10)}</b> a year on top of the battery alone
+                    </li>
+                    {smart.paybackYears > 0 && smart.paybackYears <= 25 && (
+                      <li>
+                        Pays for itself in about <b>{yrs(smart.paybackYears)} years</b>
+                      </li>
+                    )}
+                  </ul>
+                  <p className="v5-aibox__fine">
+                    Our estimate, worked out hour by hour {ownTariff ? 'on the tariff you entered' : `on a smart tariff: cheap electricity at ${smartTariff.pence}p from ${hourName(smartTariff.start)} to ${hourName(smartTariff.start + smartTariff.hours)}`}
+                    {settings.smartExportHours > 0 ? `, and ${settings.smartExportPence}p for exports from ${hourName(settings.smartExportStart)} to ${hourName(settings.smartExportStart + settings.smartExportHours)}` : ''}. Tariffs change, and what you save depends on yours. We help you choose one.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
@@ -510,7 +601,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                         <h3>{c.title}</h3>
                         {on && shown.length > 1 && <span className="v5-tag">Showing above</span>}
                       </div>
-                      {rec && <p className="v5-why">Pays for itself soonest of the {shown.length}.</p>}
+                      {rec && <p className="v5-why">{c.battery ? `The right size for you: used about ${capPct(c.e.batteryUse)}% of its capacity on an average day.` : `Pays for itself soonest of the ${shown.length}.`}</p>}
                       <ul className="v5-kit">
                         {kit(c).map((k) => (
                           <li key={k}>{k}</li>
@@ -531,6 +622,11 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                           {gbpRound(c.e.costLow)} to {gbpRound(c.e.costHigh)} until surveyed · {home ? '0% VAT' : 'plus VAT'}
                         </span>
                       </div>
+                      {c.battery && c.e.smart && (
+                        <p className="v5-sys__ai">
+                          <i className="v5-ai">AI</i> With AI battery control about <b>{gbpRound(c.e.smart.saving, 10)}</b> a year
+                        </p>
+                      )}
                       {c.e.paybackYears > 0 && (
                         <p className="v5-pay">
                           Pays for itself in about <b>{yrs(c.e.paybackYears)} years</b>
@@ -806,6 +902,29 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                   <Stepper label="You pay" value={rates.imp} onChange={(n) => setRates({ ...rates, imp: n })} />
                   <Stepper label="You export at" value={rates.exp} onChange={(n) => setRates({ ...rates, exp: n })} />
                 </div>
+                <details className="est-adv" open={ownTariff}>
+                  <summary>Advanced: enter your tariff</summary>
+                  <p className="est-note">From your bill or your supplier’s app. We work your figures out hour by hour on it, battery included.</p>
+                  <div className="est-tog3 seg" role="group" aria-label="Your tariff">
+                    <button type="button" className={!ownTariff ? 'on' : ''} aria-pressed={!ownTariff} onClick={() => controls.setOffPeak(null)}>
+                      One price all day
+                    </button>
+                    <button type="button" className={ownTariff ? 'on' : ''} aria-pressed={ownTariff} onClick={() => controls.setOffPeak(controls.offPeak ?? { pence: settings.smartOffPeakPence, start: settings.smartOffPeakStart, hours: settings.smartOffPeakHours || 6 })}>
+                      Cheaper hours overnight
+                    </button>
+                  </div>
+                  <div className="est-steppers">
+                    {controls.offPeak && (
+                      <>
+                        <Stepper label="Cheap rate" value={controls.offPeak.pence} min={0} onChange={(n) => controls.setOffPeak({ ...controls.offPeak!, pence: n })} />
+                        <Stepper label="Cheap hours start" value={controls.offPeak.start} min={-Infinity} show={hourName} onChange={(n) => controls.setOffPeak({ ...controls.offPeak!, start: ((Math.round(n) % 24) + 24) % 24 })} />
+                        <Stepper label="Cheap hours last" value={controls.offPeak.hours} min={1} max={12} show={(n) => `${n} hours`} onChange={(n) => controls.setOffPeak({ ...controls.offPeak!, hours: Math.round(n) })} />
+                      </>
+                    )}
+                    <Stepper label="Standing charge a day" value={controls.standing} min={0} step={1} onChange={controls.setStanding} />
+                  </div>
+                  {controls.offPeak && <p className="est-note">“You pay” above is then your daytime rate.</p>}
+                </details>
               </div>
               {r.gridRoute && <p className="est-note">{r.gridRoute === 'G99' ? 'We handle the grid application for you: your network operator approves a system this size before it goes in (a G99 application).' : 'We handle the grid application for you: this size just needs your network operator told after the install (a G98 notification).'}</p>}
               {note && <p className="est-note">{note}</p>}
@@ -816,7 +935,10 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
             <ul>
               <li>Yield: {num(inputs.yieldKwhPerKwp)} kWh per kWp a year for your postcode, roof direction and pitch ({source === 'pvgis' ? 'EU PVGIS data' : 'typical South Wales figure'}), less shading of {inputs.shade === 'none' ? '0' : inputs.shade === 'some' ? '10' : '22'}%.</li>
               <li>Electricity price {settings.importPence}p per kWh; export payment {settings.exportPence}p per kWh (Smart Export Guarantee rates vary from about 4p to 15p).</li>
-              <li>You use about {Math.round(r.selfPct * 100)}% of the solar yourself, based on who is home in the day (a bigger system exports more of what it makes){r.batteryKwh ? ', with the battery' : ''}{inputs.ev ? ', and an electric car' : ''}{inputs.heatpump ? ', and a heat pump' : ''}.</li>
+              <li>You use about {Math.round(r.selfPct * 100)}% of the solar yourself{r.batteryKwh ? `, with the battery` : ''}{inputs.ev ? ', with an electric car' : ''}{inputs.heatpump ? ', with a heat pump' : ''}. We work this out hour by hour through a dull, an average and a bright day in every month, from how a home like yours uses electricity through the day.</li>
+              {batE && <li>Battery: we recommend the size used closest to {settings.batteryTargetPct}% of its capacity on an average day. {r.batteryKwh ? 'Yours' : 'Ours'} is used about {capPct(batE.batteryUse)}%. We allow for 90% of it being usable and about 10% lost charging and discharging.</li>}
+              {smart && <li>AI battery control: the battery charges in the cheap hours only as far as the forecast sun will not cover (or fully when that pays), and sells what the house will not need in the export peak. Real results depend on your tariff, the weather and how you use electricity.</li>}
+              {ownTariff && controls.offPeak && <li>Your tariff: {rates.imp}p by day, {controls.offPeak.pence}p from {hourName(controls.offPeak.start)} to {hourName(controls.offPeak.start + controls.offPeak.hours)}, standing charge {controls.standing}p a day.</li>}
               <li>{r.pricing === 'costModel' ? `Priced for ${r.panels} panels with ${r.inverter ?? 'a GoodWe hybrid inverter'}${r.batteryKwh ? ' and a battery' : ''}, including scaffolding, fitting, electrical work, the grid application and MCS certificate.` : r.packageName ? `Priced from our ${r.packageName} package for ${r.panels} panels${r.batteryKwh ? ', with its battery' : ''}.` : `${home ? 'Home' : 'Business'} price £${(home ? settings.homeFixed : settings.businessFixed).toLocaleString('en-GB')} fixed plus £${(home ? settings.homePerKwp : settings.businessPerKwp).toLocaleString('en-GB')} per kWp installed${r.batteryKwh ? `, plus £${(settings.batteryPerKwh * settings.batteryKwh).toLocaleString('en-GB')} for the battery` : ''}.`} Savings are shown ±12%. The survey sets the real price.</li>
               <li>25-year figure: panels lose {settings.degradationPct}% a year and electricity prices are assumed {settings.priceRisePct ? `to rise ${settings.priceRisePct}% a year` : 'not to rise (today’s prices, a cautious view)'}.</li>
               <li>CO₂: about {r.co2Tonnes.toFixed(1)} tonnes a year, at {settings.co2PerKwh} kg per kWh.</li>

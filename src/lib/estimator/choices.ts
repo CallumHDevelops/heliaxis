@@ -1,7 +1,7 @@
 /**
  * The systems a visitor can compare on the results: for a home, solar on its own and solar with each battery on offer, all with the same
- * panels; for a business, just its system. One is marked as our recommended system: the one that pays for itself soonest (within three
- * months counts as level, and then the cheaper one wins). Pure: the results screen and the tests use it.
+ * panels; for a business, just its system. One is marked as our recommended system: for a home, the battery whose capacity is used
+ * closest to 75% on an average day (see recommendedBattery); with no battery on offer, the one that pays for itself soonest. Pure: the results screen and the tests use it.
  */
 import { estimate, type Estimate, type EstimatorSettings, type Inputs } from './calc';
 
@@ -43,12 +43,30 @@ export function systemChoices(inputs: Inputs, settings: EstimatorSettings): Syst
         pick: false,
       })),
   ];
-  if (list.length > 1) {
+  const rec = recommendedBattery(list, settings);
+  if (rec) rec.pick = true;
+  else if (list.length > 1) {
     const pays = (c: SystemChoice) => (c.e.paybackYears > 0 ? c.e.paybackYears : Infinity);
     const best = list.reduce((a, c) => (pays(c) < pays(a) - 0.25 || (Math.abs(pays(c) - pays(a)) <= 0.25 && c.e.cost < a.e.cost) ? c : a));
     best.pick = true;
   }
   return list;
+}
+
+/**
+ * The battery we recommend: the one whose capacity is used closest to the target share on an average day (75% unless the admin sets
+ * another). A battery much bigger than that sits part-empty most days; a smaller one is full by lunchtime and the rest is exported.
+ * Between two equally close, the bigger one. Null when no battery is on offer.
+ */
+export function recommendedBattery<T extends { battery: boolean; kwh: number; e: { batteryUse: number } }>(list: T[], settings: Pick<EstimatorSettings, 'batteryTargetPct'>): T | null {
+  const target = (settings.batteryTargetPct || 75) / 100;
+  const bats = list.filter((c) => c.battery);
+  if (!bats.length) return null;
+  return bats.reduce((a, c) => {
+    const da = Math.abs(Math.min(1.2, a.e.batteryUse) - target);
+    const dc = Math.abs(Math.min(1.2, c.e.batteryUse) - target);
+    return dc < da - 0.02 || (Math.abs(dc - da) <= 0.02 && c.kwh > a.kwh) ? c : a;
+  });
 }
 
 /**

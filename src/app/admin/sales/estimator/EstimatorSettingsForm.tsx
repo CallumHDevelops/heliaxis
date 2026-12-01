@@ -66,6 +66,20 @@ const FIELDS: { title: string; tab: TabKey; note?: string; fields: Field[] }[] =
     ],
   },
   {
+    title: 'Battery sizing and AI battery control',
+    tab: 'savings',
+    note: 'The battery we recommend is the one used closest to the target share of its capacity on an average day. The AI figure runs the same battery on the smart tariff below (or on the visitor’s own cheap-rate tariff), charging as far as the forecast sun will not cover and selling in the export peak. Set the cheap hours to 0 to hide the AI figure.',
+    fields: [
+      { key: 'batteryTargetPct', label: 'Battery used on an average day, target', unit: '%', help: '75% is the aim: big enough to carry the day’s sun into the evening, without storage that sits empty.' },
+      { key: 'smartOffPeakPence', label: 'Smart tariff: cheap rate', unit: 'p', help: 'The overnight price the AI figure assumes. Keep it to a tariff customers can actually get.' },
+      { key: 'smartOffPeakStart', label: 'Smart tariff: cheap hours start', unit: 'hour (0 to 23)', help: '23 means 11pm.' },
+      { key: 'smartOffPeakHours', label: 'Smart tariff: cheap hours', unit: 'hours', help: '0 hides the AI figure.' },
+      { key: 'smartExportPence', label: 'Export peak price', unit: 'p', help: 'What an export tariff pays at its evening peak.' },
+      { key: 'smartExportStart', label: 'Export peak starts', unit: 'hour (0 to 23)', help: '16 means 4pm.' },
+      { key: 'smartExportHours', label: 'Export peak length', unit: 'hours', help: '0: no selling at the peak.' },
+    ],
+  },
+  {
     title: 'Performance',
     tab: 'savings',
     fields: [

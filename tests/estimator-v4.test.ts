@@ -55,12 +55,20 @@ describe('V4: the systems to compare', () => {
     expect(new Set(list.map((c) => c.e.panels)).size).toBe(1);
     expect(list.filter((c) => c.pick)).toHaveLength(1);
   });
-  it('our recommended system is the quickest to pay for itself (a level run goes to the cheaper)', () => {
-    const list = systemChoices(base, DEFAULT_SETTINGS);
-    const quickest = Math.min(...list.map((c) => c.e.paybackYears));
+  it('our recommended system is the battery used closest to 75% of its capacity on an average day', () => {
+    const settings = cleanSettings({ batteries: [{ name: 'A', kwh: 3, cost: 900 }, { name: 'B', kwh: 5, cost: 1100 }, { name: 'C', kwh: 12, cost: 2600 }] });
+    const list = systemChoices(base, settings);
     const pick = list.find((c) => c.pick)!;
-    expect(pick.e.paybackYears).toBeLessThanOrEqual(quickest + 0.25);
-    expect(list.filter((c) => Math.abs(c.e.paybackYears - quickest) <= 0.25 && c.e.cost < pick.e.cost - 1)).toHaveLength(0);
+    expect(pick.battery).toBe(true);
+    const gap = (c: (typeof list)[number]) => Math.abs(Math.min(1.2, c.e.batteryUse) - 0.75);
+    for (const c of list.filter((x) => x.battery)) expect(gap(pick)).toBeLessThanOrEqual(gap(c) + 0.02);
+    // A bigger battery is used less of its capacity.
+    const use = list.filter((c) => c.battery).map((c) => c.e.batteryUse);
+    expect(use[0]).toBeGreaterThan(use[2]);
+  });
+  it('the admin can aim the battery at another share of its capacity', () => {
+    const settings = cleanSettings({ batteryTargetPct: 40, batteries: [{ name: 'A', kwh: 3, cost: 900 }, { name: 'C', kwh: 12, cost: 2600 }] });
+    expect(systemChoices(base, settings).find((c) => c.pick)!.kwh).toBe(12);
   });
   it('shows the recommended system in the middle of three, cheapest on the left', () => {
     const settings = cleanSettings({ batteries: [{ name: 'A', kwh: 5, cost: 1100 }, { name: 'B', kwh: 8.3, cost: 1500 }, { name: 'C', kwh: 12, cost: 2600 }] });
