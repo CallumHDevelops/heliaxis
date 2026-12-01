@@ -76,6 +76,9 @@ export type EstimatorSettings = {
   /** What exported electricity earns (Smart Export Guarantee), pence per kWh. */
   exportPence: number;
   panelWatts: number;
+  /** The panel's size in metres (short side, long side): the roof layout packs panels of this size. */
+  panelWidthM: number;
+  panelHeightM: number;
   /** Installed price: a fixed part (scaffold, inverter, labour, grid paperwork) plus a price per kWp, for homes and businesses (pounds). Indicative: a survey sets the real price. */
   homeFixed: number;
   homePerKwp: number;
@@ -125,7 +128,7 @@ export type EstimatorSettings = {
 };
 
 /** The settings that are plain numbers. */
-export type NumKey = 'importPence' | 'standingPence' | 'exportPence' | 'panelWatts' | 'homeFixed' | 'homePerKwp' | 'businessFixed' | 'businessPerKwp' | 'batteryPerKwh' | 'batteryKwh' | 'priceRisePct' | 'degradationPct' | 'co2PerKwh' | 'marginLow' | 'marginHigh' | 'minProfit' | 'maxDcAcRatio' | 'batteryKwPerKwh' | 'workmanshipYears';
+export type NumKey = 'importPence' | 'standingPence' | 'exportPence' | 'panelWatts' | 'panelWidthM' | 'panelHeightM' | 'homeFixed' | 'homePerKwp' | 'businessFixed' | 'businessPerKwp' | 'batteryPerKwh' | 'batteryKwh' | 'priceRisePct' | 'degradationPct' | 'co2PerKwh' | 'marginLow' | 'marginHigh' | 'minProfit' | 'maxDcAcRatio' | 'batteryKwPerKwh' | 'workmanshipYears';
 
 export const DEFAULT_SETTINGS: EstimatorSettings = {
   packages: [],
@@ -133,6 +136,8 @@ export const DEFAULT_SETTINGS: EstimatorSettings = {
   standingPence: 54.8,
   exportPence: 12,
   panelWatts: 450,
+  panelWidthM: 1.05,
+  panelHeightM: 1.76,
   homeFixed: 1500,
   homePerKwp: 1000,
   businessFixed: 2000,
@@ -277,6 +282,8 @@ export function cleanSettings(v: unknown): EstimatorSettings {
     standingPence: num('standingPence', 0, 150),
     exportPence: num('exportPence', 0, 60),
     panelWatts: num('panelWatts', 250, 700),
+    panelWidthM: num('panelWidthM', 0.8, 1.5),
+    panelHeightM: num('panelHeightM', 1.4, 2.6),
     // Settings saved before fixed costs existed keep their old flat price per kWp.
     homeFixed: o.homeFixed === undefined && o.homePerKwp !== undefined ? 0 : num('homeFixed', 0, 50000),
     homePerKwp: num('homePerKwp', 300, 5000),

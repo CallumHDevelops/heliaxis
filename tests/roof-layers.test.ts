@@ -68,3 +68,20 @@ describe('analyseRoof end to end', () => {
     expect(roof.panels.length).toBe(roof.planes.reduce((a, p) => a + p.panels, 0));
   });
 });
+
+describe('analyseRoof with the admin’s own panel', () => {
+  it('a bigger panel fits fewer on the same roof, and the map says its size', async () => {
+    vi.stubGlobal('fetch', async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? mask : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    });
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const small = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
+    const big = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk', { panel: { w: 1.3, h: 2.4 } });
+    if (!small.ok || !big.ok) throw new Error('analysis failed');
+    expect(big.roof.panels.length).toBeLessThan(small.roof.panels.length);
+    expect([big.roof.panelW, big.roof.panelH]).toEqual([1.3, 2.4]);
+  });
+});

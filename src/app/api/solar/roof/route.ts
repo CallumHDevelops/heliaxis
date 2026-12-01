@@ -7,6 +7,7 @@ import { place } from '@/lib/estimator/address-lookup';
 import { analyseRoof } from '@/lib/estimator/layers';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
+import { readEstimatorSettings } from '@/lib/estimator/settings';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -133,7 +134,10 @@ export async function GET(req: Request) {
   if (!/^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/.test(pc)) return json({ found: false, reason: 'bad_address' } satisfies Miss);
   if (line.length < 1) return json({ found: false, reason: 'no_address' } satisfies Miss);
 
-  const ck = picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`;
+  // The layout packs the admin's own panel, so a change of panel is a fresh answer.
+  const est = await readEstimatorSettings();
+  const panel = { w: est.panelWidthM, h: est.panelHeightM };
+  const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}`;
   const hit = debug ? undefined : cache.get(ck);
   if (hit && Date.now() - hit.at < 86400_000) return json(hit.value);
 
@@ -158,7 +162,7 @@ export async function GET(req: Request) {
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
         // ?debug=raw hands back the grids themselves, to work on the analysis away from the site: previews only, never the live site.
         const raw = u.searchParams.get('debug') === 'raw' && process.env.VERCEL_ENV !== 'production';
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw });
+        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw, panel });
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;

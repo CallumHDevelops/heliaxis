@@ -1,14 +1,37 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { FileButton } from '@/app/admin/crm/CrmUi';
 import { cleanSettings, DEFAULT_SETTINGS, priceFromBands, type EstimatorSettings, type NumKey, type Package } from '@/lib/estimator/calc';
 import { gridRouteFor, homePrice, type BatteryOption, type CostSettings, type Inverter } from '@/lib/estimator/pricing';
 
 type Field = { key: NumKey; label: string; unit: string; help: string };
-const FIELDS: { title: string; note?: string; fields: Field[] }[] = [
+
+/** The page's sections, one shown at a time. */
+const TABS = [
+  { key: 'pricing', label: 'Pricing', intro: 'How a home is priced: our costs, the margin and minimum profit, and a preview of the prices a visitor would see.' },
+  { key: 'equipment', label: 'Equipment', intro: 'The panel, inverters and batteries we fit, and the picture on each system card.' },
+  { key: 'packages', label: 'Packages', intro: 'What the cards on the website say, and the formula used for businesses (and for homes when the cost build-up is off).' },
+  { key: 'savings', label: 'Savings', intro: 'The electricity prices and performance figures behind every saving and payback.' },
+  { key: 'trust', label: 'Trust and finance', intro: 'Accreditations, reviews, the Warm Homes Loan Scheme, finance and awards. Each stays hidden on the site until it is filled in and switched on.' },
+  { key: 'wording', label: 'Page wording', intro: 'Lines on the estimator page that change with the date.' },
+] as const;
+type TabKey = (typeof TABS)[number]['key'];
+const onHashChange = (cb: () => void) => {
+  window.addEventListener('hashchange', cb);
+  return () => window.removeEventListener('hashchange', cb);
+};
+
+const PANEL_FIELDS: Field[] = [
+  { key: 'panelWatts', label: 'Power', unit: 'W', help: 'Sizes the system and counts the panels.' },
+  { key: 'panelWidthM', label: 'Width (short side)', unit: 'm', help: 'From the data sheet, e.g. 1.134.' },
+  { key: 'panelHeightM', label: 'Length (long side)', unit: 'm', help: 'From the data sheet, e.g. 1.762.' },
+];
+
+const FIELDS: { title: string; tab: TabKey; note?: string; fields: Field[] }[] = [
   {
     title: 'Margin, minimum profit and inverter sizing',
+    tab: 'pricing',
     note: 'Price = our cost ÷ (1 − margin), but never less than our cost plus the minimum profit. Low, middle and high are each worked out separately. Visitors see the low to high range (rounded to £50); payback uses the middle (halfway). They never see costs, margins or profit.',
     fields: [
       { key: 'marginLow', label: 'Margin on price, low end', unit: '%', help: 'The bottom of the price range. 30% means we keep 30p of every £1 charged.' },
@@ -21,6 +44,7 @@ const FIELDS: { title: string; note?: string; fields: Field[] }[] = [
   },
   {
     title: 'Formula pricing (businesses, and homes when the cost build-up is off)',
+    tab: 'packages',
     fields: [
       { key: 'homeFixed', label: 'Home: fixed cost of any installation', unit: '£', help: 'Used only when the home cost build-up is switched off.' },
       { key: 'homePerKwp', label: 'Home: price per extra kWp', unit: '£', help: 'Used only when the home cost build-up is switched off.' },
@@ -28,11 +52,11 @@ const FIELDS: { title: string; note?: string; fields: Field[] }[] = [
       { key: 'businessPerKwp', label: 'Business: price per extra kWp', unit: '£', help: 'Larger systems cost less per kW.' },
       { key: 'batteryPerKwh', label: 'Battery: price per kWh of storage', unit: '£', help: 'Formula pricing and price-list packages only.' },
       { key: 'batteryKwh', label: 'Default battery size', unit: 'kWh', help: 'The size used when a visitor adds a battery without choosing one.' },
-      { key: 'panelWatts', label: 'Panel size', unit: 'W', help: 'Used to count panels and size the system.' },
     ],
   },
   {
     title: 'Electricity prices',
+    tab: 'savings',
     fields: [
       { key: 'importPence', label: 'What a kWh costs the customer', unit: 'p', help: 'Ofgem’s price cap is about 26p. Update it when the cap changes.' },
       { key: 'standingPence', label: 'Standing charge per day', unit: 'p', help: 'Taken off a bill to work out the kWh used.' },
@@ -42,6 +66,7 @@ const FIELDS: { title: string; note?: string; fields: Field[] }[] = [
   },
   {
     title: 'Performance',
+    tab: 'savings',
     fields: [
       { key: 'degradationPct', label: 'Panel output lost each year', unit: '%', help: 'Typically about 0.5%.' },
       { key: 'co2PerKwh', label: 'CO₂ saved per kWh', unit: 'kg', help: 'Used for the carbon figure.' },
@@ -118,6 +143,22 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
     solarImageUrl,
   });
   const cfg = cleanSettings(payload());
+  // Unsaved changes: what would be saved now, against what was saved (or loaded) last.
+  const [savedAs, setSavedAs] = useState(() => JSON.stringify(payload()));
+  const dirty = JSON.stringify(payload()) !== savedAs;
+  // The open tab, kept in the address (#equipment) so a refresh or a shared link opens the same one.
+  const hash = useSyncExternalStore(onHashChange, () => window.location.hash.slice(1), () => '');
+  const tab: TabKey = TABS.find((t) => t.key === hash)?.key ?? 'pricing';
+  const pickTab = (k: TabKey) => {
+    window.location.hash = k;
+  };
+  // Leaving with unsaved changes asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   async function save() {
     setBusy(true);
@@ -125,12 +166,28 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
     const r = await fetch('/api/crm/estimator-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
+    if (r.ok) setSavedAs(JSON.stringify(payload()));
     setMsg(r.ok ? 'Saved. The website uses these within a few minutes.' : d.error || 'Not saved');
   }
   const setCost = (k: keyof CostSettings, x: string) => setCosts({ ...costs, [k]: Number(x.replace(/[^0-9.]/g, '')) || 0 });
 
+  const tabMeta = TABS.find((t) => t.key === tab) ?? TABS[0];
   return (
     <div className="est-admin">
+      <nav className="est-tabs" aria-label="Estimator settings">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" className={`crm-btn crm-btn--small ${tab === t.key ? 'crm-btn--solar' : 'crm-btn--ghost'}`} aria-pressed={tab === t.key} onClick={() => pickTab(t.key)}>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      <header className="est-tabhead">
+        <h2>{tabMeta.label}</h2>
+        <p className="crm-muted">{tabMeta.intro}</p>
+      </header>
+
+      {tab === 'pricing' && (
+        <>
       <section className="qb-card">
         <b>How homes are priced</b>
         <p className="crm-muted" style={{ margin: '0 0 10px' }}>
@@ -163,6 +220,57 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
         <label className="est-check">
           <input type="checkbox" checked={costs.scaffoldingOn} onChange={(e) => setCosts({ ...costs, scaffoldingOn: e.target.checked })} /> Scaffolding needed (untick for, say, a ground mount)
         </label>
+      </section>
+
+      {FIELDS.filter((g) => g.tab === 'pricing').map((g) => (
+        <section key={g.title} className="qb-card">
+          <b>{g.title}</b>
+          {g.note && <p className="crm-muted" style={{ margin: '0 0 10px' }}>{g.note}</p>}
+          <div className="est-grid">
+            {g.fields.map((f) => (
+              <div key={f.key} className="est-field">
+                <label htmlFor={`es-${f.key}`}>{f.label}</label>
+                <div className="est-input">
+                  <input id={`es-${f.key}`} className="crm-input" inputMode="decimal" value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.replace(/[^0-9.]/g, '') })} placeholder={String(DEFAULT_SETTINGS[f.key])} />
+                  <span>{f.unit}</span>
+                </div>
+                <small className="crm-muted">{f.help}</small>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+      <PreviewTable cfg={cfg} />
+        </>
+      )}
+
+      {tab === 'equipment' && (
+        <>
+      <section className="qb-card">
+        <b>Panel</b>
+        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
+          The panel you fit. Its power sizes the system; its size is what the roof layout packs (the long side runs up the slope when upright); its make and model are named on the system cards and the quote. New roof lookups use it straight away.
+        </p>
+        <div className="est-grid">
+          <div className="est-field">
+            <label htmlFor="pm">Make and model</label>
+            <input id="pm" className="crm-input" value={panelModel} onChange={(e) => setPanelModel(e.target.value)} placeholder="e.g. Aiko Neostar 2P 500 W" />
+            <small className="crm-muted">Empty: the cards just say the wattage.</small>
+          </div>
+          {PANEL_FIELDS.map((f) => (
+            <div key={f.key} className="est-field">
+              <label htmlFor={`es-${f.key}`}>{f.label}</label>
+              <div className="est-input">
+                <input id={`es-${f.key}`} className="crm-input" inputMode="decimal" value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.replace(/[^0-9.]/g, '') })} placeholder={String(DEFAULT_SETTINGS[f.key])} />
+                <span>{f.unit}</span>
+              </div>
+              <small className="crm-muted">{f.help}</small>
+            </div>
+          ))}
+        </div>
+        <small className="crm-muted">
+          {cfg.panelWidthM.toFixed(3)} m × {cfg.panelHeightM.toFixed(3)} m = {(cfg.panelWidthM * cfg.panelHeightM).toFixed(2)} m², about {Math.round(cfg.panelWatts / (cfg.panelWidthM * cfg.panelHeightM))} W per m².
+        </small>
       </section>
 
       <section className="qb-card">
@@ -215,37 +323,6 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
       </section>
 
       <section className="qb-card">
-        <b>System card pictures</b>
-        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
-          The picture at the top of each system card on the estimator: one for solar only and one for each battery (the battery cards show solar with that battery). A wide picture works best, about 3:2, on a plain background. JPG, PNG or WebP, up to 8 MB. Save the settings after uploading.
-        </p>
-        <div className="est-pics">
-          {[{ id: 'solar', label: 'Solar only', url: solarImageUrl, set: setSolarImageUrl }, ...batteries.map((b, i) => ({ id: b.id, label: b.name || `Battery ${i + 1}`, url: b.imageUrl ?? '', set: (u: string) => setBatteries(batteries.map((x, j) => (j === i ? { ...x, imageUrl: u } : x))) }))].map((p) => (
-            <div key={p.id} className="est-pic">
-              <div className="est-pic__img">
-                {p.url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.url} alt={`${p.label} system card`} />
-                ) : (
-                  <span className="crm-muted">No picture</span>
-                )}
-              </div>
-              <b>{p.label}</b>
-              <div className="est-pic__acts">
-                <FileButton label={uploading === p.id ? 'Uploading…' : p.url ? 'Replace picture' : 'Upload picture'} accept="image/jpeg,image/png,image/webp,image/avif" busy={uploading === p.id} disabled={!!uploading && uploading !== p.id} onFiles={([f]) => void upload(p.id, f, p.set)} />
-                {p.url && (
-                  <button type="button" className="crm-link" onClick={() => p.set('')}>
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-        {uploadErr && <p className="crm-small" role="alert">{uploadErr}</p>}
-      </section>
-
-      <section className="qb-card">
         <b>Batteries</b>
         <table className="est-bands">
           <thead>
@@ -280,11 +357,44 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
         </div>
       </section>
 
-      <PreviewTable cfg={cfg} />
+      <section className="qb-card">
+        <b>System card pictures</b>
+        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
+          The picture at the top of each system card on the estimator: one for solar only and one for each battery (the battery cards show solar with that battery). A wide picture works best, about 3:2, on a plain background. JPG, PNG or WebP, up to 8 MB. Save the settings after uploading.
+        </p>
+        <div className="est-pics">
+          {[{ id: 'solar', label: 'Solar only', url: solarImageUrl, set: setSolarImageUrl }, ...batteries.map((b, i) => ({ id: b.id, label: b.name || `Battery ${i + 1}`, url: b.imageUrl ?? '', set: (u: string) => setBatteries(batteries.map((x, j) => (j === i ? { ...x, imageUrl: u } : x))) }))].map((p) => (
+            <div key={p.id} className="est-pic">
+              <div className="est-pic__img">
+                {p.url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={p.url} alt={`${p.label} system card`} />
+                ) : (
+                  <span className="crm-muted">No picture</span>
+                )}
+              </div>
+              <b>{p.label}</b>
+              <div className="est-pic__acts">
+                <FileButton label={uploading === p.id ? 'Uploading…' : p.url ? 'Replace picture' : 'Upload picture'} accept="image/jpeg,image/png,image/webp,image/avif" busy={uploading === p.id} disabled={!!uploading && uploading !== p.id} onFiles={([f]) => void upload(p.id, f, p.set)} />
+                {p.url && (
+                  <button type="button" className="crm-link" onClick={() => p.set('')}>
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+        {uploadErr && <p className="crm-small" role="alert">{uploadErr}</p>}
+      </section>
+        </>
+      )}
 
+      {tab === 'packages' && (
+        <>
       <PackagesEditor pkgs={pkgs} setPkgs={setPkgs} settings={cfg} />
 
-      {FIELDS.map((g) => (
+      {FIELDS.filter((g) => g.tab === 'packages').map((g) => (
         <section key={g.title} className="qb-card">
           <b>{g.title}</b>
           {g.note && <p className="crm-muted" style={{ margin: '0 0 10px' }}>{g.note}</p>}
@@ -302,71 +412,39 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
           </div>
         </section>
       ))}
+        </>
+      )}
 
-      <section className="qb-card">
-        <b>&ldquo;Why now&rdquo; lines</b>
-        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
-          Each line hides itself after its expiry date. The price-rise line must say it is a forecast and name its source until Ofgem announces; then put Ofgem&rsquo;s actual figure in and move the date on.
-        </p>
-        <div className="est-grid">
-          <div className="est-field">
-            <label htmlFor="n-vat">VAT line</label>
-            <input id="n-vat" className="crm-input" value={notices.vatLine} onChange={(e) => setNotices({ ...notices, vatLine: e.target.value })} />
+      {tab === 'savings' && (
+        <>
+      {FIELDS.filter((g) => g.tab === 'savings').map((g) => (
+        <section key={g.title} className="qb-card">
+          <b>{g.title}</b>
+          {g.note && <p className="crm-muted" style={{ margin: '0 0 10px' }}>{g.note}</p>}
+          <div className="est-grid">
+            {g.fields.map((f) => (
+              <div key={f.key} className="est-field">
+                <label htmlFor={`es-${f.key}`}>{f.label}</label>
+                <div className="est-input">
+                  <input id={`es-${f.key}`} className="crm-input" inputMode="decimal" value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.replace(/[^0-9.]/g, '') })} placeholder={String(DEFAULT_SETTINGS[f.key])} />
+                  <span>{f.unit}</span>
+                </div>
+                <small className="crm-muted">{f.help}</small>
+              </div>
+            ))}
           </div>
-          <div className="est-field">
-            <label htmlFor="n-vatx">Hide after</label>
-            <input id="n-vatx" className="crm-input" type="date" value={notices.vatExpires} onChange={(e) => setNotices({ ...notices, vatExpires: e.target.value })} />
-          </div>
-          <div className="est-field">
-            <label htmlFor="n-pr">Price-rise line</label>
-            <input id="n-pr" className="crm-input" value={notices.priceRiseLine} onChange={(e) => setNotices({ ...notices, priceRiseLine: e.target.value })} />
-          </div>
-          <div className="est-field">
-            <label htmlFor="n-prx">Hide after</label>
-            <input id="n-prx" className="crm-input" type="date" value={notices.priceRiseExpires} onChange={(e) => setNotices({ ...notices, priceRiseExpires: e.target.value })} />
-          </div>
-        </div>
-      </section>
+        </section>
+      ))}
+        </>
+      )}
 
+      {tab === 'trust' && (
+        <>
       <section className="qb-card">
-        <b>GoodWe award block (off until confirmed)</b>
+        <b>Accreditations</b>
         <p className="crm-muted" style={{ margin: '0 0 10px' }}>
-          Put the exact title and wording from the award here, word for word. The block stays hidden until it is ticked on and the wording is filled in. No claim stronger than the award itself says.
+          Each accreditation only shows once its number is filled in, with a link to the scheme&rsquo;s public register so a customer can check it.
         </p>
-        <div className="est-grid">
-          <div className="est-field">
-            <label htmlFor="aw-t">Award title</label>
-            <input id="aw-t" className="crm-input" value={award.title} onChange={(e) => setAward({ ...award, title: e.target.value })} />
-          </div>
-          <div className="est-field">
-            <label htmlFor="aw-w">Exact wording</label>
-            <textarea id="aw-w" className="crm-input" rows={3} value={award.wording} onChange={(e) => setAward({ ...award, wording: e.target.value })} />
-          </div>
-          <div className="est-field">
-            <label htmlFor="aw-l">Link (optional)</label>
-            <input id="aw-l" className="crm-input" value={award.link} onChange={(e) => setAward({ ...award, link: e.target.value })} placeholder="https://" />
-          </div>
-          <div className="est-field">
-            <label htmlFor="aw-i">Award image address (optional)</label>
-            <input id="aw-i" className="crm-input" value={award.imageUrl} onChange={(e) => setAward({ ...award, imageUrl: e.target.value })} placeholder="https://" />
-          </div>
-        </div>
-        <label className="est-check">
-          <input type="checkbox" checked={award.on} onChange={(e) => setAward({ ...award, on: e.target.checked })} /> Show the award on the page, the quote and the PDF
-        </label>
-      </section>
-
-      <section className="qb-card">
-        <b>What the system cards and trust section show</b>
-        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
-          The panel model is named on each system card and in the quote&rsquo;s what&rsquo;s-included list; leave it empty and they just say the wattage. An accreditation only shows once its number is filled in, with a link to the scheme&rsquo;s public register so a customer can check it.
-        </p>
-        <div className="est-grid">
-          <div className="est-field">
-            <label htmlFor="pm">Panel make and model</label>
-            <input id="pm" className="crm-input" value={panelModel} onChange={(e) => setPanelModel(e.target.value)} placeholder="e.g. Aiko Neostar 450 W" />
-          </div>
-        </div>
         <div className="est-grid">
           {accreditations.map((a, i) => (
             <div key={i} className="est-field">
@@ -376,7 +454,10 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
             </div>
           ))}
         </div>
-        <b style={{ display: 'block', marginTop: 12 }}>Reviews line (off until a real count is entered)</b>
+      </section>
+
+      <section className="qb-card">
+        <b>Reviews line (off until a real count is entered)</b>
         <div className="est-grid">
           <div className="est-field">
             <label htmlFor="rv-s">Where the reviews are</label>
@@ -464,14 +545,75 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
         </div>
       </section>
 
-      <div className="crm-actions">
-        <button type="button" className="crm-btn crm-btn--solar" disabled={busy} onClick={() => void save()}>
-          {busy ? 'Saving…' : 'Save'}
+      <section className="qb-card">
+        <b>GoodWe award block (off until confirmed)</b>
+        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
+          Put the exact title and wording from the award here, word for word. The block stays hidden until it is ticked on and the wording is filled in. No claim stronger than the award itself says.
+        </p>
+        <div className="est-grid">
+          <div className="est-field">
+            <label htmlFor="aw-t">Award title</label>
+            <input id="aw-t" className="crm-input" value={award.title} onChange={(e) => setAward({ ...award, title: e.target.value })} />
+          </div>
+          <div className="est-field">
+            <label htmlFor="aw-w">Exact wording</label>
+            <textarea id="aw-w" className="crm-input" rows={3} value={award.wording} onChange={(e) => setAward({ ...award, wording: e.target.value })} />
+          </div>
+          <div className="est-field">
+            <label htmlFor="aw-l">Link (optional)</label>
+            <input id="aw-l" className="crm-input" value={award.link} onChange={(e) => setAward({ ...award, link: e.target.value })} placeholder="https://" />
+          </div>
+          <div className="est-field">
+            <label htmlFor="aw-i">Award image address (optional)</label>
+            <input id="aw-i" className="crm-input" value={award.imageUrl} onChange={(e) => setAward({ ...award, imageUrl: e.target.value })} placeholder="https://" />
+          </div>
+        </div>
+        <label className="est-check">
+          <input type="checkbox" checked={award.on} onChange={(e) => setAward({ ...award, on: e.target.checked })} /> Show the award on the page, the quote and the PDF
+        </label>
+      </section>
+        </>
+      )}
+
+      {tab === 'wording' && (
+        <>
+      <section className="qb-card">
+        <b>&ldquo;Why now&rdquo; lines</b>
+        <p className="crm-muted" style={{ margin: '0 0 10px' }}>
+          Each line hides itself after its expiry date. The price-rise line must say it is a forecast and name its source until Ofgem announces; then put Ofgem&rsquo;s actual figure in and move the date on.
+        </p>
+        <div className="est-grid">
+          <div className="est-field">
+            <label htmlFor="n-vat">VAT line</label>
+            <input id="n-vat" className="crm-input" value={notices.vatLine} onChange={(e) => setNotices({ ...notices, vatLine: e.target.value })} />
+          </div>
+          <div className="est-field">
+            <label htmlFor="n-vatx">Hide after</label>
+            <input id="n-vatx" className="crm-input" type="date" value={notices.vatExpires} onChange={(e) => setNotices({ ...notices, vatExpires: e.target.value })} />
+          </div>
+          <div className="est-field">
+            <label htmlFor="n-pr">Price-rise line</label>
+            <input id="n-pr" className="crm-input" value={notices.priceRiseLine} onChange={(e) => setNotices({ ...notices, priceRiseLine: e.target.value })} />
+          </div>
+          <div className="est-field">
+            <label htmlFor="n-prx">Hide after</label>
+            <input id="n-prx" className="crm-input" type="date" value={notices.priceRiseExpires} onChange={(e) => setNotices({ ...notices, priceRiseExpires: e.target.value })} />
+          </div>
+        </div>
+      </section>
+        </>
+      )}
+
+      <div className={`est-savebar${dirty ? ' is-dirty' : ''}`}>
+        <button type="button" className="crm-btn crm-btn--solar" disabled={busy || !dirty} onClick={() => void save()}>
+          {busy ? 'Saving…' : 'Save all changes'}
         </button>
+        <span className="crm-small" role="status">{msg || (dirty ? 'Unsaved changes' : 'All changes saved')}</span>
         <button
           type="button"
-          className="crm-btn crm-btn--ghost"
+          className="crm-btn crm-btn--ghost crm-btn--small"
           onClick={() => {
+            if (!window.confirm('Put the prices, costs, inverters, batteries and "why now" lines back to the starting values? Nothing is saved until you press Save.')) return;
             setV(Object.fromEntries((Object.keys(DEFAULT_SETTINGS) as string[]).filter((k) => typeof DEFAULT_SETTINGS[k as keyof EstimatorSettings] === 'number').map((k) => [k, String(DEFAULT_SETTINGS[k as keyof EstimatorSettings])])));
             setCosts(DEFAULT_SETTINGS.costs);
             setInverters(DEFAULT_SETTINGS.inverters);
@@ -481,7 +623,6 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
         >
           Reset to the starting values
         </button>
-        {msg && <span className="crm-small">{msg}</span>}
       </div>
     </div>
   );

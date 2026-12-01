@@ -14,6 +14,7 @@ import { buildRoofModel } from './roof-model';
  */
 const RADIUS_M = 25;
 const CELL_M = 0.2;
+/** The panel the layout packs when the admin has not set one: 1.05 m by 1.76 m. */
 const PANEL_W = 1.05;
 const PANEL_H = 1.76;
 /** Panels stay this far (on the roof surface) from every edge of their plane: eaves, ridge, verges, hips and party walls. */
@@ -99,7 +100,7 @@ export type RoofAnalysis = {
 
 const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number } } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -113,6 +114,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const r = await fetch(u, { headers: { Referer: referer }, signal: AbortSignal.timeout(10000) }).catch(() => null);
     if (!r) return { ok: false, why: 'data layers did not answer' };
     if (!r.ok) return { ok: false, why: `data layers returned ${r.status}: ${(await r.text().catch(() => '')).replace(/key=[A-Za-z0-9_-]+/g, 'key=…').replace(/AIza[0-9A-Za-z_-]{20,}/g, '…').slice(0, 200)}` };
+    const panelW = opts.panel?.w ?? PANEL_W;
+    const panelH = opts.panel?.h ?? PANEL_H;
     const d = (await r.json()) as { dsmUrl?: string; maskUrl?: string; annualFluxUrl?: string; rgbUrl?: string; imageryQuality?: string };
     if (!d.dsmUrl) return { ok: false, why: 'data layers gave no height map' };
     const [dsm, mask, flux, rgb] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, d.rgbUrl ? readRgb(d.rgbUrl, key, referer).catch(() => null) : null]);
@@ -241,7 +244,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
     // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
-    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW: PANEL_W, panelH: PANEL_H, clearance: EDGE_CLEARANCE_M, gap: 0.02 });
+    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW, panelH, clearance: EDGE_CLEARANCE_M, gap: 0.02 });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
     const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
     // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
@@ -302,8 +305,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         outline: poly,
         shift,
         main: { bearing: Math.round(mainFace.bearing), pitch: Math.round(mainFace.pitch), areaM2: Math.round(mainFace.areaM2) },
-        panelW: PANEL_W,
-        panelH: PANEL_H,
+        panelW,
+        panelH,
         info: {
           imageryQuality: d.imageryQuality,
           okCells: g.ok.reduce((a, v) => a + v, 0),

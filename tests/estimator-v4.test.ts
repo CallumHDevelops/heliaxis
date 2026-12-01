@@ -152,3 +152,14 @@ describe('V4: package pictures', () => {
     expect(settings.batteries[0].cost).toBe(0);
   });
 });
+
+describe('the panel size setting', () => {
+  it('defaults to 1.05 m × 1.76 m and keeps a typed size within sensible bounds', () => {
+    expect(cleanSettings({}).panelWidthM).toBe(1.05);
+    expect(cleanSettings({}).panelHeightM).toBe(1.76);
+    const s = cleanSettings({ panelWidthM: 1.134, panelHeightM: 1.961 });
+    expect([s.panelWidthM, s.panelHeightM]).toEqual([1.134, 1.961]);
+    expect(cleanSettings({ panelWidthM: 5, panelHeightM: 0.2 }).panelWidthM).toBe(1.5);
+    expect(cleanSettings({ panelWidthM: 5, panelHeightM: 0.2 }).panelHeightM).toBe(1.4);
+  });
+});
