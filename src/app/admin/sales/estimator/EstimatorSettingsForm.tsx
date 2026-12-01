@@ -26,6 +26,7 @@ const PANEL_FIELDS: Field[] = [
   { key: 'panelWatts', label: 'Power', unit: 'W', help: 'Sizes the system and counts the panels.' },
   { key: 'panelWidthM', label: 'Width (short side)', unit: 'm', help: 'From the data sheet, e.g. 1.134.' },
   { key: 'panelHeightM', label: 'Length (long side)', unit: 'm', help: 'From the data sheet, e.g. 1.762.' },
+  { key: 'partyWallGapM', label: 'Gap from a party wall', unit: 'm', help: 'Semis and terraces: how far panels stay from next door. Other edges keep 0.3 m.' },
 ];
 
 const FIELDS: { title: string; tab: TabKey; note?: string; fields: Field[] }[] = [

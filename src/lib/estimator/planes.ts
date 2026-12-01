@@ -255,7 +255,29 @@ export function detectFaces(g: Grid): Face[] {
   return faces;
 }
 
-export type PackOptions = { panelW: number; panelH: number; clearance: number; gap: number };
+/** A wall line in plan (metres): panels keep `gap` from it, measured from the panel's nearest point. Used for party walls. */
+export type WallLine = { a: { x: number; y: number }; b: { x: number; y: number }; gap: number };
+export type PackOptions = { panelW: number; panelH: number; clearance: number; gap: number; walls?: WallLine[] };
+
+type P2 = { x: number; y: number };
+function ptSeg(p: P2, a: P2, b: P2): number {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / (vx * vx + vy * vy || 1)));
+  return Math.hypot(p.x - a.x - t * vx, p.y - a.y - t * vy);
+}
+const cross = (o: P2, a: P2, b: P2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+function segSeg(p: P2, q: P2, a: P2, b: P2): number {
+  const d1 = cross(a, b, p), d2 = cross(a, b, q), d3 = cross(p, q, a), d4 = cross(p, q, b);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(ptSeg(p, a, b), ptSeg(q, a, b), ptSeg(a, p, q), ptSeg(b, p, q));
+}
+/** The shortest distance in plan from a panel (its four corners, in order) to a wall line; 0 when the wall crosses it. */
+export function panelToWall(corners: P2[], w: { a: P2; b: P2 }): number {
+  let d = Infinity;
+  for (let k = 0; k < 4; k++) d = Math.min(d, segSeg(corners[k], corners[(k + 1) % 4], w.a, w.b));
+  return d;
+}
 export type Placed = { x: number; y: number; o: 'p' | 'l'; az: number; pt: number; flux: number; face: number; /** Across the face (along the eaves) and down it, in metres, for ordering. */ u: number; v: number };
 
 const SAMPLE = 6;
@@ -315,6 +337,11 @@ export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
               if (i < 0 || j < 0 || i >= n || j >= n || label[j * n + i] !== f.id) { good = false; break; }
             }
             if (!good) continue;
+            if (opt.walls?.length) {
+              const at = (u: number, v: number) => ({ x: u * a.x + v * d.x, y: u * a.y + v * d.y });
+              const corners = [at(u0, v0), at(u0 + across, v0), at(u0 + across, v0 + along), at(u0, v0 + along)];
+              if (opt.walls.some((w) => panelToWall(corners, w) < w.gap)) continue;
+            }
             let fs = 0;
             let fc = 0;
             for (let p = 0; p < SAMPLE; p++) for (let q = 0; q < SAMPLE; q++) {

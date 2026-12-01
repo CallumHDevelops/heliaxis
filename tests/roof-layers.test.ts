@@ -130,3 +130,33 @@ describe('lining the map up with the picture', () => {
     for (const p of out.roof.panels) expect((p.lng - centre.lng) * mLng).toBeLessThan(0.1);
   });
 });
+
+describe('party walls', () => {
+  it('keeps the panels on a mid-terrace the set gap from each party wall', async () => {
+    vi.stubGlobal('fetch', async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? mask : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    });
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const mLat = 111320;
+    const mLng = 111320 * Math.cos((centre.lat * Math.PI) / 180);
+    const ll = (x: number, y: number) => ({ lat: centre.lat + y / mLat, lng: centre.lng + x / mLng });
+    // The middle house of three: 6.86 m between its party walls, with next door both sides.
+    const W = 3.43;
+    const outline = [ll(-W, -3.5), ll(W, -3.5), ll(W, 3.5), ll(-W, 3.5)];
+    const out = await analyseRoof(centre, outline, 'k', 'https://heliaxis.co.uk', { partyGap: 0.5 });
+    if (!out.ok) throw new Error(out.why);
+    expect(out.roof.panels.length).toBeGreaterThan(0);
+    // Every panel's side edge (half its width across the slope, upright or on its side) is at least 0.5 m inside the party walls.
+    for (const p of out.roof.panels) {
+      const half = (p.o === 'p' ? 1.05 : 1.76) / 2;
+      expect(Math.abs((p.lng - centre.lng) * mLng) + half).toBeLessThanOrEqual(W - 0.5 + 0.01);
+    }
+    // A bigger gap never fits more.
+    const wide = await analyseRoof(centre, outline, 'k', 'https://heliaxis.co.uk', { partyGap: 1.2 });
+    if (!wide.ok) throw new Error(wide.why);
+    expect(wide.roof.panels.length).toBeLessThan(out.roof.panels.length);
+  });
+});

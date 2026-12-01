@@ -144,7 +144,8 @@ export async function GET(req: Request) {
   // The layout packs the admin's own panel, so a change of panel is a fresh answer.
   const est = await readEstimatorSettings();
   const panel = { w: est.panelWidthM, h: est.panelHeightM };
-  const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}`;
+  const partyGap = est.partyWallGapM;
+  const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}`;
   const hit = debug ? undefined : cache.get(ck);
   if (hit && Date.now() - hit.at < 86400_000) return json(hit.value);
 
@@ -179,7 +180,7 @@ export async function GET(req: Request) {
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
         // ?debug=raw hands back the grids themselves, to work on the analysis away from the site: previews only, never the live site.
         const raw = u.searchParams.get('debug') === 'raw' && process.env.VERCEL_ENV !== 'production';
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw, panel, block: os?.block });
+        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw, panel, block: os?.block, partyGap });
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;

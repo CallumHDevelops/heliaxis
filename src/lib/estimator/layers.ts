@@ -1,7 +1,7 @@
 import 'server-only';
 import { fromArrayBuffer } from 'geotiff';
 import { convergence, toUtm } from './utm';
-import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid } from './planes';
+import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid, type WallLine } from './planes';
 import { inside, type LngLat } from './overlay';
 import { usableAspect, type MapNeighbour, type MapObject, type MapPanel, type MapPlane } from './roof';
 import { closeSeams, outlineOf } from './outline';
@@ -20,6 +20,41 @@ const PANEL_W = 1.05;
 const PANEL_H = 1.76;
 /** Panels stay this far (on the roof surface) from every edge of their plane: eaves, ridge, verges, hips and party walls. */
 const EDGE_CLEARANCE_M = 0.3;
+/** The gap from a party wall when the admin has not set one. */
+const PARTY_GAP_M = 0.5;
+
+/**
+ * The edges of our outline that are party walls: where, a metre outside the edge, the mask shows building along most of its
+ * length. Panels keep `gap` from these lines (measured from the line itself, so the outline's own fit decides it, not the cells).
+ */
+function partyWalls(ring: { x: number; y: number }[], g: Grid, built: Uint8Array, gap: number): WallLine[] {
+  const { n } = g;
+  let area = 0;
+  for (let k = 0; k < ring.length; k++) area += ring[k].x * ring[(k + 1) % ring.length].y - ring[(k + 1) % ring.length].x * ring[k].y;
+  const ccw = area > 0;
+  const out: WallLine[] = [];
+  for (let k = 0; k < ring.length; k++) {
+    const a = ring[k];
+    const b = ring[(k + 1) % ring.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1.5) continue;
+    // Outward normal: to the right of the edge when the ring runs anticlockwise.
+    const nx = ((ccw ? 1 : -1) * (b.y - a.y)) / len;
+    const ny = ((ccw ? -1 : 1) * (b.x - a.x)) / len;
+    let hits = 0;
+    let tries = 0;
+    for (let t = 0.15; t <= 0.851; t += 0.1) {
+      const x = a.x + (b.x - a.x) * t + nx;
+      const y = a.y + (b.y - a.y) * t + ny;
+      const { i, j } = xyCell(g, x, y);
+      if (i < 0 || j < 0 || i >= n || j >= n) continue;
+      tries++;
+      if (built[j * n + i]) hits++;
+    }
+    if (tries && hits / tries >= 0.6) out.push({ a, b, gap });
+  }
+  return out;
+}
 
 type Layer = { w: number; h: number; e0: number; n0: number; sx: number; sy: number; zone: number; data: ArrayLike<number> };
 
@@ -167,7 +202,7 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
   }).filter((nb) => nb.outline.length >= 3);
 }
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number }; block?: LngLat[][] } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -322,7 +357,9 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
     // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
-    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW, panelH, clearance: EDGE_CLEARANCE_M, gap: 0.02 });
+    // The party walls: edges of our outline with next door's building straight the other side of them.
+    const walls: WallLine[] = poly ? partyWalls(poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), g, built, opts.partyGap ?? PARTY_GAP_M) : [];
+    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW, panelH, clearance: EDGE_CLEARANCE_M, gap: 0.02, walls });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
     const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
     // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).

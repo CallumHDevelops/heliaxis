@@ -216,7 +216,8 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const [booking, setBooking] = useState(false);
   const [quoteDone, setQuoteDone] = useState<QuoteDone | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
-  const [view, setView] = useState<'photo' | 'planes' | '3d'>('photo');
+  // The roof view at the top: the 3D house when we have it, until the visitor picks another.
+  const [picked, setView] = useState<'photo' | 'planes' | '3d' | null>(null);
   const [view3d, setView3d] = useState<'built' | 'planes'>('built');
   const [show3d, setShow3d] = useState(false);
   const sec3d = useRef<HTMLElement>(null);
@@ -289,6 +290,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const roofPlanes = map?.planes ?? [];
   const roofObjects = map?.objects ?? [];
   const has3d = roofPlanes.some((p) => !!p.plane);
+  const view = picked ?? (has3d ? '3d' : 'photo');
   const choices = systemChoices(inputs, settings);
   const shown = displayOrder(choices);
   const chosen = chosenKey(inputs, r, choices);
@@ -312,7 +314,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
           <div className={`v5-stage v5-rv${view === 'planes' ? ' planes' : ''}`}>
             {map && hasPlanes && (
               <div className="v5-tabs" role="group" aria-label="Roof view">
-                {([['photo', 'Satellite'], ['planes', 'Roof planes'], ...(has3d ? [['3d', '3D']] : [])] as ['photo' | 'planes' | '3d', string][]).map(([k, label]) => (
+                {([...(has3d ? [['3d', '3D']] : []), ['photo', 'Satellite'], ['planes', 'Roof planes']] as ['photo' | 'planes' | '3d', string][]).map(([k, label]) => (
                   <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}>
                     {label}
                   </button>
