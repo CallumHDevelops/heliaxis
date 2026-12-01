@@ -125,8 +125,22 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     []
   );
 
+  // The last conversation is kept on this device, so Metis opens at once on where you left off, then brings itself up to date.
+  const cacheKey = `metis-chat:${firstName || 'me'}`;
   useEffect(() => {
-    fetch('/api/assistant')
+    Promise.resolve()
+      .then(() => {
+        try {
+          const c = JSON.parse(window.localStorage.getItem(cacheKey) || 'null') as Line[] | null;
+          if (Array.isArray(c) && c.length) {
+            setLines(c);
+            setLoaded(true);
+          }
+        } catch {
+          /* no cache */
+        }
+        return fetch('/api/assistant');
+      })
       .then((r) => r.json())
       .then((d) => {
         setLines(d.messages ?? []);
@@ -135,11 +149,30 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
       .catch(() => {})
       .finally(() => setLoaded(true));
     loadDrafts();
-  }, [loadDrafts]);
+  }, [loadDrafts, cacheKey]);
 
+  // Saved after each change: the last 40 messages are plenty to open on.
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    if (!loaded) return;
+    try {
+      window.localStorage.setItem(cacheKey, JSON.stringify(lines.slice(-40)));
+    } catch {
+      /* storage full or blocked */
+    }
+  }, [lines, loaded, cacheKey]);
+
+  // Opens at the newest message with no scrolling through the history; later messages glide into view.
+  const firstScroll = useRef(true);
+  useEffect(() => {
+    if (!lines.length && !busy) return;
+    end.current?.scrollIntoView({ block: 'end', behavior: firstScroll.current ? 'auto' : 'smooth' });
+    if (lines.length) firstScroll.current = false;
   }, [lines, busy]);
+  // Only the latest few show to begin with; the rest are one tap away.
+  const [showAll, setShowAll] = useState(false);
+  const RECENT = 8;
+  const hidden = showAll ? 0 : Math.max(0, lines.length - RECENT);
+  const shown = hidden ? lines.slice(hidden) : lines;
 
   // Leaving the page mid-dictation switches the mic off.
   useEffect(() => () => hush(mic.current), []);
@@ -308,8 +341,13 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
             </div>
           </div>
         )}
-        {lines.map((l, i) => (
-          <div key={i} className={`as-msg is-${l.role}${l.error ? ' is-error' : ''}`}>
+        {hidden > 0 && (
+          <button type="button" className="as-more" onClick={() => setShowAll(true)}>
+            Show {hidden} earlier message{hidden === 1 ? '' : 's'}
+          </button>
+        )}
+        {shown.map((l, i) => (
+          <div key={hidden + i} className={`as-msg is-${l.role}${l.error ? ' is-error' : ''}`}>
             {l.role === 'assistant' && <MetisIcon size={22} className="as-avatar" />}
             <p>{l.role === 'assistant' ? withLinks(l.text) : l.text}</p>
             {l.actions && l.actions.length > 0 && (

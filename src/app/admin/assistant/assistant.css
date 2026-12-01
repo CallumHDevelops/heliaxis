@@ -200,3 +200,6 @@
 
 .as-head-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: flex-end; }
 .as-new[aria-pressed='true'] { background: var(--inverse); color: var(--inverse-text); }
+
+.as-more { align-self: center; border: 1px solid var(--border); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 0.35rem 0.9rem; font: inherit; font-size: 0.82rem; cursor: pointer; }
+.as-more:hover { color: var(--text); }
