@@ -1085,6 +1085,14 @@ function InstallRequest({ rec, actions }: { rec: RecordData; actions: OverviewAc
           <p>
             <b>Confirmed for {words(confirmed!.date)}</b> <span className="crm-muted crm-small">by {confirmed!.by}</span>
           </p>
+        ) : null}
+        {settled ? (
+          <div className="crm-actions">
+            <button type="button" className="crm-btn crm-btn--solar crm-btn--small" onClick={() => actions.openTab('site')}>
+              Confirm the trades
+            </button>
+            <span className="crm-muted crm-small">Pick who is doing each part, so their paperwork links go out.</span>
+          </div>
         ) : asked ? (
           <>
             <p>

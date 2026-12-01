@@ -59,7 +59,8 @@ export async function pinLinkIfNeeded(projectId: string, db: Db = createAdminCli
   return token ? locationUrl(token) : null;
 }
 
-type By = { id: string; name: string };
+/** Who is acting: a person, or the system (no id) when it happens by itself. */
+type By = { id: string | null; name: string };
 
 /** Tell the customer: email, then WhatsApp (free text inside their 24 hours), and a text if WhatsApp could not take it. One line per channel. */
 async function tell(x: { enquiryId: string; projectId: string; subject: string; title: string; text: string; cta?: { href: string; label: string }; by: By }): Promise<string[]> {
@@ -132,7 +133,9 @@ export async function confirmInstallDate(x: { projectId: string; date: string; d
     ...(pin ? { cta: { href: pin, label: 'Confirm your location' } } : {}),
     by: x.by,
   });
+  if (pin) await db.from('cms_kv').upsert({ key: ASKED(x.projectId), value: now, updated_at: now });
   await syncProjectCalendar(x.projectId).catch(() => null);
+  await askToConfirmTrades(x.projectId, DAY_WORDS(x.date));
   return { ok: true, lines, pinAsked: !!pin };
 }
 
@@ -164,4 +167,64 @@ export async function askForPin(x: { projectId: string; by: By }): Promise<{ ok:
   const first = await firstAndName(db, job.enquiry_id);
   const lines = await tell({ enquiryId: job.enquiry_id, projectId: x.projectId, subject: 'Please confirm the location of your property', title: 'Where should we come?', text: installWords.pin({ first, pin, me: x.by.name.split(/\s+/)[0] || 'Heliaxis' }), cta: { href: pin, label: 'Confirm your location' }, by: x.by });
   return { ok: true, lines, already: false };
+}
+
+
+const ASKED = (id: string) => `pin-asked:${id}`;
+
+/**
+ * Asks the customer to confirm where the property is, by itself, once: when their deposit is paid, or when they pick an installation
+ * date, or when they sign with no deposit to pay. Never twice for a job, never when we already have their pin (confirmed here, or on
+ * another of their jobs at the same postcode). Never throws.
+ */
+export async function autoAskPin(projectId: string, why: 'payment' | 'date' | 'signed'): Promise<'asked' | 'known' | 'already' | 'failed'> {
+  try {
+    const db = createAdminClient();
+    const { data: seen } = await db.from('cms_kv').select('value').eq('key', ASKED(projectId)).maybeSingle();
+    if (seen?.value) return 'already';
+    const job = await jobOf(db, projectId);
+    if (!job) return 'failed';
+    const pin = await pinLinkIfNeeded(projectId, db);
+    if (!pin) return 'known';
+    await db.from('cms_kv').upsert({ key: ASKED(projectId), value: new Date().toISOString(), updated_at: new Date().toISOString() });
+    const first = await firstAndName(db, job.enquiry_id);
+    const lead = why === 'payment' ? 'Thank you for your payment. ' : why === 'date' ? 'Thanks for choosing a date. ' : 'Thank you for accepting your quote. ';
+    const lines = await tell({
+      enquiryId: job.enquiry_id,
+      projectId,
+      subject: 'Please confirm the location of your property',
+      title: 'Where should we come?',
+      text: `Hi ${first}, ${lead}So our installers find you first time, please confirm the location of your property on the map: ${pin}. It takes a few seconds: check the pin and move it if it isn't quite right. The Heliaxis team`,
+      cta: { href: pin, label: 'Confirm your location' },
+      by: { id: null, name: 'Heliaxis' },
+    });
+    return lines.some((l) => /sent/i.test(l) && !/NOT sent/i.test(l)) ? 'asked' : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
+/**
+ * The install is confirmed: ask the person looking after the job to confirm the trades (scaffolder, electrician…) so their paperwork links
+ * can go out. A task on the job and a notification, once per job.
+ */
+export async function askToConfirmTrades(projectId: string, dateWords: string): Promise<void> {
+  try {
+    const db = createAdminClient();
+    const { data: p } = await db.from('crm_projects').select('id, enquiry_id, title, owner_id').eq('id', projectId).maybeSingle();
+    if (!p) return;
+    const { defaultOwnerId } = await import('@/lib/crm/default-owner');
+    const owner = ((p.owner_id as string | null) ?? null) || (await defaultOwnerId(db));
+    if (!owner) return;
+    const key = `trades:${projectId}`;
+    const { data: have } = await db.from('tasks').select('id').eq('source_key', key).limit(1);
+    if (have?.length) return;
+    const title = `Confirm the trades for ${String(p.title ?? 'this job')} (install ${dateWords})`;
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+    await db.from('tasks').insert({ title, notes: 'The install date is confirmed. Pick who is doing each part (scaffolder, electrician, roofer…) on the job’s Site tab so their paperwork links go out.', assignee_id: owner, due_date: today, priority: 'high', status: 'todo', crm_project_id: projectId, created_by: owner, source_key: key });
+    const { notify } = await import('@/lib/notify');
+    await notify({ userId: owner, kind: 'trades', title: `Confirm the trades: ${String(p.title ?? '')}`, body: `Install ${dateWords} is confirmed. Pick who is doing it so their paperwork links go out.`, href: `/admin/crm/${projectId}?tab=site` });
+  } catch {
+    // The date is already confirmed; this is a reminder only.
+  }
 }

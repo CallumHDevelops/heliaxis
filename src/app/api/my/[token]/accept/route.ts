@@ -5,6 +5,7 @@ import { projectByToken, SIGNABLE_CATEGORIES } from '@/lib/crm/portal';
 import { DOCS_BUCKET, ensureDocsBucket, fingerprintDocument, isUuid, logActivity } from '@/lib/crm/server';
 import { applyStageEvent } from '@/lib/crm/move-stage';
 import { fillProductsFromQuote } from '@/lib/crm/products-from-quote';
+import { autoAskPin } from '@/lib/crm/install-date';
 import { notify } from '@/lib/notify';
 import { saveSignedQuote } from '@/lib/quotes/server';
 import { canAccess } from '@/lib/portals';
@@ -82,6 +83,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   await db.from('crm_quotes').update({ status: 'accepted', updated_at: now }).eq('document_id', doc.id).then(() => null, () => null);
   // A job with no products ticked takes them from the quote it has just signed, so its paperwork is the right set (battery-only → battery documents).
   await fillProductsFromQuote(p.id);
+
+  // No deposit to pay, so no payment to wait for: ask for the pin now. (With a deposit, it is asked once they have paid.)
+  if (!p.deposit_amount) after(() => autoAskPin(p.id, 'signed').then(() => null, () => null));
 
   after(async () => {
     await saveSignedQuote(doc.id as string, { name, at: now, signaturePath: path }).catch(() => null);
