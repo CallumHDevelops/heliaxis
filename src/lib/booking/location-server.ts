@@ -24,7 +24,7 @@ export const locationUrl = (token: string) => `${siteUrl()}/where/${token}`;
 
 /** What the "check the pin" page needs for a booking link: where to start the pin, and whether they have confirmed it. */
 export async function locationView(token: string): Promise<LocationView | null> {
-  const p = await projectByBookingToken(token);
+  const p = await projectByBookingToken(token, { anyStage: true });
   if (!p) return null;
   const db = createAdminClient();
   const [{ data: row }, { data: e }] = await Promise.all([db.from('crm_projects').select('*').eq('id', p.id).maybeSingle(), db.from('enquiries').select('name').eq('id', p.enquiry_id).maybeSingle()]);

@@ -5,6 +5,7 @@ import { docFileName } from '@/lib/documents/pdf-kit';
 import { saveGenerated } from '@/lib/documents/store';
 import { customerRefOf, readQuote, renderQuote } from '@/lib/quotes/server';
 import { totalsOf } from '@/lib/quotes/types';
+import { fillProductsFromQuote } from '@/lib/crm/products-from-quote';
 import { defaultDepositPence, readQuoteSettings } from '@/lib/quotes/settings';
 import { quoteEmailHtml } from '@/lib/quotes/email';
 import { defaultQuoteMessage, firstOf, quoteSms, quoteSubject, quoteWhatsApp } from '@/lib/quotes/message';
@@ -79,6 +80,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     .update({ value: Math.round(totals.gross) / 100, ...(q.deposit_pence ? { deposit_amount: q.deposit_pence / 100 } : {}), updated_at: now })
     .eq('id', q.project_id);
   await logActivity({ enquiryId: q.enquiry_id, projectId: q.project_id, kind: 'system', body: `Quote ${q.number} sent for signing`, byId: s.user.id });
+  await fillProductsFromQuote(q.project_id);
   const { data: c } = await db.from('enquiries').select('name, email, phone').eq('id', q.enquiry_id).maybeSingle();
   const name = (c?.name as string) || '';
   const message = String(opts.message || '').trim().slice(0, 3000) || defaultQuoteMessage(name, q.title);

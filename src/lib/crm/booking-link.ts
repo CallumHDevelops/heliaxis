@@ -28,11 +28,11 @@ export type BookingProject = {
 };
 
 /** Like ensurePortalToken: 18 random bytes, base64url. Null if the stage isn't bookable or the column doesn't exist yet. */
-export async function ensureBookingToken(projectId: string): Promise<string | null> {
+export async function ensureBookingToken(projectId: string, o: { anyStage?: boolean } = {}): Promise<string | null> {
   try {
     const db = createAdminClient();
     const { data, error } = await db.from('crm_projects').select('booking_token, stage').eq('id', projectId).maybeSingle();
-    if (error || !data || !bookable(data.stage)) return null;
+    if (error || !data || (!o.anyStage && !bookable(data.stage))) return null;
     if (data.booking_token) return data.booking_token as string;
     const { randomBytes } = await import('node:crypto');
     const token = randomBytes(18).toString('base64url');
@@ -48,7 +48,8 @@ export async function ensureBookingToken(projectId: string): Promise<string | nu
 export const bookingUrl = (token: string): string => `${siteUrl()}/book/${token}`;
 
 /** Booking token → the job. Null unless the stage is in BOOKABLE_STAGES (or before survey-booking.sql has run). */
-export async function projectByBookingToken(token: string): Promise<BookingProject | null> {
+/** `anyStage`: the pin page (/where) also works for a job that has moved on (Won and later), to confirm where an installation is. */
+export async function projectByBookingToken(token: string, o: { anyStage?: boolean } = {}): Promise<BookingProject | null> {
   if (!TOKEN.test(token)) return null;
   try {
     // select('*'): the booking columns may not exist yet, and then this just finds nothing.
@@ -59,7 +60,7 @@ export async function projectByBookingToken(token: string): Promise<BookingProje
       const hit = await mergedInto('booking_token', token, db);
       if (hit?.project_id) ({ data: p, error } = await db.from('crm_projects').select('*').eq('id', hit.project_id).maybeSingle());
     }
-    if (error || !p || !bookable(p.stage)) return null;
+    if (error || !p || (!o.anyStage && !bookable(p.stage))) return null;
     return {
       id: p.id as string,
       enquiry_id: p.enquiry_id as string,

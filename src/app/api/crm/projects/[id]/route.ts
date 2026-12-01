@@ -1,3 +1,4 @@
+import { fillProductsFromQuote } from '@/lib/crm/products-from-quote';
 import { after } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { dayListWords, installDayList, ukDay } from '@/lib/bank-holidays';
@@ -122,6 +123,12 @@ export async function GET(req: Request, { params }: Ctx) {
     const joined = await mergedInto('job', id, db);
     const into = joined?.project_id ? (await db.from('crm_projects').select('id, project_ref').eq('id', joined.project_id).maybeSingle()).data : null;
     return json(into ? { error: 'merged', into: { id: into.id, ref: into.project_ref ?? null } } : { error: 'Not found' }, 404);
+  }
+
+  // A job with a signed (or sent) quote but no products ticked takes them from the quote, so it shows the paperwork it really needs.
+  if (!light && (!Array.isArray(project.products) || project.products.length === 0)) {
+    const filled = await fillProductsFromQuote(id);
+    if (filled) project.products = filled;
   }
 
   const { data: customerRow } = await db.from('enquiries').select('*').eq('id', project.enquiry_id).maybeSingle();
