@@ -166,9 +166,10 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       walls.castShadow = walls.receiveShadow = true;
       scene.add(walls);
 
-      // The houses joined on (a semi's other half, the rest of a terrace), as plain grey context, so ours is the house in colour.
-      const greyWall = new THREE.MeshStandardMaterial({ color: 0xd6d1c6, roughness: 1, side: THREE.DoubleSide });
-      const greyRoof = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 0.95, side: THREE.DoubleSide });
+      // The houses joined on (a semi's other half, the rest of a terrace): their real roof tiles from the aerial picture, a shade darker,
+      // and paler walls, so they look like the street but ours stays the house in focus.
+      const greyWall = new THREE.MeshStandardMaterial({ color: 0xdcd7cc, roughness: 1, side: THREE.DoubleSide });
+      const greyRoof = new THREE.MeshStandardMaterial({ map: tex ?? undefined, color: tex ? 0xc9c4ba : 0x9a948a, roughness: 0.95, side: THREE.DoubleSide });
       for (const nb of map.neighbours ?? []) {
         const NP = nb.planes.map((p) => ({ plane: p.plane, o: p.outer.map(loc) }));
         if (!NP.length) continue;
@@ -183,16 +184,20 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         for (const p of NP) {
           const tris = THREE.ShapeUtils.triangulateShape(p.o.map((q) => new THREE.Vector2(q.x, q.y)), []);
           const pos: number[] = [];
+          const uvs: number[] = [];
           for (const t of tris) for (const k of t) {
             const v = V(p.o[k].x, p.o[k].y, nz(p, p.o[k].x, p.o[k].y));
             pos.push(v.x, v.y, v.z);
+            uvs.push(...uv(p.o[k].x, p.o[k].y));
           }
           const geo = new THREE.BufferGeometry();
           geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
           geo.computeVertexNormals();
           const mesh = new THREE.Mesh(geo, greyRoof);
           mesh.castShadow = mesh.receiveShadow = true;
           scene.add(mesh);
+          scene.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(p.o.map((q) => V(q.x, q.y, nz(p, q.x, q.y) + 0.02))), new THREE.LineBasicMaterial({ color: 0xece6da })));
         }
         const ring = nb.outline.map(loc);
         const wp: number[] = [];
