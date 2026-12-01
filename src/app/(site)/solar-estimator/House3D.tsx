@@ -282,7 +282,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
 
       /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */
       const box3 = new THREE.BoxGeometry(1, 1, 1);
-      const build = (h: HouseMesh, ring: V2[], look: Look) => {
+      const build = (h: HouseMesh, ring: V2[], look: Look, pls: RoofIn[]) => {
         const mat = (c: number, rough = 0.9, metal = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
         const wallMat = new THREE.MeshStandardMaterial({ color: look.wall, roughness: 0.95, side: THREE.DoubleSide });
         const trimMat = new THREE.MeshStandardMaterial({ color: look.trim, roughness: 0.7, side: THREE.DoubleSide });
@@ -303,10 +303,20 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           return rings.some((r) => r !== ring && pointIn(m, r));
         };
         const outside = h.walls.filter((w) => !party(w));
-        // Doors: on the longest outside wall, and on the longest one facing the other way (the back door).
-        const byLen = [...outside].sort((p, q) => Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) - Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y));
-        const front = byLen[0];
-        const back = front ? byLen.find((w) => w.out.x * front.out.x + w.out.y * front.out.y < -0.5) : undefined;
+        const lenOf = (w: HouseMesh['walls'][number]) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+        // Front and back: the walls under the eaves of the main roof (its biggest sloping plane), facing the way it slopes or the
+        // opposite way. The sides (gable ends, the end of a terrace) get no windows: most do not have any.
+        const slopes = pls.filter((p) => Math.hypot(p.plane.a, p.plane.b) > Math.tan((8 * Math.PI) / 180));
+        const area = (r: V2[]) => Math.abs(r.reduce((s2, q, i) => s2 + q.x * r[(i + 1) % r.length].y - r[(i + 1) % r.length].x * q.y, 0) / 2);
+        const main = slopes.reduce<RoofIn | null>((a, p) => (!a || area(p.outer) > area(a.outer) ? p : a), null);
+        const axis = main ? { x: -main.plane.a, y: -main.plane.b } : (() => { const w = [...h.walls].sort((p, q) => lenOf(q) - lenOf(p))[0]; return w ? w.out : { x: 0, y: -1 }; })();
+        const al = Math.hypot(axis.x, axis.y) || 1;
+        const facing = (w: HouseMesh['walls'][number]) => (w.out.x * axis.x + w.out.y * axis.y) / al;
+        const faces = outside.filter((w) => Math.abs(facing(w)) > 0.7);
+        // A door on the longest wall each way: the front door and the back door.
+        const longest = (ws: HouseMesh['walls']) => ws.reduce<HouseMesh['walls'][number] | undefined>((a, w) => (!a || lenOf(w) > lenOf(a) ? w : a), undefined);
+        const front = longest(faces.filter((w) => facing(w) > 0));
+        const back = longest(faces.filter((w) => facing(w) < 0));
         for (const w of h.walls) {
           const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
           const dir = { x: (w.b.x - w.a.x) / len, y: (w.b.y - w.a.y) / len };
@@ -320,11 +330,11 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             quad(wallPos, V(A.x, A.y, 0), V(B.x, B.y, 0), V(B.x, B.y, q.h), V(A.x, A.y, p.h));
             if (isParty || q.t - p.t < 1e-4) continue;
             // The fascia and barge boards: a dark band just under the roof's edge.
-            const o = { x: w.out.x * 0.035, y: w.out.y * 0.035 };
+            const o = { x: w.out.x * 0.015, y: w.out.y * 0.015 };
             quad(trimPos, V(A.x + o.x, A.y + o.y, p.h - 0.2), V(B.x + o.x, B.y + o.y, q.h - 0.2), V(B.x + o.x, B.y + o.y, q.h + 0.02), V(A.x + o.x, A.y + o.y, p.h + 0.02));
           }
           if (isParty) continue;
-          const o = { x: w.out.x * 0.02, y: w.out.y * 0.02 };
+          const o = { x: w.out.x * 0.01, y: w.out.y * 0.01 };
           quad(plinthPos, V(w.a.x + o.x, w.a.y + o.y, 0), V(w.b.x + o.x, w.b.y + o.y, 0), V(w.b.x + o.x, w.b.y + o.y, 0.28), V(w.a.x + o.x, w.a.y + o.y, 0.28));
           const turn = Math.atan2(w.out.x, -w.out.y);
           const put = (m: import('three').Material, t: number, hgt: number, sx: number, sy: number, sz: number, outBy: number) => {
@@ -336,16 +346,18 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             mesh.castShadow = true;
             scene.add(mesh);
           };
+          if (!faces.includes(w)) continue;
+          // Set into the wall: the frame stands 2 cm proud, the glass and door sit just behind its face.
           for (const op of openings(len, wallClear(w), w === front || w === back)) {
-            put(frameMat, op.t, op.h, op.w + 0.12, op.tall + (op.kind === 'door' ? 0.06 : 0.12), 0.06, 0.03);
+            put(frameMat, op.t, op.h, op.w + 0.12, op.tall + (op.kind === 'door' ? 0.06 : 0.12), 0.06, -0.01);
             if (op.kind === 'door') {
-              put(doorMat, op.t, op.h - 0.03, op.w - 0.08, op.tall - 0.08, 0.08, 0.035);
-              put(glassMat, op.t, op.h + op.tall / 2 - 0.32, op.w - 0.36, 0.3, 0.09, 0.036);
+              put(doorMat, op.t, op.h - 0.03, op.w - 0.08, op.tall - 0.08, 0.06, -0.005);
+              put(glassMat, op.t, op.h + op.tall / 2 - 0.32, op.w - 0.36, 0.3, 0.06, 0.0);
             } else {
-              put(glassMat, op.t, op.h, op.w - 0.06, op.tall - 0.06, 0.07, 0.034);
-              if (op.w > 0.7) put(frameMat, op.t, op.h, 0.05, op.tall - 0.06, 0.08, 0.036);
-              put(frameMat, op.t, op.h + 0.18, op.w - 0.06, 0.04, 0.08, 0.036);
-              put(sillMat, op.t, op.h - op.tall / 2 - 0.07, op.w + 0.22, 0.06, 0.16, 0.06);
+              put(glassMat, op.t, op.h, op.w - 0.06, op.tall - 0.06, 0.06, -0.008);
+              if (op.w > 0.7) put(frameMat, op.t, op.h, 0.05, op.tall - 0.06, 0.06, -0.005);
+              put(frameMat, op.t, op.h + 0.18, op.w - 0.06, 0.04, 0.06, -0.005);
+              put(sillMat, op.t, op.h - op.tall / 2 - 0.07, op.w + 0.22, 0.06, 0.1, 0.03);
             }
           }
         }
@@ -363,8 +375,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           scene.add(mesh);
         }
       };
-      build(house, ourRing, OURS);
-      theirHouses.forEach((h, n) => build(h, others[n].ring, NEXT_DOOR));
+      build(house, ourRing, OURS, P);
+      theirHouses.forEach((h, n) => build(h, others[n].ring, NEXT_DOOR, others[n].planes));
 
       // The boundary of the property: a gold line round the outline on the ground, and over the roof where it meets a neighbour's.
       if (map.outline?.length) {
@@ -454,7 +466,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         const [w, h] = m.o === 'p' ? [map.panelW, map.panelH] : [map.panelH, map.panelW];
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), panelMat);
         mesh.setRotationFromMatrix(new THREE.Matrix4().makeBasis(across, up, normal));
-        mesh.position.copy(V(q.x, q.y, house.heightAt(q))).addScaledVector(normal, 0.08);
+        mesh.position.copy(V(q.x, q.y, house.heightAt(q))).addScaledVector(normal, 0.045);
         mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), frameMat));
         mesh.castShadow = true;
         mesh.userData.delay = i * 60;
@@ -548,5 +560,9 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
   useEffect(() => api.current?.setPanels(panels), [panels]);
 
   if (!planes.length || failed) return null;
-  return <div ref={box} className={`h3d ${className}`} role="img" aria-label={`Your home in 3D with ${panels} panels on the roof. Drag to turn it.`} />;
+  return (
+    <div ref={box} className={`h3d ${className}`} role="img" aria-label={`Your home in 3D with ${panels} panels on the roof. Drag to turn it.`}>
+      <span className="h3d-note">For illustration only</span>
+    </div>
+  );
 }

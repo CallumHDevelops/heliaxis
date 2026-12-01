@@ -691,7 +691,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                   {map.neighbours?.length ? <li><i style={{ background: '#9a948a' }} />The {map.neighbours.length > 1 ? 'houses' : 'house'} joined on to yours</li> : null}
                   <li><i style={{ background: '#1b2230' }} />{r.panels} panels, {r.kwp.toFixed(2)} kWp</li>
                 </ul>
-                <p className="v5-note" style={{ textAlign: 'left' }}>A model from aerial height data and pictures. Your survey confirms every measurement.</p>
+                <p className="v5-note" style={{ textAlign: 'left' }}>For illustration only: a model from aerial height data and pictures, not a design. Your survey confirms every measurement.</p>
               </div>
             </div>
           </div>

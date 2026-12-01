@@ -20,6 +20,46 @@ const PANEL_W = 1.05;
 const PANEL_H = 1.76;
 /** Panels stay this far (on the roof surface) from every edge of their plane: eaves, ridge, verges, hips and party walls. */
 const EDGE_CLEARANCE_M = 0.3;
+/**
+ * Turn each sloping face to look square off the nearest wall of the outline, when it is within `maxDeg` of it: the bearing, and the
+ * plane's slope direction with it (same pitch, same height at the face's middle).
+ */
+export function squareToWalls(faces: { cells: number[]; plane: { a: number; b: number; c: number }; bearing: number; pitch: number }[], ring: { x: number; y: number }[], xy: (k: number) => { x: number; y: number }, maxDeg = 8): void {
+  const normals: number[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if (Math.hypot(b.x - a.x, b.y - a.y) < 2) continue;
+    // The compass bearing of the edge's normal (either side).
+    const nb = (Math.atan2(b.y - a.y, -(b.x - a.x)) * 180) / Math.PI;
+    normals.push(nb, nb + 180);
+  }
+  for (const f of faces) {
+    if (f.pitch < 8 || !f.cells.length) continue;
+    let best: number | null = null;
+    let bd = maxDeg;
+    for (const nb of normals) {
+      const d = Math.abs(((((f.bearing - nb) % 360) + 540) % 360) - 180);
+      if (d < bd) { bd = d; best = nb; }
+    }
+    if (best === null || bd < 0.05) continue;
+    const nbr = (((best % 360) + 360) % 360);
+    const g = Math.hypot(f.plane.a, f.plane.b);
+    const r = (nbr * Math.PI) / 180;
+    // Height rises up the slope, against the direction the face looks.
+    const a2 = -g * Math.sin(r);
+    const b2 = -g * Math.cos(r);
+    let x0 = 0;
+    let y0 = 0;
+    for (const k of f.cells) { const p = xy(k); x0 += p.x; y0 += p.y; }
+    x0 /= f.cells.length;
+    y0 /= f.cells.length;
+    const z0 = f.plane.a * x0 + f.plane.b * y0 + f.plane.c;
+    f.plane = { a: a2, b: b2, c: z0 - a2 * x0 - b2 * y0 };
+    f.bearing = nbr;
+  }
+}
+
 /** The gap from a party wall when the admin has not set one. */
 const PARTY_GAP_M = 0.5;
 
@@ -354,6 +394,9 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     }
     const faces = detectFaces(g);
     if (!faces.length) return { ok: false, why: 'no roof faces found in the height map' };
+    // A roof's eaves run along its walls: a face measured a few degrees off them is turned square to them, so the panels' rows
+    // follow the eaves (and the ridge in 3D runs parallel to the walls).
+    if (poly) squareToWalls(faces, poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), (k) => cellXY(g, k % n, (k - (k % n)) / n));
     const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
     // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });

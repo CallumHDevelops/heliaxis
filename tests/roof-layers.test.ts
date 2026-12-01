@@ -160,3 +160,19 @@ describe('party walls', () => {
     expect(wide.roof.panels.length).toBeLessThan(out.roof.panels.length);
   });
 });
+
+describe('faces square to the walls', () => {
+  it('turns a face measured 3 degrees off the wall to look straight off it, keeping its pitch and middle height', async () => {
+    const { squareToWalls } = await import('@/lib/estimator/layers');
+    // A wall running 20 degrees north of east: its face looks 160 degrees (south-south-east).
+    const th = (20 * Math.PI) / 180;
+    const ring = [{ x: 0, y: 0 }, { x: 8 * Math.cos(th), y: 8 * Math.sin(th) }, { x: 8 * Math.cos(th) - 6 * Math.sin(th), y: 8 * Math.sin(th) + 6 * Math.cos(th) }, { x: -6 * Math.sin(th), y: 6 * Math.cos(th) }];
+    const g = Math.tan((36 * Math.PI) / 180);
+    const b0 = (157 * Math.PI) / 180;
+    const face = { cells: [0], plane: { a: -g * Math.sin(b0), b: -g * Math.cos(b0), c: 5 }, bearing: 157, pitch: 36 };
+    squareToWalls([face], ring, () => ({ x: 2, y: 3 }));
+    expect(face.bearing).toBeCloseTo(160, 6);
+    expect(Math.hypot(face.plane.a, face.plane.b)).toBeCloseTo(g, 6);
+    expect(face.plane.a * 2 + face.plane.b * 3 + face.plane.c).toBeCloseTo(-g * Math.sin(b0) * 2 - g * Math.cos(b0) * 3 + 5, 6);
+  });
+});

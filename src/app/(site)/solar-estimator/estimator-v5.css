@@ -257,3 +257,4 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
 .est-quizhead{max-width:860px;margin:0 auto 12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between;font-family:var(--mono);font-size:.7rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);animation:estFade .4s ease-out both}
 .est-quizhead b{color:var(--amber-2);font-weight:600}
 .est-quizhead span{text-transform:none;letter-spacing:0;font-family:var(--body);font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.h3d-note{position:absolute;right:10px;bottom:10px;z-index:2;pointer-events:none;font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#fff;background:rgba(33,31,24,.62);padding:4px 7px}
