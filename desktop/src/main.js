@@ -4,7 +4,8 @@ const path = require('node:path');
 const fs = require('node:fs');
 const store = require('./store');
 const api = require('./api');
-const { createHapWindow } = require('./hap-window');
+const { createHapWindow, PARTITION: HAP_PARTITION } = require('./hap-window');
+const notify = require('./notify');
 
 const MICA = process.platform === 'win32' && Number(process.getSystemVersion().split('.')[2]) >= 22621;
 /** Set only by automated tests, so they never launch a browser or a PDF reader on someone's computer. */
@@ -357,6 +358,8 @@ ipcMain.handle('update:check', () => checkNow());
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged, update: updateStatus }));
 
 app.whenReady().then(() => {
+  // New HAP notifications (WhatsApp, enquiries, tasks) as desktop notifications: Electron has no web push service.
+  if (!NO_OPEN) notify.start({ partition: HAP_PARTITION, base: () => api.hapBase(), show: showHap, open: (href) => hapWin && !hapWin.isDestroyed() && hapWin.loadURL(`${api.hapBase().replace(/\/$/, '')}${href}`) });
   setTimeout(checkNow, 30_000);
   setInterval(checkNow, 4 * 3600_000);
   // A tray app can run for weeks without anyone quitting it. An update that has waited an hour, with nothing on screen, is
