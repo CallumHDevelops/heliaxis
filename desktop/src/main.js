@@ -88,6 +88,10 @@ function showHap() {
   if (hapWin.isMinimized()) hapWin.restore();
   hapWin.show();
   hapWin.focus();
+  // A Mac app started from Finder (or a tray) isn't the active app until it takes the keyboard: without this, clicks work but typing
+  // goes to whatever had it before. The page itself is given the keyboard too.
+  if (IS_MAC) app.focus({ steal: true });
+  hapWin.webContents.focus();
 }
 
 function showWindow() {
@@ -95,6 +99,8 @@ function showWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  if (IS_MAC) app.focus({ steal: true });
+  win.webContents.focus();
   send('app:focus-input');
 }
 
