@@ -260,3 +260,15 @@ describe('your signature carries your name', () => {
     expect(endAtSignOff('Hi Sam,\n\nYes.\n\nKind Regards', 'Kind Regards')).toBe('Hi Sam,\n\nYes.\n\nKind Regards');
   });
 });
+
+import { serviceFor } from '@/lib/mail/shared';
+describe('notification services are filed straight away', () => {
+  it('knows Vercel and its subdomains, and leaves everyone else alone', () => {
+    expect(serviceFor('vercel.com')).toBe('Vercel');
+    expect(serviceFor('notifications.vercel.com')).toBe('Vercel');
+    expect(serviceFor('github.com')).toBe('GitHub');
+    expect(serviceFor('notvercel.com')).toBeNull();
+    expect(serviceFor('goodwe.com')).toBeNull();
+    expect(serviceFor(null)).toBeNull();
+  });
+});
