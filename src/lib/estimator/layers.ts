@@ -4,7 +4,7 @@ import { convergence, toUtm } from './utm';
 import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid } from './planes';
 import { inside, type LngLat } from './overlay';
 import { usableAspect, type MapNeighbour, type MapObject, type MapPanel, type MapPlane } from './roof';
-import { outlineOf } from './outline';
+import { closeSeams, outlineOf } from './outline';
 import { buildRoofModel } from './roof-model';
 
 /**
@@ -154,11 +154,15 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
     const ok = new Uint8Array(n * n);
     for (const k of grp) ok[k] = 1;
     const faces = detectFaces({ ...g, ok });
-    const outline = outlineOf(grp, n, cell, { tol: 0.3 })?.outer ?? [];
-    const planes = faces
-      .filter((f) => f.areaM2 >= 3)
-      .map((f) => ({ outer: outlineOf(f.cells, n, cell, { tol: 0.3, mainDeg: -f.bearing })?.outer ?? [], plane: { a: Math.round(f.plane.a * 1000) / 1000, b: Math.round(f.plane.b * 1000) / 1000, c: Math.round((f.plane.c - ground) * 1000) / 1000 } }))
-      .filter((p) => p.outer.length >= 3);
+    // The footprint squared to the house's own lines (its biggest plane's eaves), so its walls run straight.
+    const main = faces.reduce<(typeof faces)[number] | null>((a, f) => (!a || f.areaM2 > a.areaM2 ? f : a), null);
+    const outline = outlineOf(grp, n, cell, { tol: 0.45, ...(main ? { mainDeg: -main.bearing } : {}) })?.outer ?? [];
+    const planes = closeSeams(
+      faces
+        .filter((f) => f.areaM2 >= 3)
+        .map((f) => ({ outer: outlineOf(f.cells, n, cell, { tol: 0.3, mainDeg: -f.bearing })?.outer ?? [], plane: { a: Math.round(f.plane.a * 1000) / 1000, b: Math.round(f.plane.b * 1000) / 1000, c: Math.round((f.plane.c - ground) * 1000) / 1000 } }))
+        .filter((p) => p.outer.length >= 3),
+    );
     return { outline, planes };
   }).filter((nb) => nb.outline.length >= 3);
 }
@@ -316,7 +320,9 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
     const zs = faces.flatMap((f) => f.cells.map((k) => g.z[k])).filter(Number.isFinite).sort((p, q) => p - q);
     const ground = model.groundZ ?? (zs[0] ?? 0) - 5;
-    const planes: MapPlane[] = model.planes
+    // Planes meet along their ridges, hips and valleys instead of stopping short of them.
+    const seamed = closeSeams(model.planes);
+    const planes: MapPlane[] = seamed
       .filter((p) => p.areaM2 >= 3)
       .map((p) => {
         const f = faces.find((x) => x.id === p.id)!;

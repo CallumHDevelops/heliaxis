@@ -66,7 +66,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const top = Math.max(...P.flatMap((p) => p.o.map((q) => zOf(p, q.x, q.y))));
       const roofAt = (q: V2) => {
         let best = -Infinity;
-        for (const p of P) if (inside(q, p.o) || toRing(q, p.o) < 0.6) best = Math.max(best, zOf(p, q.x, q.y));
+        for (const p of P) if (inside(q, p.o) || toRing(q, p.o) < 1) best = Math.max(best, zOf(p, q.x, q.y));
         return Math.min(best, top);
       };
       const eave = Math.max(1.5, Math.min(...P.flatMap((p) => p.o.map((q) => zOf(p, q.x, q.y)))));
@@ -176,9 +176,10 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         const nz = (p: (typeof NP)[number], x: number, y: number) => p.plane.a * x + p.plane.b * y + p.plane.c;
         const ntop = Math.max(...NP.flatMap((p) => p.o.map((q) => nz(p, q.x, q.y))));
         const neave = Math.max(1.5, Math.min(...NP.flatMap((p) => p.o.map((q) => nz(p, q.x, q.y)))));
+        // The wall top follows the roof: the highest plane that reaches the wall (within a metre), never above the ridge.
         const nAt = (q: V2) => {
           let best = -Infinity;
-          for (const p of NP) if (inside(q, p.o) || toRing(q, p.o) < 0.6) best = Math.max(best, nz(p, q.x, q.y));
+          for (const p of NP) if (inside(q, p.o) || toRing(q, p.o) < 1) best = Math.max(best, nz(p, q.x, q.y));
           return Math.min(Math.max(best, neave), ntop);
         };
         for (const p of NP) {

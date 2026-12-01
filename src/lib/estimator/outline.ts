@@ -182,3 +182,44 @@ export function outlineOf(cells: number[], n: number, cell: number, opts: { tol?
   const minHole = opts.minHoleM2 ?? 0.3;
   return { outer: outers[0].r, holes: withArea.filter((x) => x.a < 0 && -x.a >= minHole).map((x) => x.r) };
 }
+
+type Plane = { a: number; b: number; c: number };
+
+/**
+ * Make neighbouring roof planes meet. The plane finding leaves a strip along every ridge, hip and valley that belongs to neither
+ * plane (the heights there are rounded off), so drawn as they are the planes stop short of each other. Where two planes' outlines run
+ * side by side (within `reach` metres), every corner of each that lies near the line where the two planes cross is moved onto it, so
+ * the planes share that edge and the same height along it.
+ */
+export function closeSeams<T extends { outer: Pt[]; plane: Plane }>(planes: T[], reach = 0.9): T[] {
+  const out = planes.map((p) => ({ ...p, outer: p.outer.map((q) => ({ ...q })) }));
+  for (let i = 0; i < out.length; i++) {
+    for (let j = 0; j < out.length; j++) {
+      if (i === j) continue;
+      const A = out[i];
+      const B = out[j];
+      // Where the two planes are at the same height: (aA − aB)x + (bA − bB)y + (cA − cB) = 0.
+      const dx = A.plane.a - B.plane.a;
+      const dy = A.plane.b - B.plane.b;
+      const dc = A.plane.c - B.plane.c;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.05) continue; // nearly parallel: no seam between them
+      const off = (q: Pt) => (dx * q.x + dy * q.y + dc) / len;
+      const nearB = (q: Pt) => B.outer.some((r, k) => segDist(q, r, B.outer[(k + 1) % B.outer.length]) <= reach);
+      for (const q of A.outer) {
+        const d = off(q);
+        if (Math.abs(d) > reach || !nearB(q)) continue;
+        q.x -= (d * dx) / len;
+        q.y -= (d * dy) / len;
+      }
+    }
+  }
+  return out;
+}
+
+function segDist(p: Pt, a: Pt, b: Pt): number {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / (vx * vx + vy * vy || 1)));
+  return Math.hypot(p.x - a.x - t * vx, p.y - a.y - t * vy);
+}

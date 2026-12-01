@@ -48,3 +48,26 @@ describe('roof outlines from cells', () => {
     expect(simplifyRing(sq, 0.1)).toEqual(sq);
   });
 });
+
+describe('closing the seams between roof planes', () => {
+  it('moves both planes of a gable onto the ridge line, so they meet at the same height', async () => {
+    const { closeSeams } = await import('@/lib/estimator/outline');
+    const t = Math.tan((35 * Math.PI) / 180);
+    // South plane rises northwards to the ridge at y = 0 (height 5 + 3.5t); north plane falls away. Each stops 0.3 m short of the ridge.
+    const south = { outer: [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: -0.3 }, { x: -5, y: -0.3 }], plane: { a: 0, b: t, c: 5 + 3.5 * t } };
+    const north = { outer: [{ x: -5, y: 0.3 }, { x: 5, y: 0.3 }, { x: 5, y: 3.5 }, { x: -5, y: 3.5 }], plane: { a: 0, b: -t, c: 5 + 3.5 * t } };
+    const [s, n] = closeSeams([south, north]);
+    expect(s.outer.filter((q) => Math.abs(q.y) < 1e-9)).toHaveLength(2);
+    expect(n.outer.filter((q) => Math.abs(q.y) < 1e-9)).toHaveLength(2);
+    // The eaves stay where they were.
+    expect(s.outer.filter((q) => q.y === -3.5)).toHaveLength(2);
+  });
+  it('leaves planes that do not touch alone', async () => {
+    const { closeSeams } = await import('@/lib/estimator/outline');
+    const a = { outer: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }], plane: { a: 0, b: 0.5, c: 3 } };
+    const b = { outer: [{ x: 10, y: 0 }, { x: 12, y: 0 }, { x: 12, y: 2 }, { x: 10, y: 2 }], plane: { a: 0, b: -0.5, c: 3 } };
+    const [a2, b2] = closeSeams([a, b]);
+    expect(a2.outer).toEqual(a.outer);
+    expect(b2.outer).toEqual(b.outer);
+  });
+});
