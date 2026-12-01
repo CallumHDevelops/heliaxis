@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { fallbackYield } from '@/lib/estimator/calc';
 import { pvgisYield } from '@/lib/estimator/pvgis';
-import { buildingOutline } from '@/lib/estimator/osm';
-import { osBuildingOutline } from '@/lib/estimator/os-buildings';
-import { place } from '@/lib/estimator/address-lookup';
+import { buildingOutline, osmRings } from '@/lib/estimator/osm';
+import { osBuildingOutline, osDebug } from '@/lib/estimator/os-buildings';
+import { place, postcodeAddresses } from '@/lib/estimator/address-lookup';
 import { analyseRoof } from '@/lib/estimator/layers';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
@@ -158,7 +158,13 @@ export async function GET(req: Request) {
         const bc = b.center;
         const centre = typeof bc?.latitude === 'number' && typeof bc?.longitude === 'number' ? { lat: bc.latitude, lng: bc.longitude } : { lat: geo.lat, lng: geo.lng };
         let m = mapFromGoogle(b, centre);
-        const outline = (await osBuildingOutline(centre)) ?? (await buildingOutline(centre));
+        // The house's own outline is found at the address, not at the middle of Google's building: Google often treats a semi or a
+        // whole terrace as one building, so its middle can sit on the party wall or a neighbour's house.
+        const at = { lat: geo.lat, lng: geo.lng };
+        const outline = (await osBuildingOutline(at)) ?? (await buildingOutline(at));
+        if (u.searchParams.get('debug') === 'where' && process.env.VERCEL_ENV !== 'production') {
+          return json({ found: false, reason: 'error', detail: 'debug=where', where: { address: geo.address, point: at, from: picked ? 'Ideal Postcodes (picked)' : 'geocoded text', googleCentre: centre, outline, os: await osDebug(at), osm: await osmRings(at), postcode: await postcodeAddresses(pc) } } as unknown as Miss);
+        }
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
         // ?debug=raw hands back the grids themselves, to work on the analysis away from the site: previews only, never the live site.
         const raw = u.searchParams.get('debug') === 'raw' && process.env.VERCEL_ENV !== 'production';
