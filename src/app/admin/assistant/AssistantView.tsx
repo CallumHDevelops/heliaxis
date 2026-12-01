@@ -151,6 +151,44 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     loadDrafts();
   }, [loadDrafts, cacheKey]);
 
+  // Coming back to Metis after a while (switching apps, unlocking the phone, another tab): the conversation and drafts bring themselves up to
+  // date, with whatever was added elsewhere in the meantime, and it settles on the newest message. Not while a reply is being written.
+  const away = useRef<number | null>(null);
+  const busyNow = useRef(false);
+  useEffect(() => {
+    busyNow.current = busy;
+  }, [busy]);
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === 'hidden') {
+        away.current = Date.now();
+        return;
+      }
+      const gone = away.current ? Date.now() - away.current : 0;
+      away.current = null;
+      if (gone < 30_000 || busyNow.current) return;
+      fetch('/api/assistant', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d: { messages?: Line[] }) => {
+          if (busyNow.current || !Array.isArray(d.messages)) return;
+          setLines((cur) => {
+            const next = d.messages as Line[];
+            const same = cur.length === next.length && cur[cur.length - 1]?.text === next[next.length - 1]?.text;
+            return same ? cur : next;
+          });
+          firstScroll.current = true;
+        })
+        .catch(() => {});
+      loadDrafts();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('focus', back);
+    };
+  }, [loadDrafts]);
+
   // Saved after each change: the last 40 messages are plenty to open on.
   useEffect(() => {
     if (!loaded) return;
