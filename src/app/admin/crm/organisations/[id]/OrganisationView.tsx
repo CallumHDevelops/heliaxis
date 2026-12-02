@@ -22,6 +22,7 @@ import { useLiveRefresh } from '@/lib/use-live-refresh';
 import { Icon, Sheet, StageChip, WaIcon } from '../../CrmUi';
 import { initials, orgApi, ContactForm, OrgForm, TypePill } from '../OrgForms';
 import { JobFinder, type FoundJob } from '../JobFinder';
+import { QboCard } from '../../contacts/[id]/QboCard';
 import '../../crm.css';
 import '../orgs.css';
 
@@ -369,6 +370,7 @@ export function OrganisationView({ id, initial, canInbox, warning = '' }: { id: 
         </div>
 
         <div className="org-side">
+          <QboCard kind="organisation" id={id} />
           <section className="crmh-card" aria-labelledby="org-details-h">
             <div className="crmh-card__h">
               <h3 id="org-details-h">Details</h3>

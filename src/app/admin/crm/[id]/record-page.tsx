@@ -34,6 +34,7 @@ export async function recordPage({ params, searchParams }: RecordPageProps, area
         me={session.user.id}
         isAdmin={session.profile.role === 'admin'}
         canInbox={canAccess(session.profile, 'enquiries')}
+        canFinance={canAccess(session.profile, 'finance')}
         area={area}
         initialTab={tab}
         initialView={view}

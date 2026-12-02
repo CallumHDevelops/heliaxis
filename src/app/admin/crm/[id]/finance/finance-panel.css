@@ -1,0 +1,278 @@
+/* The project Finance tab, its invoice sheets, and the QuickBooks card on contact / organisation pages.
+ * Colours are the theme's tokens (via the CRM's names), so light and dark both work. Status is always in words too. */
+.fp {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fp-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 10px;
+}
+.fp-tile {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fp-tile span {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.fp-tile b {
+  font-size: 1.3rem;
+}
+.fp-tile small {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.fp-tile.is-late {
+  border-color: var(--err);
+}
+.fp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fp-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.fp-warn {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--amber-2);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+.fp-warn--block {
+  border-left-color: var(--err);
+}
+.fp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fp-inv {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fp-inv__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fp-inv__top b {
+  font-size: 0.95rem;
+}
+.fp-inv__money {
+  margin-left: auto;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.fp-inv__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.fp-inv__btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.fp-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.fp-badge--draft {
+  border-style: dashed;
+}
+.fp-badge--pushed,
+.fp-badge--sent {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.fp-badge--part_paid {
+  border-color: var(--accent-line);
+}
+.fp-badge--paid {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.fp-badge--void {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.fp-badge--late {
+  border-color: var(--err);
+  color: var(--err);
+}
+.fp-badge--kind {
+  font-weight: 600;
+}
+.fp-mismatch {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--err);
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+.fp-mismatch b {
+  display: block;
+  color: var(--err);
+}
+/* The review sheet */
+.fp-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+.fp-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.fp-kv dt {
+  color: var(--muted);
+}
+.fp-kv dd {
+  margin: 0;
+}
+.fp-table-wrap {
+  overflow-x: auto;
+}
+.fp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.fp-table th,
+.fp-table td {
+  text-align: left;
+  padding: 6px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.fp-table th {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fp-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.fp-table tr.is-deduction td {
+  color: var(--muted);
+  font-style: italic;
+}
+.fp-table tfoot td {
+  font-weight: 700;
+  border-bottom: 0;
+}
+.fp-table .crm-input {
+  padding: 0.35rem 0.45rem;
+  font-size: 0.85rem;
+}
+.fp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.fp-row > label {
+  flex: 1 1 10rem;
+}
+.fp-confirm {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fp-confirm h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.fp-confirm ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.fp-cands {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fp-cands li {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+.fp-cands small {
+  color: var(--muted);
+}
+/* The QuickBooks card (contact / organisation) */
+.fp-card__b {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fp-card__bal {
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+.fp-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+.fp-card li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.fp-card li .num {
+  margin-left: auto;
+  font-weight: 700;
+}

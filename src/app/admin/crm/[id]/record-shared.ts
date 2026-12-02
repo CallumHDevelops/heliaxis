@@ -212,8 +212,8 @@ export type LightData = {
   timeline: Entry[];
 };
 
-export type Tab = 'overview' | 'activity' | 'photos' | 'docs' | 'orders' | 'site' | 'handover' | 'surveys' | 'details';
-export const TABS: Tab[] = ['overview', 'activity', 'photos', 'docs', 'orders', 'site', 'handover', 'surveys', 'details'];
+export type Tab = 'overview' | 'activity' | 'photos' | 'docs' | 'orders' | 'site' | 'handover' | 'surveys' | 'finance' | 'details';
+export const TABS: Tab[] = ['overview', 'activity', 'photos', 'docs', 'orders', 'site', 'handover', 'surveys', 'finance', 'details'];
 /** The Handover tab's stages (handover.sql): from Ready, so the prep before the install day has a home. */
 export const HANDOVER_STAGES = ['ready', 'install_booked', 'installing', 'commissioning', 'handover', 'complete'];
 export type Area = 'crm' | 'projects';

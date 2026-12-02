@@ -10,6 +10,7 @@ import { useLiveRefresh } from '@/lib/use-live-refresh';
 import { Sheet, StageChip, WaIcon } from '../../CrmUi';
 import { JobFinder, type FoundJob } from '../../organisations/JobFinder';
 import { ContactForm, initials, orgApi, TypePill } from '../../organisations/OrgForms';
+import { QboCard } from './QboCard';
 import '../../crm.css';
 import '../../organisations/orgs.css';
 
@@ -247,6 +248,7 @@ export function ContactView({ id, initial, canInbox }: { id: string; initial: Da
         </div>
 
         <div className="org-side">
+          <QboCard kind="contact" id={id} />
           <section className="crmh-card" aria-labelledby="ct-details-h">
             <div className="crmh-card__h">
               <h3 id="ct-details-h">Details</h3>
