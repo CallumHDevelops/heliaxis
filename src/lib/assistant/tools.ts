@@ -23,6 +23,7 @@ import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
 import { SCHEDULE_NAMES, SCHEDULE_TOOLS, runScheduleTool } from './schedule-tools';
 import { PREDICT_NAMES, PREDICT_TOOLS, runPredictTool } from './predict-tools';
 import { CRM_EDIT_NAMES, CRM_EDIT_TOOLS, runCrmEditTool } from './crm-edit-tools';
+import { FINANCE_NAMES, FINANCE_TOOLS, runFinanceTool } from './finance-tools';
 import { adPerformanceAnswer, aiSpendAnswer, leadSourcesAnswer } from './insights';
 
 /**
@@ -34,7 +35,7 @@ export type Actor = { id: string; name: string };
 /** Shown under the reply as chips ("Task for Esther", "Email draft — Jane Smith"). */
 /** A button on a card in the desktop app: open a HAP page, open a stored file, or ask Metis something (a `prompt`). */
 export type ActionButton = { label: string; href?: string; documentId?: string; prompt?: string };
-export type AssistantAction = { kind: 'task' | 'note' | 'next_step' | 'draft' | 'opportunity' | 'contact' | 'report' | 'quote' | 'design' | 'contract' | 'confirm' | 'diary'; label: string; href: string; /** Lines under the label (totals, warnings). */ detail?: string[]; buttons?: ActionButton[]; /** An SVG picture to show on the card (the desktop app). */ preview?: string };
+export type AssistantAction = { kind: 'task' | 'note' | 'next_step' | 'draft' | 'opportunity' | 'contact' | 'report' | 'quote' | 'design' | 'contract' | 'confirm' | 'diary' | 'invoice'; label: string; href: string; /** Lines under the label (totals, warnings). */ detail?: string[]; buttons?: ActionButton[]; /** An SVG picture to show on the card (the desktop app). */ preview?: string };
 
 const str = { type: 'string' } as const;
 const nullable = (description: string) => ({ type: ['string', 'null'], description }) as const;
@@ -57,6 +58,7 @@ export const TOOLS: Anthropic.Tool[] = [
   ...SCHEDULE_TOOLS,
   ...CRM_EDIT_TOOLS,
   ...PREDICT_TOOLS,
+  ...FINANCE_TOOLS,
   {
     name: 'search_customers',
     description:
@@ -214,6 +216,7 @@ export async function runTool(name: string, input: Input, me: Actor, actions: As
   if (SCHEDULE_NAMES.has(name)) return runScheduleTool(name, input, me, actions);
   if (PREDICT_NAMES.has(name)) return runPredictTool(name, input);
   if (CRM_EDIT_NAMES.has(name)) return runCrmEditTool(name, input, me, actions);
+  if (FINANCE_NAMES.has(name)) return runFinanceTool(name, input, me, actions);
   const db = createAdminClient();
   switch (name) {
     case 'search_customers': {
