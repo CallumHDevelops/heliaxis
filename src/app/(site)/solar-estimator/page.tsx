@@ -9,6 +9,30 @@ import { readEstimatorSettings } from '@/lib/estimator/settings';
 import { SolarEstimatorApp } from './SolarEstimatorApp';
 import { EstimatorExtras } from './EstimatorExtras';
 import { getPublishedLogos } from '@/lib/cms';
+import { schemaReady } from '@/lib/schema-ready';
+import { getBookingSettings } from '@/lib/booking/settings-server';
+import { OFFICE_PHONE } from '@/lib/booking/book';
+import { turnstileOn } from '@/lib/booking/rate-limit';
+import type { BookingSetup } from './BookStep';
+import '@/components/booking/booking.css';
+
+/** The online booking form's settings for the estimator's last step: null when they cannot be read (the step falls back to the enquiry form). */
+async function bookingSetup(): Promise<BookingSetup | null> {
+  try {
+    const [ready, s] = await Promise.all([schemaReady(), getBookingSettings()]);
+    return {
+      enabled: ready.booking && s.enabled && s.surveyors.length > 0,
+      durations: s.durations,
+      intro: s.advanced.intro,
+      turnstileSiteKey: turnstileOn() ? process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || null : null,
+      whatsapp: (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '441633965439').replace(/\D/g, ''),
+      phone: OFFICE_PHONE,
+      year: new Date().getFullYear(),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const revalidate = 300;
 
@@ -24,10 +48,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function SolarEstimatorPage() {
-  const [settings, logos] = await Promise.all([readEstimatorSettings(), getPublishedLogos()]);
+  const [settings, logos, setup] = await Promise.all([readEstimatorSettings(), getPublishedLogos(), bookingSetup()]);
   return (
     <>
-      <SolarEstimatorApp settings={publicSettings(settings)} roofLookup={!!process.env.GOOGLE_SOLAR_API_KEY} addressPicker={!!process.env.IDEAL_POSTCODES_API_KEY} />
+      <SolarEstimatorApp settings={publicSettings(settings)} roofLookup={!!process.env.GOOGLE_SOLAR_API_KEY} addressPicker={!!process.env.IDEAL_POSTCODES_API_KEY} bookingSetup={setup} />
       <EstimatorExtras settings={settings} logos={logos} />
     </>
   );

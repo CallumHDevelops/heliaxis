@@ -23,6 +23,7 @@ import type { OffPeak } from '@/lib/estimator/energy';
 import { Result } from './ResultsV5';
 import { type RoofHit } from './RoofMap';
 import { RoofScan } from './RoofScan';
+import type { BookingSetup } from './BookStep';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
 const num = (n: number) => Math.round(n).toLocaleString('en-GB');
@@ -61,7 +62,7 @@ const Compass = ({ deg }: { deg: number }) => (
   </svg>
 );
 
-export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker = false }: { settings: EstimatorSettings; roofLookup?: boolean; addressPicker?: boolean }) {
+export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker = false, bookingSetup = null }: { settings: EstimatorSettings; roofLookup?: boolean; addressPicker?: boolean; bookingSetup?: BookingSetup | null }) {
   const [step, setStep] = useState(0);
   const [done, setDone] = useState(false);
   // Between the last question and the results: a short "building your estimate" moment.
@@ -525,7 +526,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
         {!done ? (
           card
         ) : (
-          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ offPeak, setOffPeak, standing: standing ?? settings.standingPence, setStanding, panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
+          <Result bookingSetup={bookingSetup} knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ offPeak, setOffPeak, standing: standing ?? settings.standingPence, setStanding, panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
         )}
       </div>
       )}

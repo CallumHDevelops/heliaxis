@@ -557,7 +557,45 @@ export function EstimatorSettingsForm({ initial }: { initial: EstimatorSettings 
               <span>years</span>
             </div>
           </div>
+          <div className="est-field">
+            <label htmlFor="fi-d">Largest deposit</label>
+            <div className="est-input">
+              <input id="fi-d" className="crm-input" inputMode="numeric" value={String(finance.maxDepositPct)} onChange={(e) => setFinance({ ...finance, maxDepositPct: Math.min(90, Number(e.target.value.replace(/\D/g, '')) || 0) })} />
+              <span>%</span>
+            </div>
+          </div>
         </div>
+        <p className="crm-muted" style={{ margin: '14px 0 6px' }}>
+          Other terms on offer, each at the APR your lender gives for it. Customers choose between these and the term above under &ldquo;Payments&rdquo; on each system. Enter only terms and rates your lender has confirmed.
+        </p>
+        {finance.options.map((o, i) => (
+          <div className="est-grid" key={i}>
+            <div className="est-field">
+              <label htmlFor={`fo-m${i}`}>Term</label>
+              <div className="est-input">
+                <input id={`fo-m${i}`} className="crm-input" inputMode="numeric" value={String(o.months || '')} onChange={(e) => setFinance({ ...finance, options: finance.options.map((x, j) => (j === i ? { ...x, months: Number(e.target.value.replace(/\D/g, '')) || 0 } : x)) })} />
+                <span>months</span>
+              </div>
+            </div>
+            <div className="est-field">
+              <label htmlFor={`fo-a${i}`}>APR</label>
+              <div className="est-input">
+                <input id={`fo-a${i}`} className="crm-input" inputMode="decimal" value={String(o.aprPct)} onChange={(e) => setFinance({ ...finance, options: finance.options.map((x, j) => (j === i ? { ...x, aprPct: Number(e.target.value.replace(/[^0-9.]/g, '')) || 0 } : x)) })} />
+                <span>%</span>
+              </div>
+            </div>
+            <div className="est-field" style={{ alignSelf: 'end' }}>
+              <button type="button" className="crm-btn crm-btn--ghost crm-btn--small" onClick={() => setFinance({ ...finance, options: finance.options.filter((_, j) => j !== i) })}>
+                Remove
+              </button>
+            </div>
+          </div>
+        ))}
+        {finance.options.length < 8 && (
+          <button type="button" className="crm-btn crm-btn--ghost crm-btn--small" onClick={() => setFinance({ ...finance, options: [...finance.options, { months: 60, aprPct: 0 }] })}>
+            Add a term
+          </button>
+        )}
       </section>
 
       <section className="qb-card">

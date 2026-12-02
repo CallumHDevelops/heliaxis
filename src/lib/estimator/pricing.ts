@@ -284,3 +284,20 @@ export function monthlyPayment(principal: number, aprPct: number, years: number)
   const r = Math.pow(1 + aprPct / 100, 1 / 12) - 1; // APR is the effective yearly rate
   return r === 0 ? principal / n : (principal * r) / (1 - Math.pow(1 + r, -n));
 }
+
+export type FinanceTerm = { months: number; aprPct: number; /** The term in the representative example. */ main: boolean };
+/** Every term on offer, longest first: the representative example's term and the admin's other terms (one APR per term). */
+export function financeTerms(f: { aprPct: number; termYears: number; options: { months: number; aprPct: number }[] }): FinanceTerm[] {
+  const main = { months: Math.round(f.termYears * 12), aprPct: f.aprPct, main: true };
+  return [main, ...f.options.filter((o) => o.months !== main.months).map((o) => ({ ...o, main: false }))].sort((a, b) => b.months - a.months);
+}
+
+export type FinancePlan = { deposit: number; loan: number; monthly: number; months: number; aprPct: number; totalPayable: number; interest: number };
+/** A plan: the price less the deposit, borrowed over `months` at the APR. Total payable includes the deposit, as lenders show it. */
+export function financePlan(price: number, deposit: number, months: number, aprPct: number): FinancePlan {
+  const dep = Math.min(Math.max(0, deposit), price);
+  const loan = price - dep;
+  const monthly = loan > 0 ? monthlyPayment(loan, aprPct, months / 12) : 0;
+  const repaid = monthly * Math.max(1, Math.round(months));
+  return { deposit: dep, loan, monthly, months, aprPct, totalPayable: dep + repaid, interest: Math.max(0, repaid - loan) };
+}

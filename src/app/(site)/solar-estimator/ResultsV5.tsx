@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BUSINESS_HOURS, estimate, potentialOf, roundTo, SHADE_FACTOR, type Daytime, type EstimatorSettings, type Inputs, type Shade } from '@/lib/estimator/calc';
 import { compassWord } from '@/lib/estimator/roof';
 import { buildEstimateMessage } from '@/lib/estimator/lead';
@@ -10,7 +10,8 @@ import { track } from '@/lib/estimator/analytics';
 import { pixel } from '@/lib/meta-pixel';
 import { whatsappHref } from '@/components/site/WhatsAppButton';
 import { BrandIcon } from '@/app/admin/crm/CrmUi';
-import { SurveyModal } from './SurveyModal';
+import { BookStep, JourneyBar, type BookingSetup } from './BookStep';
+import { SystemSheet, type SheetTab } from './SystemSheet';
 import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, type QuoteDone } from './QuoteParts';
 import { SchemeBadge } from './SchemeBadge';
 import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
@@ -213,10 +214,14 @@ function estimateMessage(r: Est, inputs: Inputs, address: string) {
  * our recommended one in the middle; the roof as we measured it; the working, with everything that can be changed; who we are and what
  * happens next; and one last push to book. Every figure comes from the same estimate the quote PDF uses.
  */
-export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery, inputs, settings, postcode, town, source, note, controls, onRestart }: { rates: { imp: number; exp: number }; setRates: (r: { imp: number; exp: number }) => void; roofHit: RoofHit | null; r: Est; withBattery: Est | null; inputs: Inputs; settings: EstimatorSettings; postcode: string; town: string; source: 'pvgis' | 'fallback'; note: string; controls: Controls; onRestart: () => void; knownAddress: string }) {
+export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery, inputs, settings, postcode, town, source, note, controls, onRestart, bookingSetup = null }: { bookingSetup?: BookingSetup | null; rates: { imp: number; exp: number }; setRates: (r: { imp: number; exp: number }) => void; roofHit: RoofHit | null; r: Est; withBattery: Est | null; inputs: Inputs; settings: EstimatorSettings; postcode: string; town: string; source: 'pvgis' | 'fallback'; note: string; controls: Controls; onRestart: () => void; knownAddress: string }) {
   const root = useRef<HTMLDivElement>(null);
   useReveal(root);
-  const [booking, setBooking] = useState(false);
+  // The last step, booking a consultation for one system (its key), and the side panel on one system.
+  const [bookKey, setBookKey] = useState<string | null>(null);
+  const booking = bookKey !== null;
+  const [sheet, setSheet] = useState<{ key: string; tab: SheetTab } | null>(null);
+  const closeSheet = useCallback(() => setSheet(null), []);
   const [quoteDone, setQuoteDone] = useState<QuoteDone | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
   // The roof view at the top: the 3D house when we have it, until the visitor picks another.
@@ -276,7 +281,20 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const bookSurvey = () => {
     track('est_survey_clicked');
     setExitOpen(false);
-    setBooking(true);
+    setSheet(null);
+    setBookKey(chosen);
+  };
+  /** Choose a system and go on to booking it. */
+  const bookThis = (c: SystemChoice) => {
+    choose(c);
+    track('est_survey_clicked', { battery_kwh: c.battery ? c.kwh : 0 });
+    setExitOpen(false);
+    setSheet(null);
+    setBookKey(c.key);
+  };
+  const openSheet = (c: SystemChoice, tab: SheetTab) => {
+    track('est_system_details', { battery_kwh: c.battery ? c.kwh : 0, tab });
+    setSheet({ key: c.key, tab });
   };
   const choose = (c: SystemChoice) => {
     track('est_package_changed', { battery_kwh: c.battery ? c.kwh : 0 });
@@ -318,12 +336,76 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const scaffold = settings.costs.scaffoldingOn || !home;
   const max = Math.max(...r.monthly, 1);
 
+  const art = (c: SystemChoice) =>
+    c.imageUrl ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img className="v5-sys__img" src={c.imageUrl} alt={`${c.title}: what is fitted`} loading="lazy" />
+    ) : (
+      <KitDrawing battery={c.kwh} />
+    );
+  const includedFor = (c: SystemChoice) => includedItems({ panels: c.e.panels, inverter: c.e.inverter, batteryName: c.batteryName, scaffolding: scaffold, workmanshipYears: settings.workmanshipYears, packageIncludes: settings.packages.find((p) => p.active && p.kind === (c.battery ? 'solar_battery' : 'solar'))?.includes, panelModel: settings.panelModel });
+  const DAY_WORDS: Record<string, string> = { out: 'Out most of the day', some: 'Home some of the day', home: 'Home most of the day' };
+  const assumptions = [
+    `${num(r.consumption)} kWh a year`,
+    DAY_WORDS[inputs.daytime] ?? BUSINESS_HOURS.find((h) => h.key === inputs.daytime)?.label ?? 'Your daytime use',
+    controls.offPeak ? `${controls.offPeak.pence}p overnight, ${settings.importPence}p by day` : `${settings.importPence}p a kWh to buy`,
+    `${settings.exportPence}p a kWh for exports`,
+    settings.priceRisePct > 0 ? `Prices rising ${settings.priceRisePct}% a year` : 'Electricity prices held at today’s',
+  ];
   const kit = (c: SystemChoice) => [`${c.e.panels} × ${panelLine}`, c.e.inverter, c.batteryName ?? (home && c.e.inverter ? 'Ready for a battery later' : null), scaffold ? 'Scaffolding included' : null, 'All electrical work and the grid application', 'MCS certificate and handover pack'].filter(Boolean) as string[];
+
+  const sheetChoice = sheet ? choices.find((c) => c.key === sheet.key) ?? null : null;
+  const sheetEl = sheetChoice && sheet && (
+    <SystemSheet
+      c={sheetChoice}
+      art={art(sheetChoice)}
+      tab={sheet.tab}
+      setTab={(tab) => setSheet({ key: sheetChoice.key, tab })}
+      included={includedFor(sheetChoice)}
+      scaffold={scaffold}
+      home={home}
+      settings={settings}
+      assumptions={assumptions}
+      onClose={closeSheet}
+      onBook={() => bookThis(sheetChoice)}
+      onEmail={() => { choose(sheetChoice); setSheet(null); openQuote(); }}
+      onAdjust={() => { setSheet(null); setBookKey(null); window.setTimeout(() => document.getElementById('v5-work')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }), 60); }}
+    />
+  );
+  const bookChoice = bookKey !== null ? (choices.find((c) => c.key === bookKey) ?? chosenChoice ?? choices[0]) : null;
+  if (bookChoice) {
+    return (
+      <div className="v5 v5-booking">
+        <BookStep
+          c={bookChoice}
+          art={art(bookChoice)}
+          included={includedFor(bookChoice)}
+          scaffold={scaffold}
+          settings={settings}
+          setup={bookingSetup}
+          roofHit={roofHit}
+          postcode={postcode}
+          address={knownAddress || roofHit?.address || ''}
+          type={inputs.heatpump ? 'solar_ashp' : 'solar'}
+          who={inputs.who}
+          picks={['Solar panels', ...(bookChoice.battery ? ['Battery storage'] : []), ...(inputs.heatpump ? ['Heat pump'] : []), ...(inputs.ev ? ['EV charger'] : [])]}
+          message={estimateMessage(r, inputs, roofHit?.address ?? '')}
+          onBack={() => { setBookKey(null); window.setTimeout(() => document.getElementById('v5-systems')?.scrollIntoView({ block: 'start' }), 60); }}
+          onOpen={(tab) => setSheet({ key: bookChoice.key, tab })}
+          onSent={sent}
+        />
+        {sheetEl}
+      </div>
+    );
+  }
 
   return (
     <div className="v5" ref={root}>
       {/* 1. The roof and the saving. */}
       <section className="v5-hero v5-dark" aria-labelledby="v5-save">
+        <div className="wrap v5-journeywrap">
+          <JourneyBar at={2} />
+        </div>
         <div className="wrap v5-hero__in">
           <div className={`v5-stage v5-rv${view === 'planes' ? ' planes' : ''}`}>
             {map && hasPlanes && (
@@ -603,12 +685,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                     </div>
                   )}
                   <div className="v5-sys__in">
-                    {c.imageUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img className="v5-sys__img" src={c.imageUrl} alt={`${c.title}: what is fitted`} loading="lazy" />
-                    ) : (
-                      <KitDrawing battery={c.kwh} />
-                    )}
+                    {art(c)}
                     <div className="v5-sys__body">
                       <div className="v5-sys__head">
                         <h3>{c.title}</h3>
@@ -645,8 +722,11 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                           Pays for itself in about <b>{yrs(c.e.paybackYears)} years</b>
                         </p>
                       )}
-                      <button type="button" className={`btn ${rec || shown.length === 1 ? 'btn-solar' : 'v5-line'} v5-w`} disabled={requested && on} onClick={() => { choose(c); bookSurvey(); }}>
-                        {requested && on ? 'Survey request received' : 'Enquire about this system'}
+                      <button type="button" className={`btn ${rec || shown.length === 1 ? 'btn-solar' : 'v5-line'} v5-w`} onClick={() => { choose(c); openSheet(c, 'savings'); }}>
+                        Choose this system
+                      </button>
+                      <button type="button" className="est-link v5-sml" onClick={() => openSheet(c, 'included')}>
+                        See what’s included
                       </button>
                       <button type="button" className="est-link v5-sml" onClick={() => { choose(c); openQuote(); }}>
                         Email me this quote
@@ -1108,7 +1188,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
         <p className="est-sub">We’ll email your estimate as a PDF.</p>
         <QuoteCapture buildPayload={quotePayload} onDone={setQuoteDone} onBook={bookSurvey} done={quoteDone} pixelData={{ currency: 'GBP', value: Math.round(r.cost), kwp: Number(r.kwp.toFixed(2)), battery: r.batteryKwh > 0 }} />
       </QuoteModal>
-      <SurveyModal open={booking} onClose={() => setBooking(false)} who={inputs.who} postcode={postcode} address={knownAddress} picks={['Solar panels', ...(inputs.battery ? ['Battery storage'] : []), ...(inputs.heatpump ? ['Heat pump'] : []), ...(inputs.ev ? ['EV charger'] : [])]} message={estimateMessage(r, inputs, roofHit?.address ?? '')} onSent={sent} />
+      {sheetEl}
     </div>
   );
 }

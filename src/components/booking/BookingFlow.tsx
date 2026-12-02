@@ -74,6 +74,8 @@ export type BookingFlowProps = {
   /** The office number for calls. */
   phone: string;
   year: number;
+  /** Sent with the booking for the team (not shown to the customer): what they chose in the solar estimator. */
+  attachNote?: string;
 };
 
 /** How the customer wants to speak to us. In person is the existing survey booking; phone and video are callback requests. */
@@ -130,6 +132,14 @@ async function post(url: string, body: unknown): Promise<{ ok: boolean; status: 
   } catch {
     return { ok: false, status: 0, data: { error: 'We couldn’t connect. Check your signal and try again.' } };
   }
+}
+
+/** Their own note, then what the estimator attached, within the 1,000 characters the server keeps. */
+function withAttached(own: string, attached?: string): string {
+  const mine = own.trim();
+  const att = (attached ?? '').trim();
+  if (!att) return mine;
+  return mine ? `${mine.slice(0, Math.max(0, 996 - att.length))}\n\n${att}`.slice(0, 1000) : att.slice(0, 1000);
 }
 
 export function BookingFlow(p: BookingFlowProps) {
@@ -308,7 +318,7 @@ export function BookingFlow(p: BookingFlowProps) {
       town: d.town,
       postcode: d.postcode,
       whatsappOptIn: d.optIn,
-      notes: d.notes,
+      notes: withAttached(d.notes, p.attachNote),
       company_website: d.company_website,
       elapsedMs: Date.now() - loadedAt.current,
     });
@@ -361,7 +371,7 @@ export function BookingFlow(p: BookingFlowProps) {
     if (cb.phone.replace(/\D/g, '').length < 10) return setError('Please check your phone number.');
     setError('');
     setBusy(true);
-    const r = await post('/api/book/callback', { ...cb, postcode, type: type ?? 'solar', company_website: d.company_website });
+    const r = await post('/api/book/callback', { ...cb, postcode, type: type ?? 'solar', notes: withAttached('', p.attachNote), company_website: d.company_website });
     setBusy(false);
     if (r.ok && r.data.ok) return go('callbackDone');
     setError(r.data.error || 'Something went wrong. Please call us instead.');
@@ -377,7 +387,7 @@ export function BookingFlow(p: BookingFlowProps) {
     if (postcode.replace(/\s/g, '').length < 5) return setError('Please enter your postcode.');
     setError('');
     setBusy(true);
-    const r = await post('/api/book/callback', { ...cb, postcode, type, mode, when, reason: p.initialReason ?? undefined, company_website: d.company_website });
+    const r = await post('/api/book/callback', { ...cb, postcode, type, mode, when, reason: p.initialReason ?? undefined, notes: withAttached('', p.attachNote), company_website: d.company_website });
     setBusy(false);
     if (r.ok && r.data.ok) {
       setRequested(mode);

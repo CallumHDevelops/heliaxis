@@ -65,7 +65,18 @@ export type Reviews = { on: boolean; source: string; rating: number; count: numb
  * shown once under the systems. Off, and hidden, until it is ticked on with the wording; the logo only shows once the official file is added.
  */
 export type Scheme = { on: boolean; name: string; wording: string; logoUrl: string; link: string };
-export type Finance = { askOn: boolean; figuresOn: boolean; aprPct: number; termYears: number; /** The official Warm Homes Loan page to link to (left empty until confirmed). */ link: string };
+export type Finance = { askOn: boolean; figuresOn: boolean; aprPct: number; termYears: number; /** The official Warm Homes Loan page to link to (left empty until confirmed). */ link: string; /** Other terms on offer, each at its own APR (the term above is the representative example). */ options: FinanceOption[]; /** The most of the price that can be paid as a deposit, per cent (0: no deposit choice). */ maxDepositPct: number };
+export type FinanceOption = { months: number; aprPct: number };
+
+/** The extra finance terms: whole months from 6 to 300 and an APR from 0 to 100, each term once, longest first, at most eight. */
+export function cleanFinanceOptions(v: unknown): FinanceOption[] {
+  const seen = new Set<number>();
+  return (Array.isArray(v) ? v : [])
+    .map((o) => ({ months: Math.round(Number((o as FinanceOption)?.months)), aprPct: Number((o as FinanceOption)?.aprPct) }))
+    .filter((o) => o.months >= 6 && o.months <= 300 && Number.isFinite(o.aprPct) && o.aprPct >= 0 && o.aprPct <= 100 && !seen.has(o.months) && !!seen.add(o.months))
+    .sort((a, b) => b.months - a.months)
+    .slice(0, 8);
+}
 
 export type EstimatorSettings = {
   /** The packages on sale and their prices (homes). Empty: the formula below is used. */
@@ -183,7 +194,7 @@ export const DEFAULT_SETTINGS: EstimatorSettings = {
   // PLACEHOLDER: the price-rise line is a forecast until Ofgem announces (due 25 Nov 2026); Callum replaces it with Ofgem's figure.
   notices: { vatLine: '0% VAT on home solar and batteries ends 31 March 2027.', vatExpires: '2027-03-31', priceRiseLine: 'Energy bills are forecast to rise by about 26% in January 2027 (Cornwall Insight).', priceRiseExpires: '2026-11-25' },
   award: { on: false, title: '', wording: '', link: '', imageUrl: '' },
-  finance: { askOn: false, figuresOn: false, aprPct: 0, termYears: 10, link: '' },
+  finance: { askOn: false, figuresOn: false, aprPct: 0, termYears: 10, link: '', options: [], maxDepositPct: 50 },
   panelModel: '',
   solarImageUrl: '',
   // NAPIT and MCS numbers as on Heliaxis's own documents (src/lib/subcontractors/agreement.ts); the rest stay hidden until filled in.
@@ -348,7 +359,7 @@ export function cleanSettings(v: unknown): EstimatorSettings {
     accreditations: cleanAccreditations(o.accreditations),
     reviews: cleanReviews(o.reviews),
     scheme: cleanScheme(o.scheme),
-    finance: { askOn: bool(fi.askOn, false), figuresOn: bool(fi.figuresOn, false) && Number(fi.aprPct) > 0, aprPct: Math.min(100, Math.max(0, Number(fi.aprPct) || 0)), termYears: Math.min(25, Math.max(1, Math.round(Number(fi.termYears) || 10))), link: /^https:\/\//.test(txt(fi.link, 300)) ? txt(fi.link, 300) : '' },
+    finance: { askOn: bool(fi.askOn, false), figuresOn: bool(fi.figuresOn, false) && Number(fi.aprPct) > 0, aprPct: Math.min(100, Math.max(0, Number(fi.aprPct) || 0)), termYears: Math.min(25, Math.max(1, Math.round(Number(fi.termYears) || 10))), link: /^https:\/\//.test(txt(fi.link, 300)) ? txt(fi.link, 300) : '', options: cleanFinanceOptions(fi.options), maxDepositPct: Math.min(90, Math.max(0, Math.round(Number(fi.maxDepositPct ?? 50)) || 0)) },
   };
 }
 
