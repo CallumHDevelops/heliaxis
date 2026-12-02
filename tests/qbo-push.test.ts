@@ -151,7 +151,26 @@ describe('pushInvoice', () => {
     const r = await P.pushInvoice(INV, ADMIN, deps);
     expect(r).toMatchObject({ status: 'error', http: 502, intuitTid: 'tid-err' });
     expect((r as { message: string }).message).toContain('Business Validation Error');
-    expect(rows[0].status).toBe('draft');
+    expect(rows[0]).toMatchObject({ status: 'draft', push_request_id: null, qbo_invoice_id: null });
+  });
+
+  it('only a definite refusal frees the draft: after a timeout or a 5xx the requestid is kept for the retry', async () => {
+    for (const error of [new Error('The operation was aborted due to timeout'), new FakeQboApiError('Service Unavailable', 503, 'tid-5'), new FakeQboApiError('Too Many Requests', 429, null)]) {
+      qb = fakeQbo();
+      qb.state.failNext = { path: /^invoice$/, error };
+      const { rows, deps } = setup();
+      expect((await P.pushInvoice(INV, ADMIN, deps)).status).toBe('error');
+      expect(rows[0]).toMatchObject({ status: 'draft', push_request_id: pushRequestId(INV, 1) });
+    }
+  });
+
+  it('definitelyRejected: 4xx except 408 and 429; never a timeout or a 5xx', () => {
+    expect(P.definitelyRejected(new FakeQboApiError('x', 400, null))).toBe(true);
+    expect(P.definitelyRejected(new FakeQboApiError('x', 401, null))).toBe(true);
+    expect(P.definitelyRejected(new FakeQboApiError('x', 408, null))).toBe(false);
+    expect(P.definitelyRejected(new FakeQboApiError('x', 429, null))).toBe(false);
+    expect(P.definitelyRejected(new FakeQboApiError('x', 500, null))).toBe(false);
+    expect(P.definitelyRejected(new Error('timeout'))).toBe(false);
   });
 
   it('a credit note goes as a CreditMemo, once the invoice it corrects is in QuickBooks', async () => {
@@ -225,6 +244,46 @@ describe('sendInvoice', () => {
     qb.state.failNext = { path: /\/send$/, error: new FakeQboApiError('Stale Object Error', 400, 'tid-s', '5010') };
     const r = await P.sendInvoice(INV, ADMIN, {}, deps);
     expect(r).toMatchObject({ status: 'conflict', qbo: { sync_token: '0' } });
+    expect(rows[0]).toMatchObject({ status: 'pushed', sent_at: null });
+  });
+
+  it('already emailed in QuickBooks: refused unless the admin confirms a second email', async () => {
+    const { rows, deps } = await pushed();
+    const doc = qb.state.docs.get(`Invoice:${rows[0].qbo_invoice_id}`)!;
+    doc.EmailStatus = 'EmailSent';
+    doc.BillEmail = { Address: 'henry@example.com' };
+    const r = await P.sendInvoice(INV, ADMIN, {}, deps);
+    expect(r).toMatchObject({ status: 'refused', http: 409, code: 'already_emailed' });
+    expect((r as { message: string }).message).toContain('henry@example.com');
+    expect(qb.state.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    expect(rows[0]).toMatchObject({ status: 'pushed', sent_at: null });
+    expect(await P.sendInvoice(INV, ADMIN, { confirmResend: true }, deps)).toMatchObject({ status: 'sent' });
+  });
+
+  it('a send that times out keeps the claim; the next Send finds it emailed and sends nothing', async () => {
+    const { rows, deps } = await pushed();
+    const doc = qb.state.docs.get(`Invoice:${rows[0].qbo_invoice_id}`)!;
+    // QuickBooks emailed it, but the answer never arrived.
+    qb.state.failNext = { path: /\/send$/, error: new Error('The operation was aborted due to timeout') };
+    const r1 = await P.sendInvoice(INV, ADMIN, {}, deps);
+    doc.EmailStatus = 'EmailSent';
+    expect(r1).toMatchObject({ status: 'error', http: 502 });
+    expect((r1 as { message: string }).message).toMatch(/may already have emailed it/);
+    expect(rows[0]).toMatchObject({ status: 'pushed', sent_at: '2027-01-21T10:00:00.000Z' });
+    expect(logged.at(-1)).toMatchObject({ entity: 'Invoice.send', status: 'error' });
+
+    // A click straight away: still held.
+    expect(await P.sendInvoice(INV, ADMIN, {}, deps)).toMatchObject({ status: 'refused', code: 'sending' });
+    // Once the claim is stale: QuickBooks is read first, and it says emailed, so nothing is sent.
+    const later = { ...deps, now: () => new Date('2027-01-21T10:06:00Z') };
+    expect(await P.sendInvoice(INV, ADMIN, {}, later)).toMatchObject({ status: 'refused', code: 'already_emailed' });
+    expect(qb.state.calls.filter((c) => c.path.endsWith('/send'))).toHaveLength(1);
+  });
+
+  it('a send QuickBooks refused outright lets the claim go', async () => {
+    const { rows, deps } = await pushed();
+    qb.state.failNext = { path: /\/send$/, error: new FakeQboApiError('Invalid email', 400, 'tid-b', '6000') };
+    expect(await P.sendInvoice(INV, ADMIN, {}, deps)).toMatchObject({ status: 'error', http: 502, intuitTid: 'tid-b' });
     expect(rows[0]).toMatchObject({ status: 'pushed', sent_at: null });
   });
 

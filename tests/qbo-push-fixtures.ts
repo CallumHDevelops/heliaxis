@@ -28,7 +28,7 @@ export function fakeQbo() {
     /** Extra VAT QuickBooks adds (in pence) to the next invoice, to simulate a rounding difference. */
     taxSkewPence: 0,
     /** Throw this on the next matching call. */
-    failNext: null as null | { path: RegExp; error: FakeQboApiError },
+    failNext: null as null | { path: RegExp; error: Error },
     taxRates: { '1': 20, '2': 5, '3': 0 } as Record<string, number>,
   };
 
@@ -125,6 +125,10 @@ export function memInvoiceStore(rows: InvoiceRow[], quotes: Record<string, strin
     setRequestId: async (id, rid) => {
       const r = rows.find((x) => x.id === id);
       if (r && r.status === 'draft') r.push_request_id = rid;
+    },
+    clearRequestId: async (id, rid) => {
+      const r = rows.find((x) => x.id === id);
+      if (r && r.status === 'draft' && !r.qbo_invoice_id && r.push_request_id === rid) r.push_request_id = null;
     },
     markPushed: async (id, patch) => {
       const r = rows.find((x) => x.id === id);

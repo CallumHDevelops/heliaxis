@@ -44,6 +44,11 @@ export type InvoiceStore = {
   quoteNumber(quoteId: string): Promise<string | null>;
   /** Records the requestid about to be used, while the invoice is still a draft. */
   setRequestId(id: string, requestId: string): Promise<void>;
+  /**
+   * Clears that requestid after QuickBooks definitely refused the create (nothing was made), so the draft can be edited or
+   * deleted again. Only while the row is still a draft, not in QuickBooks, and still holds this same requestid.
+   */
+  clearRequestId(id: string, requestId: string): Promise<void>;
   /** draft → pushed. False if it was no longer a draft. */
   markPushed(id: string, patch: PushedPatch): Promise<boolean>;
   /**
@@ -90,6 +95,15 @@ export function dbInvoiceStore(): InvoiceStore {
     async setRequestId(id, requestId) {
       await db.from('crm_invoices').update({ push_request_id: requestId, updated_at: now() }).eq('id', id).eq('status', 'draft');
     },
+    async clearRequestId(id, requestId) {
+      await db
+        .from('crm_invoices')
+        .update({ push_request_id: null, updated_at: now() })
+        .eq('id', id)
+        .eq('status', 'draft')
+        .is('qbo_invoice_id', null)
+        .eq('push_request_id', requestId);
+    },
     async markPushed(id, patch) {
       const { data, error } = await db.from('crm_invoices').update({ ...patch, status: 'pushed', updated_at: now() }).eq('id', id).eq('status', 'draft').select('id');
       if (error) throw new Error('The invoice is in QuickBooks but HAP could not save that. Push again: it will not make a second invoice.');
@@ -125,6 +139,16 @@ export function totalsMismatch(hap: { gross_pence: number; vat_pence: number }, 
 
 /** QuickBooks' "stale object" error: the record changed since our SyncToken. */
 export const isStaleSyncToken = (e: unknown) => e instanceof QboApiError && (e.qboCode === '5010' || /stale object/i.test(e.message));
+
+/**
+ * True when QuickBooks (or HAP before calling it) definitely did not act on the request: not connected, or a 4xx answer
+ * other than 408 (timeout) and 429 (rate limit). A timeout, a dropped connection, a 5xx or a crash may have been acted on, so
+ * they are never treated as "nothing happened".
+ */
+export function definitelyRejected(e: unknown): boolean {
+  if (e instanceof NotConnectedError) return true;
+  return e instanceof QboApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+}
 
 /** Why an invoice cannot be pushed, before anything is sent anywhere. Null: it can. */
 export function pushRefusal(inv: InvoiceRow): { http: number; code: string; message: string } | null {
@@ -243,6 +267,9 @@ export async function pushInvoice(invoiceId: string, actorId: string, deps: Push
     const r = await qboFetch<Record<string, QboDoc | undefined>>({ method: 'POST', path, body: payload, entity: doc.entity, localId: inv.id, requestId, actor: actorId, fetchFn: cap.fetchFn });
     created = r[doc.entity];
   } catch (e) {
+    // QuickBooks refused it outright (e.g. a validation error), so nothing was created: let the draft go back to being
+    // editable. After anything ambiguous the requestid stays, so the retry reuses it and cannot make a second invoice.
+    if (definitelyRejected(e)) await invoices.clearRequestId(inv.id, requestId);
     return qboError(e, doc.entity === 'Invoice' ? 'invoice' : 'credit note');
   }
   if (!created?.Id) return { status: 'error', http: 502, message: 'QuickBooks did not return the new invoice. Push again: it will not make a second one.', intuitTid: cap.seen.tid };
@@ -308,6 +335,8 @@ export type SendOptions = {
   confirmMismatch?: boolean;
   /** The admin has seen that the invoice changed in QuickBooks since the push and wants to send it as it now is. */
   confirmChanged?: boolean;
+  /** The admin has seen that QuickBooks already shows the invoice as emailed and wants to email it again. */
+  confirmResend?: boolean;
 };
 
 /**
@@ -354,6 +383,12 @@ export async function sendInvoice(invoiceId: string, actorId: string, opts: Send
     return qboError(e, 'request');
   }
   if (!current?.Id) return { status: 'error', http: 502, message: 'QuickBooks did not return the invoice.', intuitTid: null };
+  // Already emailed (an earlier send that timed out but went through, or someone sent it from QuickBooks): one Send click
+  // must not email the customer twice, so a second email needs its own confirmation.
+  if (current.EmailStatus === 'EmailSent' && !opts.confirmResend) {
+    const where = current.BillEmail?.Address ? ` to ${current.BillEmail.Address}` : '';
+    return { status: 'refused', http: 409, code: 'already_emailed', message: `QuickBooks shows this invoice has already been emailed${where}. Nothing was sent. Check it in QuickBooks; confirm only if it should be emailed again.` };
+  }
   if (inv.qbo_sync_token && current.SyncToken !== inv.qbo_sync_token && !opts.confirmChanged) {
     return conflictFrom(current, 'This invoice has been changed in QuickBooks since it was pushed. Check it there, then confirm to send it as it now is.');
   }
@@ -367,6 +402,17 @@ export async function sendInvoice(invoiceId: string, actorId: string, opts: Send
     const r = await qboFetch<Record<string, QboDoc | undefined>>({ method: 'POST', path: `${path}/${inv.qbo_invoice_id}/send`, query: { sendTo: to }, entity, localId: inv.id, actor: actorId, fetchFn: cap.fetchFn });
     sent = r[entity];
   } catch (e) {
+    if (!definitelyRejected(e)) {
+      // A timeout, a dropped connection or a 5xx: QuickBooks may already have emailed it. Keep the claim, so nothing is sent
+      // again until it goes stale, and then the next Send reads EmailStatus from QuickBooks before doing anything.
+      await logSync({ direction: 'push', entity: `${entity}.send`, localId: inv.id, qboId: inv.qbo_invoice_id, intuitTid: e instanceof QboApiError ? e.intuitTid : cap.seen.tid, callClass: 'Core', status: 'error', error: 'send did not finish; outcome unknown', actor: actorId });
+      return {
+        status: 'error',
+        http: 502,
+        message: `The send did not finish, and QuickBooks may already have emailed it. Check the invoice in QuickBooks. HAP will check again before any new send, in ${SEND_CLAIM_MS / 60_000} minutes.`,
+        intuitTid: e instanceof QboApiError ? e.intuitTid : null,
+      };
+    }
     await invoices.releaseSend(inv.id);
     if (isStaleSyncToken(e)) {
       const again = await qboFetch<Record<string, QboDoc | undefined>>({ path: `${path}/${inv.qbo_invoice_id}`, entity, localId: inv.id, actor: actorId, fetchFn: deps.fetchFn }).catch(() => null);

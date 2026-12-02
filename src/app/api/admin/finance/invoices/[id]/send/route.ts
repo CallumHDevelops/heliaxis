@@ -10,8 +10,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * POST /api/admin/finance/invoices/<id>/send : the explicit Send click. Admins only (403 otherwise). Emails a pushed invoice to
- * the customer's stored email through QuickBooks. Body (optional): { confirmMismatch?: true, confirmChanged?: true } after
- * the admin has seen a totals mismatch or a change made in QuickBooks since the push (a 409 with a code says which).
+ * the customer's stored email through QuickBooks. Body (optional): { confirmMismatch?: true, confirmChanged?: true,
+ * confirmResend?: true } after the admin has seen a totals mismatch, a change made in QuickBooks since the push, or that
+ * QuickBooks already shows it as emailed (a 409 with a code says which).
  */
 export async function POST(req: Request, { params }: Ctx) {
   const s = await requireAdmin();
@@ -19,7 +20,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ error: 'Invoice not found.' }, { status: 404 });
   const b = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-  const r = await sendInvoice(id, s.user.id, { confirmMismatch: b.confirmMismatch === true, confirmChanged: b.confirmChanged === true }).catch(() => null);
+  const r = await sendInvoice(id, s.user.id, { confirmMismatch: b.confirmMismatch === true, confirmChanged: b.confirmChanged === true, confirmResend: b.confirmResend === true }).catch(() => null);
   if (!r) return NextResponse.json({ error: 'The invoice could not be sent. Try again in a minute.' }, { status: 500 });
   switch (r.status) {
     case 'sent':

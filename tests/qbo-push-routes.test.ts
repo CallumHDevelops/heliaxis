@@ -71,9 +71,11 @@ describe('push, send and customer-match routes', () => {
     admin = { user: { id: 'admin-1' } };
     sendInvoice.mockResolvedValue({ status: 'sent', to: 'a@b.c', sent_at: 'x' });
     await send.POST(post({ confirmMismatch: 'yes' }), ctx());
-    expect(sendInvoice).toHaveBeenLastCalledWith(ID, 'admin-1', { confirmMismatch: false, confirmChanged: false });
-    await send.POST(post({ confirmMismatch: true, confirmChanged: true }), ctx());
-    expect(sendInvoice).toHaveBeenLastCalledWith(ID, 'admin-1', { confirmMismatch: true, confirmChanged: true });
+    expect(sendInvoice).toHaveBeenLastCalledWith(ID, 'admin-1', { confirmMismatch: false, confirmChanged: false, confirmResend: false });
+    await send.POST(post({ confirmMismatch: true, confirmChanged: true, confirmResend: 1 }), ctx());
+    expect(sendInvoice).toHaveBeenLastCalledWith(ID, 'admin-1', { confirmMismatch: true, confirmChanged: true, confirmResend: false });
+    await send.POST(post({ confirmResend: true }), ctx());
+    expect(sendInvoice).toHaveBeenLastCalledWith(ID, 'admin-1', { confirmMismatch: false, confirmChanged: false, confirmResend: true });
   });
 
   it('customer-match: validates the choice', async () => {
