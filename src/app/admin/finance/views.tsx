@@ -253,7 +253,7 @@ export function Customers({ m, q }: P) {
   );
 }
 
-export function Suppliers({ m }: P) {
+export function Suppliers({ m, hapLinks = {} }: P & { hapLinks?: Record<string, string> }) {
   const s = m.suppliers;
   if (!m.hasData) return <><Fresh m={m} /><Unavailable what="Money we owe" needs="Needs bills in QuickBooks. Connect QuickBooks, then press Refresh." /></>;
   const weekBySupplier = new Map<string, number>();
@@ -274,7 +274,7 @@ export function Suppliers({ m }: P) {
         <table className="fn-table is-cards"><thead><tr><th>Supplier</th><th>Balance</th><th>Not due</th><th>Due this week</th><th>1–30</th><th>31–60</th><th>60+</th></tr></thead><tbody>
           {s.parties.map((p) => (
             <tr key={p.party_id}>
-              <td data-label="Supplier"><a className="fn-link" href={qboLink('Vendor', p.party_id, env())} target="_blank" rel="noreferrer">{p.party_name}</a></td>
+              <td data-label="Supplier">{hapLinks[p.party_id] ? <Link className="fn-link" href={hapLinks[p.party_id]}>{p.party_name}</Link> : <a className="fn-link" href={qboLink('Vendor', p.party_id, env())} target="_blank" rel="noreferrer">{p.party_name}</a>}</td>
               <td data-label="Balance" className="fn-num"><b>{gbp2(p.total)}</b></td>
               <td data-label="Not due" className="fn-num">{gbp2(p.buckets.current)}</td>
               <td data-label="Due this week" className="fn-num">{weekBySupplier.get(p.party_id) ? gbp2(weekBySupplier.get(p.party_id)) : '–'}</td>

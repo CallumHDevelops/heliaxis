@@ -341,6 +341,7 @@ function SuppliersPanel() {
               <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> Show archived ({nArchived})
             </label>
           )}
+          <Link className="crm-btn crm-btn--ghost" href="/admin/projects/orders/suppliers">Supplier accounts</Link>
           <button type="button" className="crm-btn crm-btn--solar" onClick={() => setEditing('new')}>
             + Add a supplier
           </button>
@@ -374,6 +375,7 @@ function SuppliersPanel() {
                 {s.orders ? `${s.orders} order${s.orders === 1 ? '' : 's'}` : 'No orders'}
               </span>
               <span className="po-sup__acts">
+                <Link className="crm-link" href={`/admin/projects/orders/suppliers/supplier-${s.id}`}>Account</Link>
                 <button type="button" className="crm-link" onClick={() => setEditing(s)}>
                   Edit
                 </button>
