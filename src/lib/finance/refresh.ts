@@ -5,14 +5,20 @@ import { loadSettings } from './settings';
 import { refreshReports } from '@/lib/qbo/snapshots';
 import { syncQuickBooks } from '@/lib/qbo/sync';
 import { logSync } from '@/lib/qbo/store';
+import { applyQboToInvoices } from '@/lib/qbo/payments-apply';
 
-/** Sync, then re-read the reports. Used by the nightly cron and the Refresh button. */
+/** Sync, then re-read the reports, then apply QuickBooks' invoice balances and payments to HAP's invoices. Used by the nightly cron and the Refresh button. */
 export async function refreshAll(actor: string | null, force?: 'full') {
   const settings = await loadSettings();
   const today = londonDay(Date.now());
   const sync = await syncQuickBooks({ force });
   const reports = await refreshReports({ today, fyStart: fyStart(today, settings.fy_start_month), actor });
-  return { sync, reports };
+  // A failure here (e.g. invoices.sql not run yet) must not undo the sync and reports above.
+  const payments = await applyQboToInvoices().catch(async (e: unknown) => {
+    await logSync({ direction: 'pull', entity: 'payments-apply', callClass: 'Auth', status: 'error', error: e instanceof Error ? e.message : 'failed', actor });
+    return null;
+  });
+  return { sync, reports, payments };
 }
 
 /** One manual refresh per person every 5 minutes. Returns the seconds to wait, or 0 if allowed (and records this one). */
