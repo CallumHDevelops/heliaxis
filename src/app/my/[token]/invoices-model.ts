@@ -1,11 +1,16 @@
 /**
  * The customer portal's "Invoices" section (brief: "Customer invoices in the portal"): what the customer sees for one
- * project, worked out from HAP's own synced tables (crm_invoices, crm_documents, crm_payments), never from QuickBooks live.
+ * project, worked out from HAP's own synced tables (crm_invoices, crm_documents, qbo_docs), never from QuickBooks live.
  * PURE: no database, no clock (today is passed in). Safe for the browser. Money is integer pence.
  *
  *  - Only invoices that are in QuickBooks are listed (never a draft). A voided one leaves the list and stays in the history
  *    with a note. A credit note is its own row.
  *  - Amount is QuickBooks' total read back at the push; paid is QuickBooks' (total − balance, from the payments sync).
+ *  - The summary uses the same figures as the rows, so the two never disagree. QuickBooks' balance also falls when a credit
+ *    note is applied, so the credit applied (the credit note's total less the credit QuickBooks still holds on it) is taken
+ *    off paid: "Paid to date" is money received, and the credit is counted once, as a credit. A credit note whose remaining
+ *    credit is not known is treated as applied, so paid is never overstated.
+ *  - A receipt is shown only while the invoice is Paid.
  *  - Badge: Paid, Part paid, Overdue (due date passed with money still owed), else Due. A credit note shows "Credit note".
  *  - The PDF is the invoice's current official document (crm_invoices.document_id), only while it is visible and not
  *    archived. An earlier version that was replaced is in the history, not the list.
@@ -33,7 +38,8 @@ export type PortalInvoiceRow = {
 };
 
 export type PortalDocLite = { id: string; generated_key: string | null; visible: boolean; archived_at: string | null; version: number | null; created_at: string };
-export type PortalPaymentLite = { invoice_id: string | null; amount_pence: number };
+/** Credit QuickBooks still holds on each credit note (its Balance), by HAP credit note id. Missing: not known. */
+export type CreditRemaining = Record<string, number>;
 
 export type Badge = 'Due' | 'Overdue' | 'Part paid' | 'Paid' | 'Credit note';
 
@@ -68,7 +74,7 @@ export type PortalInvoicesView = {
     contract_pence: number | null;
     /** Invoices less credit notes, in QuickBooks. */
     invoiced_pence: number;
-    /** Payments received against these invoices (crm_payments linked to them). */
+    /** Money received against these invoices: QuickBooks' paid on each (as on the rows), less credit notes applied to them. */
     paid_pence: number;
     /** Contract value less credit notes less paid; with no contract value, invoiced less paid. Never below zero. */
     balance_pence: number;
@@ -87,7 +93,7 @@ export function badgeFor(r: Pick<PortalInvoiceRow, 'kind' | 'status' | 'due_date
   return 'Due';
 }
 
-export function portalInvoiceView(input: { rows: PortalInvoiceRow[]; docs: PortalDocLite[]; payments: PortalPaymentLite[]; contract_pence: number | null; today: string }): PortalInvoicesView {
+export function portalInvoiceView(input: { rows: PortalInvoiceRow[]; docs: PortalDocLite[]; creditRemaining?: CreditRemaining; contract_pence: number | null; today: string }): PortalInvoicesView {
   const inQbo = input.rows.filter((r) => r.status !== 'draft' && !!r.qbo_invoice_id);
   const live = inQbo.filter((r) => r.status !== 'void');
   const numberOf = new Map(inQbo.map((r) => [r.id, r.qbo_doc_number ?? '']));
@@ -104,7 +110,9 @@ export function portalInvoiceView(input: { rows: PortalInvoiceRow[]; docs: Porta
       const paid = credit ? 0 : Math.max(0, r.paid_pence);
       const own = r.document_id ? byId.get(r.document_id) : undefined;
       const doc = shown(own) ? own : currentByKey(`${INVOICE_KEY}${r.id}`);
-      const receipt = credit ? undefined : currentByKey(`${RECEIPT_KEY}${r.id}`);
+      const badge = badgeFor({ ...r, amount_pence: amount, paid_pence: paid }, input.today);
+      // A receipt says "paid in full": shown only while the invoice is paid.
+      const receipt = badge === 'Paid' ? currentByKey(`${RECEIPT_KEY}${r.id}`) : undefined;
       return {
         id: r.id,
         label: labelOf(r, number),
@@ -116,7 +124,7 @@ export function portalInvoiceView(input: { rows: PortalInvoiceRow[]; docs: Porta
         amount_pence: amount,
         paid_pence: paid,
         balance_pence: credit ? 0 : Math.max(0, amount - paid),
-        badge: badgeFor({ ...r, amount_pence: amount, paid_pence: paid }, input.today),
+        badge,
         paidAt: credit ? null : r.paid_at,
         docId: doc?.id ?? null,
         receiptId: receipt?.id ?? null,
@@ -140,10 +148,15 @@ export function portalInvoiceView(input: { rows: PortalInvoiceRow[]; docs: Porta
   }
   history.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 
-  const liveIds = new Set(live.filter((r) => r.kind !== 'credit_note').map((r) => r.id));
-  const charged = live.filter((r) => r.kind !== 'credit_note').reduce((a, r) => a + amountOf(r), 0);
-  const credited = live.filter((r) => r.kind === 'credit_note').reduce((a, r) => a + amountOf(r), 0);
-  const paid = input.payments.filter((p) => p.invoice_id && liveIds.has(p.invoice_id)).reduce((a, p) => a + (Number(p.amount_pence) || 0), 0);
+  const invoiceRows = invoices.filter((i) => !i.credit);
+  const charged = invoiceRows.reduce((a, i) => a + i.amount_pence, 0);
+  const credits = invoices.filter((i) => i.credit);
+  const credited = credits.reduce((a, i) => a + i.amount_pence, 0);
+  // The same paid figures as the rows (each capped at its invoice's amount).
+  const paidOnRows = invoiceRows.reduce((a, i) => a + Math.min(i.paid_pence, i.amount_pence), 0);
+  const remaining = input.creditRemaining ?? {};
+  const applied = credits.reduce((a, c) => a + Math.max(0, c.amount_pence - Math.min(c.amount_pence, Math.max(0, remaining[c.id] ?? 0))), 0);
+  const paid = Math.max(0, paidOnRows - applied);
   const invoiced = charged - credited;
   const contract = input.contract_pence && input.contract_pence > 0 ? input.contract_pence : null;
   const balance = Math.max(0, contract != null ? contract - credited - paid : invoiced - paid);
