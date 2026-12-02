@@ -128,7 +128,7 @@ export type MapPlane = {
   plane?: { a: number; b: number; c: number };
 };
 /** Something on the roof that panels are kept clear of. */
-export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree'; outline: LL[]; areaM2: number; heightM: number; /** Found or confirmed by the AI check of the picture. */ ai?: 'found' | 'confirmed' };
+export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree' | 'raised'; outline: LL[]; areaM2: number; heightM: number; /** Found or confirmed by the AI check of the picture. */ ai?: 'found' | 'confirmed' };
 export type MapData = {
   centre: LL;
   panels: MapPanel[];

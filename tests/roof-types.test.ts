@@ -222,3 +222,23 @@ describe('the AI check of the picture', () => {
     }
   });
 });
+
+describe('a higher part of the roof the planes missed', () => {
+  it('is kept clear but called a higher part of the roof, not a tall chimney or a ragged dormer', async () => {
+    // A gable roof with a block 3.5 m proud of the south slope (a taller wing the plane finding cannot take as a plane).
+    const on = (x: number, y: number) => Math.abs(x) <= 5 && Math.abs(y) <= 3.5;
+    const block = (x: number, y: number) => x >= 2.6 && x <= 3.8 && y >= -2.6 && y <= -1.4;
+    const roof = (x: number, y: number) => 5 + (3.5 - Math.abs(y)) * t35 + (block(x, y) ? 3.5 : 0);
+    house('raised', on, roof);
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const out = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
+    if (!out.ok) throw new Error(out.why);
+    const kinds = out.roof.objects.map((o) => o.kind);
+    expect(kinds).toContain('raised');
+    expect(kinds).not.toContain('chimney');
+    for (const p of out.roof.panels) {
+      const q = local(p);
+      expect(block(q.x, q.y)).toBe(false);
+    }
+  });
+});

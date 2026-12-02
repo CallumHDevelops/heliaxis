@@ -420,9 +420,19 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           topH = base + 0.1;
         } else {
           const dormer = o.kind === 'dormer';
+          // A higher part of the roof is not a box on it: keep its label, draw nothing.
+          if (o.kind === 'raised' || o.kind === 'tree') {
+            const tag = document.createElement('span');
+            tag.className = 'h3d-tag';
+            tag.textContent = OBJECT_NAMES[o.kind] ?? o.kind;
+            el.appendChild(tag);
+            tags.push({ el: tag, at: V(c.x, c.y, base + 0.5) });
+            continue;
+          }
           const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
           // A dormer's flat top clears the slope behind it (it meets the roof at the back); a chimney stands its measured height.
-          const top = dormer ? Math.max(base + o.heightM, Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.max(0.3, o.heightM);
+          // A chimney stands at most 1.8 m above the roof round it in the drawing (taller readings are usually the roof behind it).
+          const top = dormer ? Math.max(base + Math.min(o.heightM, 2.4), Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.min(1.8, Math.max(0.3, o.heightM));
           const tall = top - base;
           const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, q.y)));
           const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false });

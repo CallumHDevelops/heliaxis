@@ -8,7 +8,7 @@ import { cellXY, type Face, type Grid } from './planes';
 import { outlineOf, type Pt } from './outline';
 
 /** What can sit on a roof. The height map finds chimneys, vents and dormers; the picture skylights and old panels; the AI check can add aerials and overhanging trees. */
-export type RoofObjectKind = 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree';
+export type RoofObjectKind = 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree' | 'raised';
 export type RoofObject = {
   kind: RoofObjectKind;
   /** Outline from above, metres east and north of the grid centre. */
@@ -183,7 +183,11 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     const h = Math.max(...comp.map((k) => rise[k]));
     // Planes of their own inside the group mean a dormer or a part of the house built up higher, not a chimney.
     const ownFaces = new Set(comp.map((k) => label[k]).filter((l) => l >= 0));
-    const kind: RoofObjectKind = a >= 3.5 || ownFaces.size > 0 && a >= 2 ? 'dormer' : a >= 0.35 && h >= 0.45 ? 'chimney' : 'vent';
+    let kind: RoofObjectKind = a >= 3.5 || ownFaces.size > 0 && a >= 2 ? 'dormer' : a >= 0.35 && h >= 0.45 ? 'chimney' : 'vent';
+    // Too tall, too big or too ragged to be a chimney or a dormer: a higher part of the roof the plane finding did not take as a
+    // plane of its own (a taller wing, a gable). Panels still keep off it; it is not drawn as a box.
+    const f = fill(comp, n);
+    if (h > 3 || (kind === 'chimney' && (a > 3 || h > 2.5)) || (kind === 'dormer' && (a > 12 || f < 0.5))) kind = 'raised';
     const votes = new Map<number, number>();
     for (const k of comp) votes.set(near[k], (votes.get(near[k]) ?? 0) + 1);
     const plane = [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null;
