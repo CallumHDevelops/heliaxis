@@ -21,6 +21,7 @@ export type FinanceSettings = {
   recurring: Recurring[];
   vat_payments: { name: string; amount_pence: number; date: string }[];
   cis_payment_day: number;
+  weekly_report_email: boolean;
 };
 
 export const DEFAULT_SETTINGS: FinanceSettings = {
@@ -37,6 +38,7 @@ export const DEFAULT_SETTINGS: FinanceSettings = {
   recurring: [],
   vat_payments: [],
   cis_payment_day: 22,
+  weekly_report_email: true,
 };
 
 export async function loadSettings(): Promise<FinanceSettings> {

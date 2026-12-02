@@ -1,0 +1,10 @@
+.wk-summary { margin: 0; font-size: 1.05rem; }
+.wk-group h3 { margin: 0.8rem 0 0.3rem; font-size: 0.9rem; }
+.wk-table td small { color: var(--muted); }
+.wk-cash td:first-child { white-space: normal; }
+.wk-flags, .wk-notes { margin: 0; padding-left: 1.2rem; font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.3rem; }
+@media print {
+  .wk-actions { display: none !important; }
+  .fn-card { break-inside: avoid; border-color: #999; }
+  .fn-table th, .fn-table td { white-space: normal; }
+}

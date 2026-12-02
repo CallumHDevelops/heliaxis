@@ -37,6 +37,7 @@ export type SettingsForm = {
   recurring: RecurringForm[];
   vat_payments: VatForm[];
   cis_payment_day: number | string;
+  weekly_report_email: boolean;
 };
 type FormKey = keyof SettingsForm;
 
@@ -55,6 +56,7 @@ export const FORM_TO_SETTING: Record<FormKey, SettingKey> = {
   recurring: 'recurring',
   vat_payments: 'vat_payments',
   cis_payment_day: 'cis_payment_day',
+  weekly_report_email: 'weekly_report_email',
 };
 
 export type ValidationResult = { ok: true; values: Partial<FinanceSettings> } | { ok: false; errors: Record<string, string> };
@@ -203,6 +205,7 @@ const FIELDS: { [K in FormKey]: (v: unknown) => FinanceSettings[(typeof FORM_TO_
     }),
   // 1 to 28 so the day exists in every month.
   cis_payment_day: (v) => int(v, 'CIS payment day', 1, 28),
+  weekly_report_email: (v) => (typeof v === 'boolean' ? v : fail('The weekly report email must be on or off.')),
 };
 
 /**
@@ -270,6 +273,7 @@ export function settingsToForm(s: FinanceSettings): SettingsForm {
     recurring: s.recurring.map((r) => ({ name: r.name, amount_pounds: pounds(r.amount_pence), frequency: r.frequency, next_date: r.next_date, category: r.category ?? '' })),
     vat_payments: s.vat_payments.map((v) => ({ name: v.name, amount_pounds: pounds(v.amount_pence), date: v.date })),
     cis_payment_day: s.cis_payment_day,
+    weekly_report_email: s.weekly_report_email,
   };
 }
 
@@ -287,6 +291,7 @@ export const SETTING_LABEL: Record<SettingKey, string> = {
   recurring: 'Recurring costs',
   vat_payments: 'VAT payments (estimates)',
   cis_payment_day: 'CIS payment day',
+  weekly_report_email: 'Weekly report email',
 };
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

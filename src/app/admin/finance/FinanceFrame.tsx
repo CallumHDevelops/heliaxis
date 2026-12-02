@@ -34,7 +34,7 @@ export async function FinanceFrame({ tab, filters, children }: { tab: FinanceTab
       <div className="fn">
         <header className="fn-head">
           <h1>Finance <span className="fn-beta">Beta</span></h1>
-          <p className="fn-sub">How the business is doing, in one place. This is an early preview: figures that need QuickBooks appear as they are connected. <Link href="/admin/finance/settings" className="fn-link">Settings</Link></p>
+          <p className="fn-sub">How the business is doing, in one place. This is an early preview: figures that need QuickBooks appear as they are connected. <Link href="/admin/finance/weekly" className="fn-link">Weekly report</Link> · <Link href="/admin/finance/settings" className="fn-link">Settings</Link></p>
         </header>
 
         <nav className="fn-tabs" aria-label="Finance sections">

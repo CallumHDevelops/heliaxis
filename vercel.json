@@ -22,6 +22,14 @@
     {
       "path": "/api/cron/qbo-webhooks",
       "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron/weekly-report",
+      "schedule": "0 6 * * 1"
+    },
+    {
+      "path": "/api/cron/weekly-report",
+      "schedule": "0 7 * * 1"
     }
   ]
 }

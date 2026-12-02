@@ -62,8 +62,8 @@ export async function loadFinanceModel(filters: FinanceFilters): Promise<Finance
 
   const [accounts, invoices, bills, creditMemos, vendorCredits, payments] = await Promise.all([
     byEntity('Account'),
-    byEntity('Invoice', (q) => q.gte('txn_date', addDays(today, -400))),
-    byEntity('Bill', (q) => q.gte('txn_date', addDays(today, -400))),
+    byEntity('Invoice', (q) => q.or(`txn_date.gte.${addDays(today, -400)},balance_pence.gt.0`)), // every open one, however old
+    byEntity('Bill', (q) => q.or(`txn_date.gte.${addDays(today, -400)},balance_pence.gt.0`)),
     byEntity('CreditMemo', (q) => q.gt('balance_pence', 0)),
     byEntity('VendorCredit', (q) => q.gt('balance_pence', 0)),
     byEntity('Payment', (q) => q.gte('txn_date', addDays(today, -400))),
