@@ -293,11 +293,11 @@ const OFFSETS = 8;
 function freeRows(
   tryPanel: (u0: number, v0: number, o: 'p' | 'l') => Placed | null,
   dims: (o: 'p' | 'l') => { across: number; along: number },
-  r: { umin: number; umax: number; vmin: number; vmax: number; cv: number; gap: number; step: number }
+  r: { umin: number; umax: number; vmin: number; vmax: number; cv: number; gap: number; step: number; orients: ('p' | 'l')[] }
 ): Placed[] {
   type Row = { v0: number; end: number; panels: Placed[]; sun: number };
   const rows: Row[] = [];
-  for (const o of ['p', 'l'] as const) {
+  for (const o of r.orients) {
     const { across, along } = dims(o);
     for (let v0 = r.vmin; v0 + along + r.cv <= r.vmax + 1e-9; v0 += r.step) {
       const panels: Placed[] = [];
@@ -415,8 +415,11 @@ export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
     }
 
     // 2. Rows that need not line up (see freeRows): used when it fits more panels than the grid.
-    const free = freeRows(tryPanel, dims, { umin: umin - cell / 2 + cu, umax: umax + cell / 2, vmin: vmin - cell / 2 + cv, vmax: vmax + cell / 2, cv, gap: opt.gap, step: cell / 4 });
-    if (free.length > best.length) { best = free; bestSun = sunOf(free); }
+    // Uniform first: the grid is kept unless broken rows gain at least two panels and a tenth more, and they keep the grid's one
+    // way round for the panels, so a face never mixes upright and sideways panels.
+    const orient = best[0]?.o;
+    const free = freeRows(tryPanel, dims, { umin: umin - cell / 2 + cu, umax: umax + cell / 2, vmin: vmin - cell / 2 + cv, vmax: vmax + cell / 2, cv, gap: opt.gap, step: cell / 4, orients: orient ? [orient] : ['p', 'l'] });
+    if (free.length >= best.length + Math.max(2, Math.ceil(best.length * 0.1))) { best = free; bestSun = sunOf(free); }
     if (best.length) {
       // Fewer panels than the face holds should still look tidy: the sunniest first (in 10% steps), then whole rows from the eaves up.
       const top = Math.max(...best.map((p) => p.flux)) || 1;

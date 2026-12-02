@@ -44,7 +44,7 @@ export function RoofScan({ hit, onDone }: { hit: RoofHit; onDone: () => void }) 
   const finished = at >= lines.length;
   useEffect(() => {
     if (finished) return;
-    const t = setTimeout(() => setAt((n) => n + 1), at === 0 ? 900 : 620);
+    const t = setTimeout(() => setAt((n) => n + 1), at === 0 ? 500 : 380);
     return () => clearTimeout(t);
   }, [at, finished]);
   useEffect(() => {

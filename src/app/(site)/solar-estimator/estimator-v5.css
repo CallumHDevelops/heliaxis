@@ -580,3 +580,7 @@ body:has(.v5-booking) .est-extras{display:none}
 .bx-faq p{margin:0 0 14px;font-size:.88rem;color:var(--muted);line-height:1.5}
 @media(max-width:980px){.bx-ticket{grid-template-columns:120px minmax(0,1fr)}.bx-ticket__stub{grid-column:1 / -1;border-left:0;border-top:2px dashed var(--line)}.bx-ticket__stub::before,.bx-ticket__stub::after{display:none}.bx-ticket__stub>div{flex:1;min-width:0}.bx-main{grid-template-columns:minmax(0,1fr)}.bx-note{position:static;display:grid;grid-template-columns:110px minmax(0,1fr);gap:16px;align-items:start;order:2}.bx-note blockquote{margin:0}.bx-note__fam,.bx-note__talk{grid-column:1 / -1;margin:0}.bx-after{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){.bx-ticket{grid-template-columns:minmax(0,1fr)}.bx-ticket__roof{display:none}.bx-ticket__main{padding:16px 18px}.bx-ticket__stub>div{padding:14px 18px}.bx-ticket__stub b{font-size:1.35rem}.bx-form{padding:18px 16px}}
+/* Packages on a phone: room under the heading for the "Our pick" tag, and figures that fit their boxes. */
+.est-pkg__price em{display:block;font-style:normal;font-size:.75rem;color:var(--muted)}
+@media(max-width:900px){.est-pkgs .sec-head{margin-bottom:40px}.est-pkgs__grid{gap:30px}.est-pkg{padding:22px 18px}.est-pkg__price{padding:12px 14px}.est-pkg__price b{font-size:1.2rem}}
+.est-pkgs .est-pkgs__grid{padding-top:26px}

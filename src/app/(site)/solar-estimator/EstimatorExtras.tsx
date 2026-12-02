@@ -180,7 +180,8 @@ function Packages({ settings }: { settings: EstimatorSettings }) {
                   ) : (
                     <div>
                       <span>Saves about</span>
-                      <b>{gbp(Math.round(c.e.saving / 10) * 10)} a year</b>
+                      <b>{gbp(Math.round(c.e.saving / 10) * 10)}</b>
+                      <em>a year</em>
                     </div>
                   )}
                 </div>

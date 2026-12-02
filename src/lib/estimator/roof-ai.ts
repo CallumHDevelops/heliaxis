@@ -50,7 +50,7 @@ export async function reviewRoof(pic: RoofPicture, ref?: string): Promise<RoofRe
       {
         model: MODEL,
         max_tokens: 4000,
-        output_config: { effort: 'medium', format: betaZodOutputFormat(Answer) },
+        output_config: { effort: 'low', format: betaZodOutputFormat(Answer) },
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         messages: [
@@ -63,7 +63,7 @@ export async function reviewRoof(pic: RoofPicture, ref?: string): Promise<RoofRe
           },
         ],
       },
-      { timeout: 20_000, maxRetries: 0 }
+      { timeout: 10_000, maxRetries: 0 }
     );
     await recordAi('roof_review', res.model, res.usage, ref ?? null);
     if (res.stop_reason === 'refusal') return null;
