@@ -123,7 +123,7 @@ export const requestIdFor = (prefix: 't' | 'v', id: string, payload: unknown) =>
 const rid = requestIdFor;
 
 type QboTerm = { Id?: string; Name?: string; Type?: string; DueDays?: number; Active?: boolean };
-type QboVendor = { Id?: string; DisplayName?: string; Active?: boolean; SyncToken?: string };
+type QboVendor = { Id?: string; DisplayName?: string; Active?: boolean; SyncToken?: string; TermRef?: { value?: string } | null };
 
 export type TermSync = { status: 'none' } | { status: 'linked' | 'adopted' | 'created'; qboId: string } | { status: 'not_supported'; message: string };
 
@@ -172,7 +172,9 @@ export async function syncVendor(v: VendorInput, o: { store?: VendorStore; actor
   const update = async (qboId: string, action: 'adopted' | 'updated'): Promise<VendorSync> => {
     const cur = await qboFetch<{ Vendor?: QboVendor }>({ path: `vendor/${encodeURIComponent(qboId)}`, entity: 'Vendor', localId: v.localId, actor: o.actor });
     if (!cur.Vendor?.Id) throw new VendorSyncError('The linked supplier was not found in QuickBooks. Check it there.');
-    const body = { Id: qboId, SyncToken: cur.Vendor.SyncToken ?? '0', sparse: true, ...vendorFields(v, termRef) };
+    const body: Record<string, unknown> = { Id: qboId, SyncToken: cur.Vendor.SyncToken ?? '0', sparse: true, ...vendorFields(v, termRef) };
+    // A sparse update keeps any field left out, so terms QuickBooks can't hold (or none) must clear the old TermRef explicitly.
+    if (!termRef && cur.Vendor.TermRef?.value) body.TermRef = null;
     const r = await qboFetch<{ Vendor?: QboVendor }>({ method: 'POST', path: 'vendor', body, entity: 'Vendor', localId: v.localId, actor: o.actor }).catch(friendly);
     await store.saveMap({ local_type: 'vendor', local_id: v.localId, qbo_type: 'Vendor', qbo_id: qboId, sync_token: r.Vendor?.SyncToken ?? null });
     return { qboId, action, term };

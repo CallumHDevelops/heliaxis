@@ -169,6 +169,20 @@ describe('syncing a supplier', () => {
     expect((qb.state.calls.find((c) => c.method === 'POST' && c.path === 'vendor')!.body as Record<string, unknown>).TermRef).toBeUndefined();
   });
 
+  it('a linked vendor moved to end-of-month terms (or none) has its old TermRef cleared', async () => {
+    const { store } = memStore();
+    await V.syncVendor(supplier(), { store });
+    expect(qb.state.vendors[0].TermRef).toEqual({ value: '100' });
+    const r = await V.syncVendor(supplier({ terms: EOM }), { store });
+    expect(r.term.status).toBe('not_supported');
+    const upd = qb.state.calls.filter((c) => c.method === 'POST' && c.path === 'vendor').at(-1)!.body as Record<string, unknown>;
+    expect(upd).toMatchObject({ sparse: true, TermRef: null });
+    expect(qb.state.vendors[0].TermRef ?? null).toBeNull();
+    // nothing to clear: no TermRef is sent at all
+    await V.syncVendor(supplier({ terms: null }), { store });
+    expect('TermRef' in (qb.state.calls.filter((c) => c.method === 'POST' && c.path === 'vendor').at(-1)!.body as Record<string, unknown>)).toBe(false);
+  });
+
   it('an existing QuickBooks term with the same name: adopted if the days match, refused if not', async () => {
     qb.state.terms.push({ Id: '9', SyncToken: '0', Name: '30 days', Type: 'STANDARD', DueDays: 30 });
     const { store, termLinks } = memStore();
