@@ -113,7 +113,7 @@ async function readLayer(url: string, key: string, referer: string): Promise<Lay
 
 type Rgb = { w: number; h: number; e0: number; n0: number; sx: number; sy: number; bands: ArrayLike<number>[] };
 
-/** The aerial picture as three colour bands, for the raw export. */
+/** The aerial picture as three colour bands (skylights and panels already fitted are found from it). */
 async function readRgb(url: string, key: string, referer: string): Promise<Rgb | null> {
   const r = await fetch(`${url}${url.includes('?') ? '&' : '?'}key=${key}`, { headers: { Referer: referer }, signal: AbortSignal.timeout(12000) }).catch(() => null);
   if (!r || !r.ok) return null;
@@ -162,20 +162,13 @@ export type RoofAnalysis = {
   main: { bearing: number; pitch: number; areaM2: number } | null;
   /** The building outline moved (up to 2 m) to sit on the building in the picture, or null when none was given. */
   outline: LngLat[] | null;
-  /** How far the outline was moved, in metres east and north (for the ?debug view). */
+  /** How far the outline was moved to sit on the picture, in metres east and north. */
   shift: { x: number; y: number } | null;
   panelW: number;
   panelH: number;
   /** Yearly sun per kW (shade included) averaged over the panels laid. */
   fluxMean: number | null;
-  /** What the analysis saw, for the ?debug view: each face found and how many panels it took. */
-  /** The grid itself, for working on the analysis away from the site (previews only, with ?debug=raw): heights in cm (Int16), the
-   * building cells (Uint8), yearly sun (Uint16) and the picture's colour (RGB, 3 bytes a cell), each base64, row by row from the north-west. */
-  raw?: { n: number; cell: number; z: string; ok: string; flux: string; rgb: string | null; built?: string };
-  info: { imageryQuality?: string; okCells: number; faces: { bearing: number; pitch: number; areaM2: number; cells: number; panels: number; usable: boolean; fluxMedian: number | null; centre: { x: number; y: number }; /** The face seen from above in its own frame, 40 cm squares: # on the face and sunny enough, ~ on the face but too shaded for panels, . not on it (only with ?debug, for the biggest usable face). */ plan?: string[] }[] };
 };
-
-const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
 
 /**
  * The houses joined on to this one (a semi's other half, the next houses in a terrace): building cells that touch ours but lie outside
@@ -242,7 +235,7 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
   }).filter((nb) => nb.outline.length >= 3);
 }
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { raw?: boolean; panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -382,16 +375,6 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         col[k * 3 + 2] = px[2];
       }
     }
-    let raw: RoofAnalysis['raw'];
-    if (opts.raw) {
-      const zc = new Int16Array(n * n);
-      const fl = new Uint16Array(n * n);
-      for (let k = 0; k < n * n; k++) {
-        zc[k] = Number.isFinite(g.z[k]) ? Math.max(-32000, Math.min(32000, Math.round(g.z[k] * 100))) : -32768;
-        fl[k] = Number.isFinite(g.flux[k]) ? Math.min(65535, Math.round(g.flux[k])) : 0;
-      }
-      raw = { n, cell: CELL_M, z: b64(zc), ok: b64(g.ok), flux: b64(fl), rgb: col ? b64(col) : null, built: b64(built) };
-    }
     const faces = detectFaces(g);
     if (!faces.length) return { ok: false, why: 'no roof faces found in the height map' };
     // A roof's eaves run along its walls: a face measured a few degrees off them is turned square to them, so the panels' rows
@@ -420,37 +403,6 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
     const objects: MapObject[] = model.objects.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM }));
     const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, built, ground).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
-    // For ?debug: the biggest usable face drawn square-on in its own frame (rows run along the eaves), so holes and edges show.
-    const planFace = faces.filter(isUsable).reduce<(typeof faces)[number] | null>((a, b) => (!a || b.areaM2 > a.areaM2 ? b : a), null);
-    const planOf = (f: (typeof faces)[number]) => {
-      const bt = (f.bearing * Math.PI) / 180;
-      const d = { x: Math.sin(bt), y: Math.cos(bt) };
-      const a = { x: Math.cos(bt), y: -Math.sin(bt) };
-      const on = new Set(f.cells);
-      // The same cut-off the packing uses: 70% of the sunniest tenth of the usable faces' cells.
-      const all = faces.filter(isUsable).flatMap((x) => x.cells.map((k) => g.flux[k]).filter((v) => Number.isFinite(v) && v > 0)).sort((p, q) => p - q);
-      const minF = (all.length ? all[Math.floor(all.length * 0.9)] : 0) * 0.7;
-      const us: number[] = [];
-      const vs: number[] = [];
-      for (const k of f.cells) {
-        const { x, y } = cellXY(g, k % n, (k - (k % n)) / n);
-        us.push(x * a.x + y * a.y);
-        vs.push(x * d.x + y * d.y);
-      }
-      const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
-      const rows: string[] = [];
-      for (let v = v1; v >= v0 - 0.2; v -= 0.4) {
-        let row = '';
-        for (let u = u0; u <= u1 + 0.2; u += 0.4) {
-          const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
-          const k = j * n + i;
-          const hit = i >= 0 && j >= 0 && i < n && j < n && on.has(k);
-          row += !hit ? '.' : Number.isFinite(g.flux[k]) && g.flux[k] >= minF ? '#' : '~';
-        }
-        rows.push(row);
-      }
-      return rows;
-    };
     const usable = faces.filter(isUsable);
     const mainFace = (usable.length ? usable : faces).reduce((a, b) => (b.areaM2 > a.areaM2 ? b : a));
     const flat = placed.filter((p) => p.flux > 0);
@@ -469,27 +421,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         main: { bearing: Math.round(mainFace.bearing), pitch: Math.round(mainFace.pitch), areaM2: Math.round(mainFace.areaM2) },
         panelW,
         panelH,
-        info: {
-          imageryQuality: d.imageryQuality,
-          okCells: g.ok.reduce((a, v) => a + v, 0),
-          faces: faces.map((f) => {
-            const fl = f.cells.map((k) => g.flux[k]).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
-            const xy = f.cells.map((k) => cellXY(g, k % n, (k - (k % n)) / n));
-            return {
-              bearing: Math.round(f.bearing),
-              pitch: Math.round(f.pitch),
-              areaM2: Math.round(f.areaM2),
-              cells: f.cells.length,
-              panels: placed.filter((p) => p.face === f.id).length,
-              usable: isUsable(f),
-              fluxMedian: fl.length ? Math.round(fl[Math.floor(fl.length / 2)]) : null,
-              centre: { x: Math.round((xy.reduce((a, p) => a + p.x, 0) / xy.length) * 10) / 10, y: Math.round((xy.reduce((a, p) => a + p.y, 0) / xy.length) * 10) / 10 },
-              ...(f === planFace ? { plan: planOf(f) } : {}),
-            };
-          }),
-        },
         fluxMean: flat.length ? flat.reduce((a, p) => a + p.flux, 0) / flat.length : null,
-        ...(raw ? { raw } : {}),
       },
     };
   } catch (e) {

@@ -67,6 +67,13 @@ export function parseQuoteInputs(raw: unknown): QuoteInputs | null {
     batteryKwh: battery ? num(i.batteryKwh, 1, 30, 5) : undefined,
     phase: i.phase === 'three' ? 'three' : i.phase === 'single' ? 'single' : 'unknown',
     panels: num(i.panels, 0, 600, 0) || undefined,
+    ...(() => {
+      // Their own tariff, from the advanced option: a cheap overnight rate and the standing charge.
+      const op = (i.offPeak && typeof i.offPeak === 'object' ? i.offPeak : null) as Record<string, unknown> | null;
+      const offPeak = op ? { pence: num(op.pence, 0, 60, 8), start: Math.round(num(op.start, 0, 23, 23)), hours: Math.round(num(op.hours, 1, 12, 6)) } : null;
+      const standing = i.standingPence === undefined || i.standingPence === null ? undefined : num(i.standingPence, 0, 150, 55);
+      return { offPeak, ...(standing !== undefined ? { standingPence: standing } : {}) };
+    })(),
   };
   return { inputs, imp: num(o.imp, 1, 100, 26.3), exp: num(o.exp, 0, 60, 12) };
 }
@@ -91,6 +98,28 @@ export function makeReference(random: (n: number) => Uint8Array): string {
 export const REFERENCE_PATTERN = /HX-EST-[A-HJ-NP-Z2-9]{6}/;
 
 /** Only a picture we looked up ourselves: the roof lookup's own signed link. */
+/** The panel layout drawn on the roof picture in the PDF: where each panel sits, its size, and the building's outline. */
+export type QuoteLayout = { centre: { lat: number; lng: number }; panelW: number; panelH: number; panels: { lat: number; lng: number; o: 'p' | 'l'; az: number; pt: number }[]; outline: { lat: number; lng: number }[] | null };
+
+/** The layout as the browser sent it, checked: numbers within range, at most 120 panels, near the picture's centre. Null if it is not one. */
+export function cleanLayout(v: unknown): QuoteLayout | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const c = (o.centre && typeof o.centre === 'object' ? o.centre : null) as Record<string, unknown> | null;
+  const lat = Number(c?.lat);
+  const lng = Number(c?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  // Within about 60 m of the centre: anything further is off the picture.
+  const near = (p: Record<string, unknown>) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) && Math.abs(Number(p.lat) - lat) < 0.0006 && Math.abs(Number(p.lng) - lng) < 0.001;
+  const panels = (Array.isArray(o.panels) ? o.panels : [])
+    .slice(0, 120)
+    .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && near(p as Record<string, unknown>))
+    .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng), o: p.o === 'l' ? ('l' as const) : ('p' as const), az: num(p.az, 0, 360, 180), pt: num(p.pt, 0, 70, 30) }));
+  const outline = Array.isArray(o.outline) ? o.outline.slice(0, 200).filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && near(p as Record<string, unknown>)).map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })) : [];
+  if (!panels.length) return null;
+  return { centre: { lat, lng }, panelW: num(o.panelW, 0.8, 1.5, 1.05), panelH: num(o.panelH, 1.4, 2.6, 1.76), panels, outline: outline.length >= 3 ? outline : null };
+}
+
 export function ownImagePath(v: unknown): string | null {
   const s = String(v ?? '');
   return /^\/api\/solar\/image\?lat=-?\d+\.\d+&lng=-?\d+\.\d+&sig=[a-f0-9]{20}$/.test(s) ? s : null;

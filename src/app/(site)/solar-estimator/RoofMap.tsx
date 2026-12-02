@@ -45,7 +45,7 @@ export function SolarMap({ map, panels, address, plain = false, planes = false }
               ))}
             </>
           ) : null}
-          {!plain && !(planes && map.planes?.length) && (planes || (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug'))) && map.faces?.map((f, i) => (
+          {!plain && !(planes && map.planes?.length) && planes && map.faces?.map((f, i) => (
             <polygon key={`f${i}`} className="est-plane" points={pointsAttr(f.map((g) => toPixel(g, map.centre)))} fill={planes ? PLANE_FILLS[Math.min(i, PLANE_FILLS.length - 1)] : 'none'} stroke={planes ? '#fffdf8' : 'rgba(120,230,90,.9)'} strokeWidth={planes ? 2.2 : 1.6} strokeLinejoin="round" />
           ))}
           {shown.map((p, i) => (

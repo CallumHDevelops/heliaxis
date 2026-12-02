@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { fallbackYield } from '@/lib/estimator/calc';
 import { pvgisYield } from '@/lib/estimator/pvgis';
-import { buildingOutline, osmRings } from '@/lib/estimator/osm';
-import { osBuildingBlock, osDebug } from '@/lib/estimator/os-buildings';
+import { buildingOutline } from '@/lib/estimator/osm';
+import { osBuildingBlock } from '@/lib/estimator/os-buildings';
 import { place, postcodeAddresses } from '@/lib/estimator/address-lookup';
 import { matchHouse } from '@/lib/estimator/house-match';
 import { analyseRoof } from '@/lib/estimator/layers';
@@ -15,7 +15,7 @@ export const maxDuration = 30;
 
 const json = (b: unknown, status = 200) => NextResponse.json(b, { status, headers: { 'Cache-Control': (b as { found?: boolean }).found ? 'private, max-age=600' : 'no-store' } });
 
-type Found = { found: true; address: string; lat: number; lng: number; roof: RoofFound; kwhPerKwp: number; monthly: number[] | null; imageryDate: string | null; /** What the roof analysis saw (only with ?debug). */ info?: unknown; /** How the roof was read: 'ok', or why we fell back to Google's own layout. */ layers?: string; map: (MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null }) | null };
+type Found = { found: true; address: string; lat: number; lng: number; roof: RoofFound; kwhPerKwp: number; monthly: number[] | null; imageryDate: string | null; /** How the roof was read: 'ok', or why we fell back to Google's own layout. */ layers?: string; map: (MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null }) | null };
 type Miss = { found: false; address?: string; postcode?: string; reason: 'not_configured' | 'bad_address' | 'no_address' | 'not_covered' | 'busy' | 'error'; detail?: string };
 
 /** Same address asked again within a day is answered from memory (so it is only billed once). */
@@ -127,7 +127,6 @@ async function solar(lat: number, lng: number, key: string): Promise<{ b: Google
 export async function GET(req: Request) {
   const u = new URL(req.url);
   const id = (u.searchParams.get('id') || '').trim();
-  const debug = u.searchParams.has('debug');
   let pc = (u.searchParams.get('pc') || '').trim().toUpperCase().slice(0, 9);
   let line = (u.searchParams.get('line') || '').trim().slice(0, 80);
   const key = process.env.GOOGLE_SOLAR_API_KEY;
@@ -146,7 +145,7 @@ export async function GET(req: Request) {
   const panel = { w: est.panelWidthM, h: est.panelHeightM };
   const partyGap = est.partyWallGapM;
   const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}`;
-  const hit = debug ? undefined : cache.get(ck);
+  const hit = cache.get(ck);
   if (hit && Date.now() - hit.at < 86400_000) return json(hit.value);
 
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x';
@@ -174,13 +173,8 @@ export async function GET(req: Request) {
         const at = { lat: geo.lat, lng: geo.lng };
         const os = await osBuildingBlock(at);
         const outline = os?.outline ?? (await buildingOutline(at));
-        if (u.searchParams.get('debug') === 'where' && process.env.VERCEL_ENV !== 'production') {
-          return json({ found: false, reason: 'error', detail: 'debug=where', where: { address: geo.address, point: at, from: picked ? 'Ideal Postcodes (picked)' : 'geocoded text', googleCentre: centre, outline, os: await osDebug(at), osm: await osmRings(at), postcode: await postcodeAddresses(pc) } } as unknown as Miss);
-        }
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
-        // ?debug=raw hands back the grids themselves, to work on the analysis away from the site: previews only, never the live site.
-        const raw = u.searchParams.get('debug') === 'raw' && process.env.VERCEL_ENV !== 'production';
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { raw, panel, block: os?.block, partyGap });
+        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap });
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;
@@ -196,7 +190,7 @@ export async function GET(req: Request) {
         const kwh = y?.kwhPerKwp ?? fallbackYield(roof.direction, 'typical');
         roof = { ...roof, shade: roofFromGoogle(b, kwh)?.shade ?? roof.shade };
         const layers = mine.ok ? 'ok' : mine.why;
-        result = { found: true, address: geo.address, lat: geo.lat, lng: geo.lng, roof, kwhPerKwp: kwh, monthly: y?.monthly ?? null, imageryDate: d ? `${d.year}-${String(d.month).padStart(2, '0')}` : null, layers, ...(debug && mine.ok ? { info: { ...mine.roof.info, outlineShift: mine.roof.shift }, ...(mine.roof.raw ? { raw: { ...mine.roof.raw, centre, outline: mine.roof.outline ?? outline } } : {}) } : {}), map: m ? { ...m, outline: mine.ok ? (mine.roof.outline ?? outline) : outline, imageUrl: `/api/solar/image?lat=${m.centre.lat.toFixed(6)}&lng=${m.centre.lng.toFixed(6)}&sig=${signView(Number(m.centre.lat.toFixed(6)), Number(m.centre.lng.toFixed(6)))}` } : null };
+        result = { found: true, address: geo.address, lat: geo.lat, lng: geo.lng, roof, kwhPerKwp: kwh, monthly: y?.monthly ?? null, imageryDate: d ? `${d.year}-${String(d.month).padStart(2, '0')}` : null, layers, map: m ? { ...m, outline: mine.ok ? (mine.roof.outline ?? outline) : outline, imageUrl: `/api/solar/image?lat=${m.centre.lat.toFixed(6)}&lng=${m.centre.lng.toFixed(6)}&sig=${signView(Number(m.centre.lat.toFixed(6)), Number(m.centre.lng.toFixed(6)))}` } : null };
       }
     }
   } catch (e) {

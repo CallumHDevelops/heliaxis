@@ -39,13 +39,12 @@ const MORE = [
 ];
 
 function Brands({ logos }: { logos: BrandLogo[] }) {
+  if (!logos.length) return null;
+  // A slim strip, not a section of its own: the names speak for themselves.
   return (
-    <section className="sec est-brands" aria-labelledby="est-brands-h">
-      <div className="wrap">
-        <div className="sec-head center">
-          <Eyebrow>Brands we install</Eyebrow>
-          <h2 id="est-brands-h">Trusted technology, fitted properly</h2>
-        </div>
+    <section className="est-brands est-brands--strip" aria-label="Brands we install">
+      <div className="wrap est-brands__strip">
+        <Eyebrow>Brands we install</Eyebrow>
         <ul className="est-brands__row">
           {logos.map((b, i) => (
             <li key={b.name} className={i === 0 ? 'est-brands__first' : ''}>
@@ -155,6 +154,38 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
     <>
       {/* Everything that sells: shown on the landing step and under the results, put away while the visitor answers the questions. */}
       <div className="est-extras">
+      {notices.length > 0 && (
+        <section className="est-why" aria-label="Why now">
+          <div className="wrap est-why__in">
+            {notices.map((n) => (
+              <p key={n}>{n}</p>
+            ))}
+          </div>
+        </section>
+      )}
+      <section className="sec">
+        <div className="wrap">
+          <div className="sec-head center reveal">
+            <Eyebrow>How the estimator works</Eyebrow>
+            <h2>Real data about your roof, not a rule of thumb</h2>
+            <p>Most online calculators guess from a postcode. We look at your building.</p>
+          </div>
+          <div className="vgrid est-three">
+            <div className="vcard reveal">
+              <h3>1. We find your roof</h3>
+              <p>Pick your address and we study aerial imagery and height data to find each face of your roof, its direction, its pitch and its shade.</p>
+            </div>
+            <div className="vcard reveal d1">
+              <h3>2. We measure the sunshine</h3>
+              <p>Europe’s PVGIS satellite data gives the yearly output for your exact location, roof direction and pitch.</p>
+            </div>
+            <div className="vcard reveal d2">
+              <h3>3. We work out your numbers</h3>
+              <p>We work through every hour of the year: what your panels make, what you use and when, and what a battery and AI control add, at your tariff’s prices.</p>
+            </div>
+          </div>
+        </div>
+      </section>
       <AiBattery settings={settings} />
       <section className="sec est-handle" aria-labelledby="est-handle-h">
         <div className="wrap">
@@ -226,15 +257,6 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
         </div>
       </section>
 
-      {notices.length > 0 && (
-        <section className="est-why" aria-label="Why now">
-          <div className="wrap est-why__in">
-            {notices.map((n) => (
-              <p key={n}>{n}</p>
-            ))}
-          </div>
-        </section>
-      )}
 
       {(f.askOn || eg) && (
         <section className="sec est-finance" aria-labelledby="est-fin-h">
@@ -263,29 +285,6 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
         </section>
       )}
 
-      <section className="sec">
-        <div className="wrap">
-          <div className="sec-head center reveal">
-            <Eyebrow>How the estimator works</Eyebrow>
-            <h2>Real data about your roof, not a rule of thumb</h2>
-            <p>Most online calculators guess from a postcode. We look at your building.</p>
-          </div>
-          <div className="vgrid est-three">
-            <div className="vcard reveal">
-              <h3>1. We find your roof</h3>
-              <p>Pick your address and we study aerial imagery and height data to find each face of your roof, its direction, its pitch and its shade.</p>
-            </div>
-            <div className="vcard reveal d1">
-              <h3>2. We measure the sunshine</h3>
-              <p>Europe’s PVGIS satellite data gives the yearly output for your exact location, roof direction and pitch.</p>
-            </div>
-            <div className="vcard reveal d2">
-              <h3>3. We work out your numbers</h3>
-              <p>Your electricity use and who is home in the day set the size, the saving and the payback, with and without a battery.</p>
-            </div>
-          </div>
-        </div>
-      </section>
 
       <FaqAccordion items={questions} eyebrow="About the estimator" title="Questions people ask" />
       <p className="est-talk est-talk--page">

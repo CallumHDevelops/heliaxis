@@ -5,9 +5,8 @@ import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import '../crm/crm.css';
 import {
   completionHtml,
-  GUIDE_CHECKED,
+  CMS_COURSE,
   guideHtml,
-  LESSONS,
   lessonCounts,
   markRight,
   parseProgress,
@@ -16,43 +15,53 @@ import {
   totals,
   emptyProgress,
   itemKey,
+  type Course,
   type Lesson,
   type Progress,
 } from '@/lib/cms-guide';
 
-/* Progress lives in this browser only (localStorage), read through useSyncExternalStore so the first paint matches the server. */
-const KEY = 'hx-cms-guide-v1';
-let memory = '';
-const listeners = new Set<() => void>();
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === KEY) cb();
+/* Progress lives in this browser only (localStorage), read through useSyncExternalStore so the first paint matches the server. One store per course. */
+type Store = { subscribe: (cb: () => void) => () => void; getSnapshot: () => string; save: (p: Progress) => void };
+const stores = new Map<string, Store>();
+function storeFor(key: string): Store {
+  const have = stores.get(key);
+  if (have) return have;
+  let memory = '';
+  const listeners = new Set<() => void>();
+  const made: Store = {
+    subscribe(cb) {
+      listeners.add(cb);
+      const onStorage = (e: StorageEvent) => {
+        if (e.key === key) cb();
+      };
+      window.addEventListener('storage', onStorage);
+      return () => {
+        listeners.delete(cb);
+        window.removeEventListener('storage', onStorage);
+      };
+    },
+    getSnapshot() {
+      try {
+        return window.localStorage.getItem(key) ?? memory;
+      } catch {
+        return memory;
+      }
+    },
+    save(p) {
+      const str = serializeProgress(p);
+      memory = str;
+      try {
+        window.localStorage.setItem(key, str);
+      } catch {
+        // Private windows and blocked storage still work for this visit.
+      }
+      listeners.forEach((l) => l());
+    },
   };
-  window.addEventListener('storage', onStorage);
-  return () => {
-    listeners.delete(cb);
-    window.removeEventListener('storage', onStorage);
-  };
-}
-function getSnapshot() {
-  try {
-    return window.localStorage.getItem(KEY) ?? memory;
-  } catch {
-    return memory;
-  }
+  stores.set(key, made);
+  return made;
 }
 const getServerSnapshot = () => '';
-function store(p: Progress) {
-  const s = serializeProgress(p);
-  memory = s;
-  try {
-    window.localStorage.setItem(KEY, s);
-  } catch {
-    // Private windows and blocked storage still work for this visit.
-  }
-  listeners.forEach((l) => l());
-}
 
 const LETTERS = 'ABCDEFGH';
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
@@ -67,17 +76,24 @@ function openPrint(html: string) {
 }
 
 export function CmsGuide({ admin }: { admin: boolean }) {
-  const raw = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const progress = useMemo(() => parseProgress(raw), [raw]);
+  return <CourseGuide course={CMS_COURSE} admin={admin} />;
+}
+
+export function CourseGuide({ course, admin }: { course: Course; admin: boolean }) {
+  const LESSONS = course.lessons;
+  const st = storeFor(course.storageKey);
+  const raw = useSyncExternalStore(st.subscribe, st.getSnapshot, getServerSnapshot);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const progress = useMemo(() => parseProgress(raw, LESSONS), [raw, course.id]);
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [note, setNote] = useState('');
   const panel = useRef<HTMLElement>(null);
   const lesson = LESSONS[idx];
-  const t = totals(progress);
+  const t = totals(progress, LESSONS);
   const counts = lessonCounts(lesson, progress);
 
-  const change = (p: Progress) => store(p);
+  const change = (p: Progress) => st.save(p);
   function go(i: number) {
     setIdx(i);
     setNote('');
@@ -87,17 +103,17 @@ export function CmsGuide({ admin }: { admin: boolean }) {
   function answer(l: Lesson, qi: number, oi: number) {
     const k = itemKey(l.id, qi);
     setPicked((p) => ({ ...p, [k]: oi }));
-    if (oi === l.quiz[qi].answer && !progress.quiz[k]) change(markRight(progress, l.id, qi, today()));
+    if (oi === l.quiz[qi].answer && !progress.quiz[k]) change(markRight(progress, l.id, qi, today(), LESSONS));
   }
   function reset() {
-    if (!window.confirm('Start the guide again? Your ticks and quiz answers on this computer will be cleared.')) return;
+    if (!window.confirm('Start again? Your ticks and quiz answers on this computer will be cleared.')) return;
     setPicked({});
-    store({ ...emptyProgress(), name: progress.name });
+    st.save({ ...emptyProgress(), name: progress.name });
     setIdx(0);
   }
   function print(kind: 'guide' | 'done') {
     setNote('');
-    if (!openPrint(kind === 'guide' ? guideHtml() : completionHtml(progress))) setNote('Your browser blocked the print window. Allow pop-ups for this site and try again.');
+    if (!openPrint(kind === 'guide' ? guideHtml(course) : completionHtml(progress, course))) setNote('Your browser blocked the print window. Allow pop-ups for this site and try again.');
   }
 
   const lastIdx = LESSONS.findIndex((l) => l.id === progress.last);
@@ -107,10 +123,10 @@ export function CmsGuide({ admin }: { admin: boolean }) {
     <div className="cg">
       <header className="cg-head">
         <div>
-          <h1>CMS guide</h1>
+          <h1>{course.title}</h1>
           <p>
-            How to build, check and publish pages on heliaxis.co.uk. {LESSONS.length} short lessons, about {LESSONS.reduce((a, l) => a + l.minutes, 0)} minutes in all: tick off each step on the real screens, then answer a quick quiz.
-            Last checked {GUIDE_CHECKED}.
+            {course.intro} {LESSONS.length} short lessons, about {LESSONS.reduce((a, l) => a + l.minutes, 0)} minutes in all: tick off each step on the real screens, then answer a quick quiz.
+            Last checked {course.checked}.
           </p>
         </div>
       </header>
@@ -217,7 +233,7 @@ export function CmsGuide({ admin }: { admin: boolean }) {
                 return (
                   <li key={i} className={`cg-step${done ? ' is-done' : ''}`}>
                     <label>
-                      <input type="checkbox" checked={done} onChange={() => change(toggleStep(progress, lesson.id, i, today()))} />
+                      <input type="checkbox" checked={done} onChange={() => change(toggleStep(progress, lesson.id, i, today(), LESSONS))} />
                       <span>
                         {s.text}
                         {s.adminOnly && <em className="cg-admin">{admin ? 'Admins only' : 'Admins only: you can read this one'}</em>}
@@ -292,7 +308,7 @@ export function CmsGuide({ admin }: { admin: boolean }) {
           <div className={`cg-foot${counts.done ? ' is-done' : ''}`}>
             {counts.done ? (
               <p>
-                <b>Lesson complete.</b> {idx < LESSONS.length - 1 ? 'On to the next one.' : finished ? 'That is the whole guide.' : 'Go back and finish the lessons still marked in the list.'}
+                <b>Lesson complete.</b> {idx < LESSONS.length - 1 ? 'On to the next one.' : finished ? 'That is the whole course.' : 'Go back and finish the lessons still marked in the list.'}
               </p>
             ) : (
               <p className="cg-muted">
@@ -315,10 +331,10 @@ export function CmsGuide({ admin }: { admin: boolean }) {
 
           {finished && (
             <div className="cg-finish" role="status">
-              <h3>You have finished the CMS guide</h3>
+              <h3>You have finished the {course.title}</h3>
               <p>
                 {progress.name ? `${progress.name}, you` : 'You'} have worked through all {t.lessons} lessons{progress.finishedAt ? ` (${new Date(`${progress.finishedAt}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })})` : ''}.
-                Print the completion sheet to hand to whoever is training you, then start with three pages from the weekly routine.
+                {course.finishNote}
               </p>
               <button type="button" className="crm-btn crm-btn--solar" onClick={() => print('done')}>
                 Print the completion sheet

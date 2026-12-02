@@ -14,7 +14,7 @@ import { sendLead } from '@/lib/meta-capi';
 import { SITE_URL } from '@/lib/estimator/copy';
 import { buildQuoteFacts } from '@/lib/estimator/quote-facts';
 import { deliverQuote } from '@/lib/estimator/quote-send';
-import { buildConsent, DELIVERIES, makeReference, normaliseUkMobile, ownImagePath, parseQuoteInputs, validEmail, type Delivery } from '@/lib/estimator/quote-input';
+import { buildConsent, cleanLayout, DELIVERIES, makeReference, normaliseUkMobile, ownImagePath, parseQuoteInputs, validEmail, type Delivery } from '@/lib/estimator/quote-input';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
 
     // The PDF, the email and the WhatsApp go after the reply, so the visitor sees "on its way" at once.
     const facts = buildQuoteFacts({ reference, customerName: name, address, postcode, inputs: parsed.inputs, settings, imp: parsed.imp, exp: parsed.exp });
-    after(() => deliverQuote({ reference, enquiryId, name, email, mobile, delivery, facts, mapPath: ownImagePath(body.mapPath), origin: req.nextUrl.origin, whatsappMarketing: consent.whatsappMarketing }).then(() => null, (e) => console.error('Estimator quote: delivery failed', e)));
+    after(() => deliverQuote({ reference, enquiryId, name, email, mobile, delivery, facts, mapPath: ownImagePath(body.mapPath), layout: cleanLayout(body.layout), origin: req.nextUrl.origin, whatsappMarketing: consent.whatsappMarketing }).then(() => null, (e) => console.error('Estimator quote: delivery failed', e)));
 
     // Meta Lead, once, with the same event_id the browser Pixel uses (Meta keeps one). Only for a visitor who accepted cookies.
     if (consented) {

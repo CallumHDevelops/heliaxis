@@ -84,13 +84,6 @@ export async function osBuildingOutline(p: LngLat): Promise<LngLat[] | null> {
   return typeof rings === 'string' ? null : pick(rings, p);
 }
 
-/** What each OS layer has near a point, for the preview-only ?debug=where view. */
-export async function osDebug(p: LngLat): Promise<{ ngd: LngLat[][] | string; zoomstack: LngLat[][] | string }> {
-  const key = process.env.OS_DATAHUB_KEY;
-  if (!key) return { ngd: 'no OS_DATAHUB_KEY', zoomstack: 'no OS_DATAHUB_KEY' };
-  return { ngd: await ngdRings(p, key), zoomstack: await zoomstackRings(p, key) };
-}
-
 async function zoomstackRings(p: LngLat, key: string): Promise<LngLat[][] | string> {
   const c = toMerc(p);
   const pad = 25;

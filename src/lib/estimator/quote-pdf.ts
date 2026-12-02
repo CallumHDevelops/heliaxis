@@ -1,5 +1,7 @@
 import 'server-only';
-import { PDFString } from 'pdf-lib';
+import { PDFString, rgb } from 'pdf-lib';
+import { MAP_SIZE, panelPolygon, toPixel } from './overlay';
+import type { QuoteLayout } from './quote-input';
 import { INK, longDate, newDocument, SOLAR, type Kit } from '@/lib/documents/pdf-kit';
 import { HELIAXIS_COMPANY } from '@/lib/subcontractors/agreement';
 import { ESTIMATE_SMALL_PRINT, QUOTE_VALID_DAYS, surveyUrl, TIMELINE } from './copy';
@@ -33,7 +35,7 @@ function linkButton(kit: Kit, label: string, sub: string, url: string) {
  * system, the price and what is included, what happens next, why Heliaxis, and the small print. Nothing is claimed that is not in the estimate:
  * no warranty term unless one is set, no award unless it is switched on, and never a cost.
  */
-export async function makeEstimatePdf(f: QuoteFacts, extras: { mapBytes?: Uint8Array | null } = {}): Promise<Uint8Array> {
+export async function makeEstimatePdf(f: QuoteFacts, extras: { mapBytes?: Uint8Array | null; layout?: QuoteLayout | null } = {}): Promise<Uint8Array> {
   const kit = await newDocument({ code: f.reference, label: f.reference, title: 'Your solar estimate', jobRef: null, issued: f.issued, accreditations: true });
   kit.header({ meta: [['Reference', f.reference], ['Date', longDate(f.issued)], ['Valid until', longDate(f.validUntil)]] });
   kit.idGrid([
@@ -54,7 +56,25 @@ export async function makeEstimatePdf(f: QuoteFacts, extras: { mapBytes?: Uint8A
     { label: 'Pays for itself in', value: `${yrs(f.payback[0])} – ${yrs(f.payback[1])} years` },
   ]);
   const map = extras.mapBytes ? await kit.embed(extras.mapBytes) : null;
-  if (map) kit.block(250, (d) => d.image(map, d.x + (d.width - 240) / 2, d.top - 246, 240, 240));
+  if (map) {
+    const lay = extras.layout;
+    kit.block(250, (d) => {
+      const S = 240;
+      const x0 = d.x + (d.width - S) / 2;
+      const y0 = d.top - 246;
+      d.image(map, x0, y0, S, S);
+      if (!lay) return;
+      // The picture is MAP_SIZE pixels across: draw in its pixels, scaled onto the page (SVG paths run y down from the top left).
+      const at = { x: x0, y: y0 + S, scale: S / MAP_SIZE };
+      const path = (pts: { x: number; y: number }[]) => `M${pts.map((p) => `${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' L')} Z`;
+      if (lay.outline) d.page.drawSvgPath(path(lay.outline.map((g) => toPixel(g, lay.centre))), { ...at, borderColor: SOLAR, borderWidth: 1.2 });
+      for (const p of lay.panels.slice(0, f.panels)) {
+        const pts = panelPolygon({ lat: p.lat, lng: p.lng, orientation: p.o === 'l' ? 'landscape' : 'portrait', azimuth: p.az, pitch: p.pt }, lay.panelW, lay.panelH, lay.centre);
+        d.page.drawSvgPath(path(pts), { ...at, color: rgb(0.106, 0.133, 0.188), borderColor: rgb(1, 1, 1), borderWidth: 0.5 });
+      }
+    });
+    if (lay) kit.note(`Your ${f.panels} panels on the roof, as an indicative layout from aerial pictures and height data. For illustration only: your survey confirms what fits.`);
+  }
 
   // Your system.
   kit.section('Your system', { keep: 120 });

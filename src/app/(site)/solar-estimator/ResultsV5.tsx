@@ -257,12 +257,14 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
 
   /** The answers (never prices) the server works the quote out from. */
   const quotePayload = () => ({
-    inputs: { who: inputs.who, yieldKwhPerKwp: inputs.yieldKwhPerKwp, monthlyPerKwp: inputs.monthlyPerKwp, shade: inputs.shade, usage: inputs.usage, daytime: inputs.daytime, battery: inputs.battery, batteryKwh: inputs.batteryKwh, ev: inputs.ev, heatpump: inputs.heatpump, maxPanels: inputs.maxPanels, sizeMode: inputs.sizeMode, phase: inputs.phase, panels: inputs.panels },
+    inputs: { who: inputs.who, yieldKwhPerKwp: inputs.yieldKwhPerKwp, monthlyPerKwp: inputs.monthlyPerKwp, shade: inputs.shade, usage: inputs.usage, daytime: inputs.daytime, battery: inputs.battery, batteryKwh: inputs.batteryKwh, ev: inputs.ev, heatpump: inputs.heatpump, maxPanels: inputs.maxPanels, sizeMode: inputs.sizeMode, phase: inputs.phase, panels: inputs.panels, offPeak: inputs.offPeak ?? null, standingPence: inputs.standingPence },
     imp: settings.importPence,
     exp: settings.exportPence,
     postcode,
     address: knownAddress || roofHit?.address || '',
     mapPath: roofHit?.map?.imageUrl ?? null,
+    // The panels as shown, for the layout drawn in the PDF.
+    layout: roofHit?.map ? { centre: roofHit.map.centre, panelW: roofHit.map.panelW, panelH: roofHit.map.panelH, panels: roofHit.map.panels.slice(0, r.panels), outline: roofHit.map.outline } : null,
   });
   const openQuote = () => {
     track('est_quote_cta');

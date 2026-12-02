@@ -117,6 +117,53 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     near[k] = best;
   }
 
+  // 0. Dormers built as faces of their own: a small, nearly flat face standing well above the roof all round it (a box dormer on a
+  //    loft conversion). It is a dormer on the roof, not a roof plane of the house.
+  const dormerFaces = new Set<number>();
+  const nearDormer = new Uint8Array(N);
+  const objects: RoofObject[] = [];
+  for (const f of faces) {
+    if (f.areaM2 > 15 || f.pitch > 15) continue;
+    const mine = new Set(f.cells);
+    const rises: number[] = [];
+    const votes = new Map<number, number>();
+    for (const k of f.cells) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (const [di, dj] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
+        const m = nj * n + ni;
+        if (mine.has(m) || label[m] < 0 || !Number.isFinite(g.z[m])) continue;
+        const { x, y } = cellXY(g, ni, nj);
+        rises.push(planeZ(f, x, y) - g.z[m]);
+        votes.set(label[m], (votes.get(label[m]) ?? 0) + 1);
+      }
+    }
+    if (rises.length < 10) continue;
+    rises.sort((p, q) => p - q);
+    // A box dormer meets the roof level at its back and stands proud at its front: so the upper quarter of the edge stands well
+    // above the slope, and little of it is below (a flat-roofed extension, lower than the house it joins, never is).
+    const rise = rises[Math.floor(rises.length * 0.75)];
+    const low = rises[Math.floor(rises.length * 0.25)];
+    if (rise < 0.6 || low < -0.6) continue;
+    dormerFaces.add(f.id);
+    const o = outlineOf(f.cells, n, cell, { tol: cell * 0.9 });
+    if (o) objects.push({ kind: 'dormer', outline: o.outer, areaM2: Math.round(f.areaM2 * 100) / 100, heightM: Math.round(rise * 10) / 10, plane: [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null, cells: f.cells });
+    // Its sides and edges stand up from the slope too: not separate objects.
+    const r2 = Math.round(0.8 / cell);
+    for (const k of f.cells) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (let dj = -r2; dj <= r2; dj++) for (let di = -r2; di <= r2; di++) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni >= 0 && nj >= 0 && ni < n && nj < n) nearDormer[nj * n + ni] = 1;
+      }
+    }
+  }
+
   // 1. Raised objects: roof cells standing well above the plane they belong with.
   const raised = new Uint8Array(N);
   const rise = new Float32Array(N);
@@ -126,9 +173,8 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     const { x, y } = cellXY(g, k % n, (k - (k % n)) / n);
     const r = g.z[k] - planeZ(f, x, y);
     rise[k] = r;
-    if (r > RAISED_M) raised[k] = 1;
+    if (r > RAISED_M && !nearDormer[k] && !dormerFaces.has(near[k])) raised[k] = 1;
   }
-  const objects: RoofObject[] = [];
   const area = (cells: number[]) => cells.length * cell * cell;
   for (const comp of components(raised, n)) {
     const a = area(comp);
@@ -208,6 +254,7 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
   // 5. Each plane as an outline with holes, squared to its own eaves, and its eaves and ridge above the ground.
   const planes: RoofPlane[] = [];
   for (const f of faces) {
+    if (dormerFaces.has(f.id)) continue;
     const cells = f.cells.filter((k) => !objects.some((o) => o.kind !== 'vent' && o.cells.includes(k)));
     const o = outlineOf(cells.length ? cells : f.cells, n, cell, { tol: 0.25, mainDeg: -f.bearing, minHoleM2: 0.2 });
     if (!o) continue;

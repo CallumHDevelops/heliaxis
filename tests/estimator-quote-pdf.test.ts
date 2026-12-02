@@ -81,3 +81,32 @@ describe('the PDF and the email', () => {
     expect(validUnsubscribe('HX-EST-ABC234', 'nope')).toBe(false);
   });
 });
+
+describe('the panel layout in the PDF', () => {
+  it('draws the panels and the outline on the roof picture, and says it is for illustration', async () => {
+    const f = buildQuoteFacts({ ...args, settings: DEFAULT_SETTINGS });
+    // A 1-pixel PNG stands in for the aerial picture.
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
+    const centre = { lat: 51.585, lng: -2.72 };
+    const panels = Array.from({ length: f.panels }, (_, k) => ({ lat: centre.lat - 0.00002, lng: centre.lng + (k - f.panels / 2) * 0.000016, o: 'p' as const, az: 180, pt: 35 }));
+    const outline = [{ lat: 51.58506, lng: -2.7202 }, { lat: 51.58506, lng: -2.7198 }, { lat: 51.58494, lng: -2.7198 }, { lat: 51.58494, lng: -2.7202 }];
+    const plain = await makeEstimatePdf(f, { mapBytes: png });
+    const drawn = await makeEstimatePdf(f, { mapBytes: png, layout: { centre, panelW: 1.05, panelH: 1.76, panels, outline } });
+    if (process.env.WRITE_PDF) writeFileSync(process.env.WRITE_PDF, drawn);
+    // The layout adds the drawing and its note.
+    expect(drawn.length).toBeGreaterThan(plain.length);
+    expect((await PDFDocument.load(drawn)).getPageCount()).toBe((await PDFDocument.load(plain)).getPageCount());
+  });
+  it('a layout from the browser is checked: far-off points and bad numbers are dropped', async () => {
+    const { cleanLayout } = await import('@/lib/estimator/quote-input');
+    const centre = { lat: 51.585, lng: -2.72 };
+    const l = cleanLayout({ centre, panelW: 9, panelH: 'x', panels: [{ lat: 51.585, lng: -2.72, o: 'l', az: 999, pt: 30 }, { lat: 52, lng: -2.72 }], outline: [{ lat: 0, lng: 0 }] });
+    expect(l?.panels).toHaveLength(1);
+    expect(l?.panels[0].az).toBe(360);
+    expect(l?.panelW).toBe(1.5);
+    expect(l?.panelH).toBe(1.76);
+    expect(l?.outline).toBeNull();
+    expect(cleanLayout({ centre, panels: [] })).toBeNull();
+    expect(cleanLayout('nope')).toBeNull();
+  });
+});
