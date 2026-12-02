@@ -57,3 +57,26 @@ describe('initGalleryRotation', () => {
     expect(locs()).toEqual(['A', 'B', 'C', 'D', 'E']);
   });
 });
+
+describe('a bigger gallery', () => {
+  const eight = [card('/a.jpg', 'A', true), ...['b', 'c', 'd', 'e', 'f', 'g', 'h'].map((x) => card(`/${x}.jpg`, x.toUpperCase()))].join('');
+  const shown = () => Array.from(document.querySelectorAll('.gcard:not(.gpool) .loc')).map((l) => l.textContent);
+
+  it('shows five tiles and rotates the rest in from the pool', () => {
+    document.body.innerHTML = page(eight);
+    const stop = initGalleryRotation(document, 10000);
+    expect(document.querySelectorAll('.gcard.gpool').length).toBe(3);
+    expect(shown()).toEqual(['A', 'B', 'C', 'D', 'E']);
+    vi.advanceTimersByTime(10000 + 4 * 180 + 700 - 10000 * 0);
+    expect(shown()).toEqual(['B', 'C', 'D', 'E', 'F']);
+    vi.advanceTimersByTime(10000);
+    expect(shown()).toEqual(['C', 'D', 'E', 'F', 'G']);
+    stop();
+  });
+
+  it('a pool frame with no photo yet does not stop the gallery', () => {
+    document.body.innerHTML = page(eight.replace('<img src="/h.jpg" alt="" style="object-fit:cover;object-position:50% 50%">', ''));
+    initGalleryRotation(document, 1000);
+    expect(document.querySelectorAll('[data-rot-bound]').length).toBe(1);
+  });
+});

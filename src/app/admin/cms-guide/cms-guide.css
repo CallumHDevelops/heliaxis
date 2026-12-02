@@ -96,3 +96,16 @@
   .cg-lesson { padding: 1.1rem 1rem 1.3rem; }
 }
 @media (prefers-reduced-motion: reduce) { .cg-bar span, .cg-step { transition: none; } }
+
+/* Teaching sections: read before the steps */
+.cg-learn { display: grid; gap: 8px; padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2, rgb(0 0 0 / 0.02)); }
+.cg-learn h3 { margin: 0; font-size: 1.12rem; line-height: 1.3; }
+.cg-where { font-size: 0.82rem; font-weight: 700; color: var(--muted, #6b665a); text-transform: none; }
+.cg-how { margin: 2px 0; padding-left: 1.4rem; display: grid; gap: 6px; max-width: 74ch; }
+.cg-how li { line-height: 1.5; padding-left: 4px; }
+.cg-how li::marker { font-weight: 800; }
+.cg-points { margin: 2px 0; padding-left: 1.2rem; display: grid; gap: 4px; max-width: 74ch; }
+.cg-points li { line-height: 1.5; }
+.cg-example { border-left: 4px solid var(--border-strong, #a39d8c); background: rgb(0 0 0 / 0.04); border-radius: 0 12px 12px 0; padding: 10px 14px; display: grid; gap: 3px; }
+.cg-example b { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.cg-example p { font-size: 0.95rem; }
