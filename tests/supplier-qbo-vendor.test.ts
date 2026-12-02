@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeQboApiError } from './qbo-push-fixtures';
 import type { TermsRow } from '@/lib/suppliers/types';
+import type { VendorInput, VendorMap, VendorStore } from '@/lib/suppliers/qbo-vendor';
 
 /** A tiny QuickBooks: vendors and terms, queried by name, created, read and sparse-updated. Records every call. */
 type Rec = Record<string, unknown> & { Id: string; SyncToken: string };
@@ -52,9 +53,9 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }));
 const V = await import('@/lib/suppliers/qbo-vendor');
 
 function memStore() {
-  const maps: V.VendorMap[] = [];
+  const maps: VendorMap[] = [];
   const termLinks: Record<string, string> = {};
-  const store: V.VendorStore = {
+  const store: VendorStore = {
     async getMap(id) { return maps.find((m) => m.local_id === id) ?? null; },
     async findByQbo(ids) { return maps.filter((m) => ids.includes(m.qbo_id)); },
     async saveMap(row) { const i = maps.findIndex((m) => m.local_id === row.local_id); if (i >= 0) maps[i] = row; else maps.push(row); },
@@ -67,7 +68,7 @@ const KEY = 'supplier-11111111-1111-1111-1111-111111111111';
 const SUB = 'subcontractor-22222222-2222-2222-2222-222222222222';
 const T30: TermsRow = { id: '33333333-3333-3333-3333-333333333333', name: '30 days', kind: 'days_from_invoice', days: 30, basis: null, eom_rule: 'days_after_month_end', active: true, position: 1, qbo_term_id: null };
 const EOM: TermsRow = { ...T30, id: '44444444-4444-4444-4444-444444444444', name: '30 days end of month', kind: 'days_end_of_month' };
-const supplier = (over: Partial<V.VendorInput> = {}): V.VendorInput => ({
+const supplier = (over: Partial<VendorInput> = {}): VendorInput => ({
   localId: KEY, kind: 'supplier', name: 'CEF: Cardiff', ref: null, ourAccountNumber: 'HEL001', email: 'accounts@cef.example', phone: '029 2000 0000', address: '1 Dock Road\nCardiff\nCF10 1AA', vatNumber: 'GB123', terms: T30, cis: null, ...over,
 });
 
