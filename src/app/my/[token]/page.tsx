@@ -7,6 +7,7 @@ import { loadPortal } from '@/lib/crm/portal';
 import { PREVIEW_MESSAGE, previewJob } from '@/lib/crm/portal-preview';
 import { themeContext } from '@/lib/theme/server';
 import { PortalView } from './PortalView';
+import { loadPortalInvoices } from './invoices-data';
 
 export const dynamic = 'force-dynamic';
 /** Its own home-screen app: the project's manifest (installed from here, the icon opens this project) and iPhone's settings. */
@@ -36,6 +37,7 @@ export default async function CustomerPortal({
   const { paid, accepted, accept } = await searchParams;
   const data = await loadPortal(token);
   if (!data) notFound();
+  const invoices = data.mode === 'full' ? await loadPortalInvoices(data.projectId).catch(() => null) : null; // this project's invoices, found from their own token
   // Their Light / Dark / Match phone from this phone's cookie, so the toggle's first paint is right.
   const { pref } = await themeContext();
   // Staff using "View as customer": a banner, and the portal's actions are switched off (src/lib/crm/portal-preview.ts).
@@ -47,12 +49,13 @@ export default async function CustomerPortal({
           <span>
             <b>Staff preview.</b> {PREVIEW_MESSAGE}
           </span>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- an API route that ends the preview and redirects, not a page */}
           <a className="pt-btn ghost" href="/api/crm/portal-preview/exit">
             Back to the job
           </a>
         </div>
       )}
-      <PortalView data={data} paid={paid !== undefined} justAccepted={accepted !== undefined} openAccept={accept !== undefined} themePref={pref} preview={preview} base={(await onPortalHost()) ? '' : '/my'} />
+      <PortalView data={data} invoices={invoices} paid={paid !== undefined} justAccepted={accepted !== undefined} openAccept={accept !== undefined} themePref={pref} preview={preview} base={(await onPortalHost()) ? '' : '/my'} />
     </>
   );
 }

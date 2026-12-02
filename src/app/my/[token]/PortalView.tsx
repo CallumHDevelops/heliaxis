@@ -15,6 +15,8 @@ import { HandoverSection, SignCard } from './HandoverSection';
 import { Metis } from './Metis';
 import { ComingRow, dayParts, dayText, DocGroup, DocRow, Icon, money, whenText } from './parts';
 import { useEngagement } from './useEngagement';
+import { InvoicesSection } from './InvoicesSection';
+import type { PortalInvoicesView } from './invoices-model';
 import './portal.css';
 
 type Quote = NonNullable<PortalData['quote']>;
@@ -54,8 +56,10 @@ export function PortalView({
   themePref = 'system',
   preview = false,
   base = '/my',
+  invoices = null,
 }: {
   data: PortalData;
+  /** This project's invoices (invoices-data.ts), in the Payments tab. */ invoices?: PortalInvoicesView | null;
   /** '/my', or '' on portal.heliaxis.co.uk. */ base?: string;
   paid?: boolean;
   justAccepted?: boolean;
@@ -70,7 +74,7 @@ export function PortalView({
   }, [data.token, preview]);
   return (
     <BaseContext.Provider value={base}>
-      {data.mode === 'quote' ? <QuotePage data={data} openAccept={openAccept} themePref={themePref} /> : <FullPortal data={data} paid={paid} justAccepted={justAccepted} openAccept={openAccept} themePref={themePref} />}
+      {data.mode === 'quote' ? <QuotePage data={data} openAccept={openAccept} themePref={themePref} /> : <FullPortal data={data} invoices={invoices} paid={paid} justAccepted={justAccepted} openAccept={openAccept} themePref={themePref} />}
     </BaseContext.Provider>
   );
 }
@@ -511,7 +515,7 @@ const DOING: Record<string, string> = {
   complete: 'Your project is complete. Everything is kept here for you.',
 };
 
-function FullPortal({ data, paid, justAccepted, openAccept, themePref }: { data: PortalData; paid: boolean; justAccepted: boolean; openAccept: boolean; themePref: ThemePref }) {
+function FullPortal({ data, invoices, paid, justAccepted, openAccept, themePref }: { data: PortalData; invoices: PortalInvoicesView | null; paid: boolean; justAccepted: boolean; openAccept: boolean; themePref: ThemePref }) {
   const flow = useQuoteFlow(data, openAccept);
   const [tab, setTabRaw] = useState<Tab>('home');
   const [query, setQuery] = useState(0);
@@ -768,7 +772,7 @@ function FullPortal({ data, paid, justAccepted, openAccept, themePref }: { data:
       {tab === 'money' && (
         <>
           <TabTitle title="Payments" sub="What your project costs, what you’ve paid and what’s left, with your invoices." />
-          <MoneyTab data={data} depositDue={depositDue} />
+          <MoneyTab data={data} depositDue={depositDue} invoices={invoices} />
         </>
       )}
 
@@ -1009,7 +1013,7 @@ function SystemTab({ data }: { data: PortalData }) {
   );
 }
 
-function MoneyTab({ data, depositDue }: { data: PortalData; depositDue: boolean }) {
+function MoneyTab({ data, depositDue, invoices }: { data: PortalData; depositDue: boolean; invoices: PortalInvoicesView | null }) {
   const m = data.extras?.money;
   const pct = m?.total ? Math.min(100, Math.round((m.paid / m.total) * 100)) : 0;
   return (
@@ -1049,6 +1053,7 @@ function MoneyTab({ data, depositDue }: { data: PortalData; depositDue: boolean 
             <p className="pt-muted">Your agreed price will show here once it’s on your account. Your payments and invoices are below.</p>
           )}
         </section>
+        {invoices && <InvoicesSection token={data.token} view={invoices} />}
         {depositDue && data.deposit && (
           <section className="pt-card pt-action">
             <span className="pt-badge">To pay now</span>
