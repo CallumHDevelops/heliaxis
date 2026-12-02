@@ -383,3 +383,4 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
 .brandstrip .est-brand img{height:34px;width:auto;max-width:170px;object-fit:contain;display:block}
 .brandstrip .est-brand-copy{display:contents}
 @media(prefers-reduced-motion:reduce){.brandstrip .marquee .track{animation:none}}
+.est-hint--privacy{font-size:.74rem;opacity:.85}.est-hint--privacy a{color:inherit}

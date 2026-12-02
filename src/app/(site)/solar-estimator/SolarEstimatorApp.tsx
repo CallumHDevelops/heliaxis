@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import {
   BUSINESS_HOURS,
@@ -336,6 +337,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
               </div>
               )}
               {roofLookup && !skipLookup && <p className="est-hint">We find your roof from satellite pictures, so there is nothing to measure or guess.{' '}<button type="button" className="est-link" onClick={() => setSkipLookup(true)}>I would rather answer a few roof questions</button></p>}
+              <p className="est-hint est-hint--privacy">
+                We keep the address you check so we can write to you about solar. Rather we didn’t? Tell us on 01633 965205 or hello@heliaxis.co.uk and we’ll stop. <Link href="/privacy-policy">Privacy policy</Link>
+              </p>
               {!picker && postcode && !pcOk && <p className="est-hint">Enter a full UK postcode, such as CF10 1AA.</p>}
             </>
           )}

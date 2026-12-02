@@ -26,6 +26,9 @@ export default async function EstimatorAdmin() {
             <span className="crmh-sum">The prices and assumptions behind heliaxis.co.uk/solar-estimator</span>
           </div>
           <div className="crmh-head__r">
+            <Link href="/admin/sales/estimator/lookups" className="crm-btn crm-btn--ghost">
+              Addresses looked up
+            </Link>
             <a href="/solar-estimator" target="_blank" rel="noreferrer" className="crm-btn crm-btn--ghost">
               Open the estimator
             </a>

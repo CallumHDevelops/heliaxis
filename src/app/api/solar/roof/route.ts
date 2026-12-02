@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
+import { recordLookup } from '@/lib/estimator/lookups';
 import { fallbackYield } from '@/lib/estimator/calc';
 import { pvgisYield } from '@/lib/estimator/pvgis';
 import { buildingOutline } from '@/lib/estimator/osm';
@@ -147,7 +148,10 @@ export async function GET(req: Request) {
   const partyGap = est.partyWallGapM;
   const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}|ai${roofAiOn() ? 1 : 0}`;
   const hit = cache.get(ck);
-  if (hit && Date.now() - hit.at < 86400_000) return json(hit.value);
+  if (hit && Date.now() - hit.at < 86400_000) {
+    note(hit.value, pc);
+    return json(hit.value);
+  }
 
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x';
   if (allowed(ip) !== 'ok') return json({ found: false, reason: 'busy' } satisfies Miss);
@@ -202,5 +206,17 @@ export async function GET(req: Request) {
   // Only a good answer is remembered: a failure is tried again next time, so fixing a setting works at once.
   if (result.found) cache.set(ck, { at: Date.now(), value: result });
   if (cache.size > 2000) cache.clear();
+  note(result, pc, line);
   return json(result);
+}
+
+/** Every address looked up goes on the list behind the follow-up letters, after the answer has gone. */
+function note(r: Found | Miss, pc: string, line?: string) {
+  const address = 'address' in r && typeof r.address === 'string' && r.address ? r.address : line ? `${line}, ${pc}` : '';
+  if (!address) return;
+  const postcode = (r as { postcode?: string }).postcode || address.match(/[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}/i)?.[0] || pc;
+  const roof = r.found
+    ? { found: true, maxPanels: r.roof.maxPanels, planes: r.roof.segments, bearing: r.roof.bearing, pitch: r.roof.angle, storeys: r.map?.storeys ?? null, kwhPerKwp: Math.round(r.kwhPerKwp) }
+    : { found: false, reason: r.reason };
+  after(() => recordLookup({ address, postcode, lat: r.found ? r.lat : null, lng: r.found ? r.lng : null, roof }));
 }

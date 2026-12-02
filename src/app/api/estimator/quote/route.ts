@@ -1,3 +1,4 @@
+import { linkLookupToEnquiry } from '@/lib/estimator/lookups';
 import { after, NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -133,6 +134,8 @@ export async function POST(req: NextRequest) {
       // The click id on the enquiry, so survey booked / quote sent / won join up with the ad (src/lib/meta-capi.ts sendStageToMeta).
       if (fbc) await db.from('enquiries').update({ meta_fbc: fbc }).eq('id', enquiryId).then(() => null, () => null);
       await ensureOpportunity(enquiryId, source);
+      // The looked-up address now has an enquiry: the follow-up letters leave it out.
+      await linkLookupToEnquiry(address, postcode, enquiryId);
       await db.from('crm_lead_origins').update(channelFields).eq('enquiry_id', enquiryId).then(() => null, () => null);
     });
     after(() => notifyEnquiryTeam(`New estimate request: ${name}${postcode ? ` (${postcode})` : ''}`, `${gbp50(r.costLow)} – ${gbp50(r.costHigh)} · ${r.panels} panels · ${reference}`, `/admin/enquiries?enquiry=${enquiryId}`, { tag: `enq-${enquiryId}`, ref: leadRef(enquiryId) }).catch(() => {}));

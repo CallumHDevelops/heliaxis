@@ -210,3 +210,9 @@ a.qb-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; 
 .est-savebar .crm-small { flex: 1 1 auto; }
 .est-savebar.is-dirty { border-color: var(--solar, #f8bc1e); }
 .est-savebar.is-dirty .crm-small { font-weight: 600; }
+/* Estimator addresses */
+.est-lk{width:100%;border-collapse:collapse;font-size:.9rem;margin-top:14px}
+.est-lk th,.est-lk td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line,#e5dfd2);vertical-align:middle}
+.est-lk th{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#6b665c)}
+.est-lk tr.is-out td{opacity:.5}
+.est-lk-acts{display:inline-flex;gap:6px;flex-wrap:wrap}
