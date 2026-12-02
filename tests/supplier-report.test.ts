@@ -170,6 +170,27 @@ describe('the pieces on their own', () => {
   it('committedByProject groups POs with no project', () => {
     expect(committedByProject([po('a', 'sent', 100, null, null)]).projects).toEqual([{ project_id: null, ref: 'No project', pence: 100, count: 1 }]);
   });
+  it('a paid PO (a labour PO standing in for the invoice) or one with an invoice total is not committed', () => {
+    const paidLabour: PoRow = { ...po('l', 'delivered', 50000, 'p', 'HX'), paid_on: '2026-11-20' };
+    const invoicedNoRef: PoRow = { ...po('m', 'sent', 30000, 'p', 'HX'), supplier_invoice_pence: 30000 };
+    expect(committedByProject([paidLabour, invoicedNoRef, po('o', 'sent', 100, 'p', 'HX')]).total).toBe(100);
+    expect(committedByProject([{ ...po('n', 'sent', 100, 'p', 'HX'), paid_on: null, supplier_invoice_pence: null }]).total).toBe(100);
+  });
+  it('a bill entered inclusive of tax counts its spend ex VAT', () => {
+    const inc = (lines: unknown[], total: number, tax: number): Doc => ({
+      ...bill('ti', '2026-12-01', null, 0, 0),
+      doc: { GlobalTaxCalculation: 'TaxInclusive', TotalAmt: total, TxnTaxDetail: { TotalTax: tax }, Line: lines },
+    });
+    // gross line amounts (120 + 60.01 = 180.01 inc VAT, 30.00 VAT): net 150.01 shared across the lines, adding up exactly
+    const s = spend([inc([line(120, 'c1', 'k1'), line(60.01, 'c2', 'k2')], 180.01, 30)], '2026-12-01', '2026-12-31', { c1: { id: 'P1', ref: 'HX-1' } }, { k1: 'Solar' });
+    expect(s.total).toBe(15001);
+    expect(s.byProject.reduce((n, p) => n + p.pence, 0)).toBe(15001);
+    expect(s.byTech.find((t) => t.key === 'Solar')!.pence).toBe(10000);
+    // lines already net (they add up to the total less VAT): left as they are
+    expect(spend([inc([line(100)], 120, 20)], '2026-12-01', '2026-12-31', {}, {}).total).toBe(10000);
+    // tax-excluded bills are unchanged
+    expect(spend([{ ...bill('te', '2026-12-01', null, 0, 0), doc: { GlobalTaxCalculation: 'TaxExcluded', TotalAmt: 120, TxnTaxDetail: { TotalTax: 20 }, Line: [line(100)] } }], '2026-12-01', '2026-12-31', {}, {}).total).toBe(10000);
+  });
   it('a supplier invoice ref of only spaces still counts as not invoiced', () => {
     expect(committedByProject([po('a', 'sent', 100, 'p', 'HX', '  ')]).total).toBe(100);
   });

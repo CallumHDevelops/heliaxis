@@ -206,7 +206,8 @@ export async function updateContact(key: string, contactId: string, c: Omit<Cont
 
 export async function deleteContact(key: string, contactId: string, by: string): Promise<void> {
   const accountId = await contactAccount(key, contactId);
-  await db().from('supplier_contacts').delete().eq('id', contactId);
+  const { error } = await db().from('supplier_contacts').delete().eq('id', contactId);
+  if (error) throw new SupplierError('Could not remove the contact.', 500);
   await logEvent(accountId, by, 'contact_removed', { id: contactId });
 }
 
@@ -331,7 +332,7 @@ async function vendorDocs(vendorIds: string[], today: string): Promise<DocRow[]>
 /** HAP purchase orders by party key: supply POs by supplier, labour POs by the subcontractor behind the trade on the job. */
 async function posByParty(parties: Party[]): Promise<Map<string, PoRow[]>> {
   const out = new Map<string, PoRow[]>();
-  const cols = 'id, po_number, project_id, status, gross_pence, supplier_invoice_ref, created_at, supplier_id, assignment_id';
+  const cols = 'id, po_number, project_id, status, gross_pence, supplier_invoice_ref, supplier_invoice_pence, paid_on, created_at, supplier_id, assignment_id';
   const supIds = parties.filter((p) => p.kind === 'supplier').map((p) => p.party_id);
   const subIds = parties.filter((p) => p.kind === 'subcontractor').map((p) => p.party_id);
   type Raw = Omit<PoRow, 'project_ref'> & { supplier_id: string | null; assignment_id: string | null };
@@ -359,7 +360,7 @@ async function posByParty(parties: Party[]): Promise<Map<string, PoRow[]>> {
   }
   for (const { key, po } of raw) {
     const list = out.get(key) ?? [];
-    list.push({ id: po.id, po_number: po.po_number, project_id: po.project_id, project_ref: po.project_id ? (refs.get(po.project_id) ?? null) : null, status: po.status, gross_pence: Number(po.gross_pence ?? 0), supplier_invoice_ref: po.supplier_invoice_ref, created_at: po.created_at });
+    list.push({ id: po.id, po_number: po.po_number, project_id: po.project_id, project_ref: po.project_id ? (refs.get(po.project_id) ?? null) : null, status: po.status, gross_pence: Number(po.gross_pence ?? 0), supplier_invoice_ref: po.supplier_invoice_ref, supplier_invoice_pence: po.supplier_invoice_pence === null || po.supplier_invoice_pence === undefined ? null : Number(po.supplier_invoice_pence), paid_on: po.paid_on ?? null, created_at: po.created_at });
     out.set(key, list);
   }
   return out;

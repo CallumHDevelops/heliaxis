@@ -19,6 +19,10 @@ export type PoRow = {
   status: string;
   gross_pence: number;
   supplier_invoice_ref: string | null;
+  /** Their invoice total, when recorded: the PO is invoiced even if the reference was left blank. */
+  supplier_invoice_pence?: number | null;
+  /** Paid (labour POs often stand in for the invoice): no longer committed spend. */
+  paid_on?: string | null;
   created_at: string;
 };
 
@@ -154,8 +158,12 @@ export function nextPaymentDate(bills: Doc[], today: string): string | null {
 
 /* ── Purchase orders: committed spend ─────────────────────────────────────────────────────────────────────────────── */
 
-/** Open POs not yet invoiced: sent, confirmed or delivered, with no supplier invoice recorded. Drafts are not committed. */
-export const isCommitted = (p: PoRow) => ['sent', 'confirmed', 'delivered'].includes(p.status) && !(p.supplier_invoice_ref ?? '').trim();
+/**
+ * Open POs not yet invoiced or paid: sent, confirmed or delivered, with no supplier invoice (reference or total) recorded and no
+ * paid date. Drafts are not committed.
+ */
+export const isCommitted = (p: PoRow) =>
+  ['sent', 'confirmed', 'delivered'].includes(p.status) && !(p.supplier_invoice_ref ?? '').trim() && (p.supplier_invoice_pence === null || p.supplier_invoice_pence === undefined) && !p.paid_on;
 
 export type ProjectAmount = { project_id: string | null; ref: string; pence: number; count: number };
 
@@ -235,7 +243,32 @@ type LineDetail = { CustomerRef?: { value?: string }; ClassRef?: { value?: strin
 export type Spend = { total: number; byProject: { key: string; label: string; pence: number }[]; byTech: { key: string; pence: number }[] };
 
 /**
- * Spend in [from, to] by bill date: each expense line's Amount (QuickBooks keeps line amounts exclusive of VAT), grouped by the
+ * Each expense line's ex-VAT pence. A TaxExcluded bill's line Amounts are already net. A bill entered 'Inclusive of tax' can carry
+ * gross line Amounts: when its lines add up to the bill total (TotalAmt) and it has VAT (TxnTaxDetail.TotalTax), the net total is
+ * shared across the lines in proportion, rounded so the lines add up to it exactly. Lines that already add up to the net total
+ * are left as they are.
+ */
+export function netLinePence(doc: Record<string, unknown> | null | undefined, lines: Line[]): number[] {
+  const amounts = lines.map((l) => toPence(l.Amount));
+  if (doc?.GlobalTaxCalculation !== 'TaxInclusive') return amounts;
+  const tax = toPence((doc.TxnTaxDetail as { TotalTax?: unknown } | undefined)?.TotalTax ?? 0);
+  const gross = toPence(doc.TotalAmt ?? 0);
+  const sum = amounts.reduce((n, a) => n + a, 0);
+  if (tax <= 0 || sum === 0 || sum !== gross) return amounts;
+  const net = gross - tax;
+  let cum = 0;
+  let prev = 0;
+  return amounts.map((a) => {
+    cum += a;
+    const upTo = Math.round((cum * net) / sum);
+    const share = upTo - prev;
+    prev = upTo;
+    return share;
+  });
+}
+
+/**
+ * Spend in [from, to] by bill date: each expense line's amount ex VAT (see netLinePence), grouped by the
  * project on the line (its CustomerRef, a HAP project's sub-customer) and the technology (its ClassRef, from qbo_class_map).
  * Each line counts once in each grouping, so a multi-technology project never double counts.
  */
@@ -246,9 +279,10 @@ export function spend(bills: Doc[], from: string, to: string, projects: ReportIn
   for (const b of bills.filter(live)) {
     if (!b.txn_date || b.txn_date < from || b.txn_date > to) continue;
     const lines = (Array.isArray(b.doc?.Line) ? (b.doc!.Line as Line[]) : []).filter((l) => l.DetailType === 'AccountBasedExpenseLineDetail' || l.DetailType === 'ItemBasedExpenseLineDetail');
-    for (const l of lines) {
+    const nets = netLinePence(b.doc, lines);
+    lines.forEach((l, i) => {
       const d = l.AccountBasedExpenseLineDetail ?? l.ItemBasedExpenseLineDetail ?? {};
-      const pence = toPence(l.Amount);
+      const pence = nets[i];
       total += pence;
       const cust = d.CustomerRef?.value;
       const proj = cust ? projects[cust] : undefined;
@@ -260,7 +294,7 @@ export function spend(bills: Doc[], from: string, to: string, projects: ReportIn
       const cls = d.ClassRef?.value;
       const tech = cls ? (techs[cls] ?? 'Other class') : 'No technology';
       byT.set(tech, (byT.get(tech) ?? 0) + pence);
-    }
+    });
   }
   return {
     total,
