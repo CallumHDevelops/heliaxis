@@ -97,6 +97,40 @@ function partyWalls(ring: { x: number; y: number }[], g: Grid, built: Uint8Array
   return out;
 }
 
+/** A point inside a ring (even-odd), in metres. */
+function pointInRing(p: { x: number; y: number }, r: { x: number; y: number }[]): boolean {
+  let inside = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    if (r[i].y > p.y !== r[j].y > p.y && p.x < ((r[j].x - r[i].x) * (p.y - r[i].y)) / (r[j].y - r[i].y) + r[i].x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Plot lines with building a metre either side along most of their length: party walls between two homes under one roof. */
+function plotWalls(plot: { x: number; y: number }[], g: Grid, built: Uint8Array, gap: number): WallLine[] {
+  const { n } = g;
+  const on = (x: number, y: number) => { const { i, j } = xyCell(g, x, y); return i >= 0 && j >= 0 && i < n && j < n && !!built[j * n + i]; };
+  const out: WallLine[] = [];
+  for (let k = 0; k < plot.length - 1; k++) {
+    const a = plot[k];
+    const b = plot[k + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1.5) continue;
+    const nx = -(b.y - a.y) / len;
+    const ny = (b.x - a.x) / len;
+    let hits = 0;
+    let tries = 0;
+    for (let t = 0.15; t <= 0.851; t += 0.1) {
+      const x = a.x + (b.x - a.x) * t;
+      const y = a.y + (b.y - a.y) * t;
+      tries++;
+      if (on(x + nx, y + ny) && on(x - nx, y - ny)) hits++;
+    }
+    if (hits / tries >= 0.6) out.push({ a, b, gap });
+  }
+  return out;
+}
+
 type Layer = { w: number; h: number; e0: number; n0: number; sx: number; sy: number; zone: number; data: ArrayLike<number> };
 
 async function readLayer(url: string, key: string, referer: string): Promise<Layer | null> {
@@ -187,6 +221,8 @@ export type RoofAnalysis = {
   main: { bearing: number; pitch: number; areaM2: number } | null;
   /** The building outline moved (up to 2 m) to sit on the building in the picture, or null when none was given. */
   outline: LngLat[] | null;
+  /** The registered plot (Land Registry), moved with the outline, or null when none is known. */
+  plot: LngLat[] | null;
   /** How far the outline was moved to sit on the picture, in metres east and north. */
   shift: { x: number; y: number } | null;
   panelW: number;
@@ -262,7 +298,7 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
   }).filter((nb) => nb.outline.length >= 3);
 }
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number; review?: (pic: RoofPicture) => Promise<RoofReview | null> } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number; review?: (pic: RoofPicture) => Promise<RoofReview | null>; /** The registered plot (Land Registry), when one is known. */ plot?: LngLat[] | null } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -367,6 +403,21 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         }
       }
     }
+    // The registered plot: moved with the outline (both are surveyed on the same map), it says where a semi's or terrace's party wall
+    // runs. Roof outside it is next door's: when the outline spills over the plot line (a semi's pair drawn as one building), those
+    // cells are left out, so they are found as the house joined on. Only trusted when it holds most of the roof we have.
+    const plot = opts.plot && opts.plot.length >= 4 ? opts.plot.map((p) => ({ x: (p.lng - centre.lng) * mPerLng + (shift?.x ?? 0), y: (p.lat - centre.lat) * mPerLat + (shift?.y ?? 0) })) : null;
+    let plotUsed = false;
+    if (plot) {
+      const inPlot = (x: number, y: number) => pointInRing({ x, y }, plot);
+      const ours: number[] = [];
+      for (let k = 0; k < n * n; k++) if (g.ok[k]) ours.push(k);
+      const out = ours.filter((k) => { const { x, y } = cellXY(g, k % n, (k - (k % n)) / n); return ![[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dy]) => inPlot(x + dx, y + dy)); });
+      if (ours.length && out.length < ours.length * 0.7) {
+        plotUsed = true;
+        for (const k of out) g.ok[k] = 0;
+      }
+    }
     if (!poly) {
       // Without an outline, keep only the building the point is on (a connected patch of mask within a few metres).
       const start = g.ok.findIndex((v, k) => v === 1 && Math.hypot(cellXY(g, k % n, (k - (k % n)) / n).x, cellXY(g, k % n, (k - (k % n)) / n).y) < 6);
@@ -412,6 +463,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
     // The party walls: edges of our outline with next door's building straight the other side of them.
     const walls: WallLine[] = poly ? partyWalls(poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), g, built, opts.partyGap ?? PARTY_GAP_M) : [];
+    // And the plot's own lines that run across a building (building both sides of them): a party wall the outline may not show.
+    if (plot && plotUsed) walls.push(...plotWalls(plot, g, built, opts.partyGap ?? PARTY_GAP_M));
     // The AI check of the picture: it confirms, corrects or adds to what is on the roof before the panels are laid.
     let found = model.objects;
     let keepOut = model.keepOut;
@@ -458,6 +511,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         storeys: model.storeys,
         neighbours,
         outline: poly,
+        plot: plot ? ring(plot) : null,
         shift,
         main: { bearing: Math.round(mainFace.bearing), pitch: Math.round(mainFace.pitch), areaM2: Math.round(mainFace.areaM2) },
         panelW,

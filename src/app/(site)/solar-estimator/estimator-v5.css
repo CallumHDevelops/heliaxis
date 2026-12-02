@@ -584,3 +584,4 @@ body:has(.v5-booking) .est-extras{display:none}
 .est-pkg__price em{display:block;font-style:normal;font-size:.75rem;color:var(--muted)}
 @media(max-width:900px){.est-pkgs .sec-head{margin-bottom:40px}.est-pkgs__grid{gap:30px}.est-pkg{padding:22px 18px}.est-pkg__price{padding:12px 14px}.est-pkg__price b{font-size:1.2rem}}
 .est-pkgs .est-pkgs__grid{padding-top:26px}
+.est-scan__plot{animation:est-scan-in .6s ease-out both}

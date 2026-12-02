@@ -106,6 +106,28 @@ describe('analyseRoof on a semi', () => {
     expect(out.roof.neighbours[0].planes.length).toBeGreaterThanOrEqual(1);
     for (const p of out.roof.panels) expect((p.lng - centre.lng) * mLng).toBeLessThan(0.1);
   });
+  it('with the outline round the whole pair, the Land Registry plot splits it: our half, next door as a neighbour, a party wall', async () => {
+    vi.stubGlobal('fetch', async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? mask : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    });
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const mLat = 111320;
+    const mLng = 111320 * Math.cos((centre.lat * Math.PI) / 180);
+    const ll = (x: number, y: number) => ({ lat: centre.lat + y / mLat, lng: centre.lng + x / mLng });
+    // The building outline is the whole pair; our plot is the west half and its garden.
+    const pair = [ll(-5, -3.5), ll(5, -3.5), ll(5, 3.5), ll(-5, 3.5)];
+    const plot = [ll(-12, -15), ll(0, -15), ll(0, 15), ll(-12, 15), ll(-12, -15)];
+    const out = await analyseRoof(centre, pair, 'k', 'https://heliaxis.co.uk', { plot });
+    if (!out.ok) throw new Error(out.why);
+    expect(out.roof.plot?.length).toBe(5);
+    expect(out.roof.neighbours).toHaveLength(1);
+    // Panels stay on our half, the party wall's gap from the middle.
+    expect(out.roof.panels.length).toBeGreaterThan(0);
+    for (const p of out.roof.panels) expect((p.lng - centre.lng) * mLng).toBeLessThan(0);
+  });
 });
 
 describe('lining the map up with the picture', () => {

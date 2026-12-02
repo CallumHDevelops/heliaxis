@@ -28,7 +28,7 @@ export function RoofScan({ hit, onDone }: { hit: RoofHit; onDone: () => void }) 
   const planes = useMemo(() => (map?.planes ?? []).filter((p) => p.areaM2 >= 3).slice(0, 6), [map]);
   const objects = useMemo(() => map?.objects ?? [], [map]);
   const lines = useMemo<Line[]>(() => {
-    const out: Line[] = [{ key: 'b', text: map?.storeys ? `Found your building: ${map.storeys === 1 ? 'one storey' : `${map.storeys} storeys`}` : 'Found your building' }];
+    const out: Line[] = [...(map?.plot ? [{ key: 'plot', text: 'Found your property’s boundary' }] : []), { key: 'b', text: map?.storeys ? `Found your building: ${map.storeys === 1 ? 'one storey' : `${map.storeys} storeys`}` : 'Found your building' }];
     if (planes.length) planes.forEach((p, i) => out.push({ key: `p${i}`, text: `Roof face ${planeLetter(i)}: faces ${compassWord(p.bearing)}, ${Math.round(p.pitch)}°, ${Math.round(p.areaM2)} m²` }));
     else out.push({ key: 'p0', text: `Main roof: faces ${compassWord(hit.roof.bearing)}, ${hit.roof.angle}°, about ${hit.roof.areaM2} m²` });
     out.push({ key: 'o', text: objects.length ? `Kept clear of ${objectWords(objects.map((o) => o.kind))}` : 'Nothing on the roof in the way' });
@@ -59,7 +59,7 @@ export function RoofScan({ hit, onDone }: { hit: RoofHit; onDone: () => void }) 
   // Zoom in on the building so its faces fill the picture: the outline (or the faces) about 60% of the width, at most 2.4 times.
   const zoom = useMemo(() => {
     if (!map) return null;
-    const ring = map.outline ?? planes.flatMap((p) => p.outer);
+    const ring = [...(map.outline ?? planes.flatMap((p) => p.outer)), ...(map.plot ?? [])];
     if (ring.length < 3) return null;
     const pts = ring.map((g) => toPixel(g, map.centre));
     const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
@@ -80,6 +80,9 @@ export function RoofScan({ hit, onDone }: { hit: RoofHit; onDone: () => void }) 
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={map.imageUrl} alt={`Satellite picture of ${hit.address}`} />
           <svg viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            {map.plot && map.plot.length > 3 && (
+              <polygon className="est-scan__plot" points={pointsAttr(map.plot.map(px))} fill="none" stroke="#f8bc1e" strokeWidth={2.2 / (zoom?.k ?? 1)} strokeDasharray={`${7 / (zoom?.k ?? 1)} ${5 / (zoom?.k ?? 1)}`} strokeLinejoin="round" />
+            )}
             {map.outline && (
               <>
                 <path className="est-scan__dim" d={`M0,0H${MAP_SIZE}V${MAP_SIZE}H0Z M${map.outline.map((g) => { const q = px(g); return `${q.x.toFixed(1)},${q.y.toFixed(1)}`; }).join(' L')}Z`} fill="rgba(12,12,10,.4)" fillRule="evenodd" />

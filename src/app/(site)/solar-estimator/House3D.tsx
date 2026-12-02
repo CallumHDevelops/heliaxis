@@ -401,6 +401,22 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           }
         }
       }
+      // The registered plot (Land Registry): a dashed gold line round the land, on the ground.
+      if (map.plot && map.plot.length > 3) {
+        const gold = new THREE.MeshBasicMaterial({ color: 0xf8bc1e });
+        const pts = map.plot.map(loc);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          for (let t = 0; t < len; t += 1.3) {
+            const e = Math.min(len, t + 0.8);
+            const p0 = V(a.x + ((b.x - a.x) * t) / len, a.y + ((b.y - a.y) * t) / len, 0.05);
+            const p1 = V(a.x + ((b.x - a.x) * e) / len, a.y + ((b.y - a.y) * e) / len, 0.05);
+            scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(p0, p1), 1, 0.06, 6, false), gold));
+          }
+        }
+      }
 
       // Objects on the roof: chimneys and vents at their real height; skylights and old panels flat on the roof.
       const tags: { el: HTMLSpanElement; at: import('three').Vector3 }[] = [];

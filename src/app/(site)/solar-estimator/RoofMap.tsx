@@ -27,6 +27,13 @@ export function SolarMap({ map, panels, address, plain = false, planes = false }
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={map.imageUrl} alt={`Satellite picture of ${address}`} onError={() => setFailed(true)} />
         <svg viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          {map.plot && map.plot.length > 3 && (
+            // The registered plot (Land Registry): the property's boundary, a dashed gold line round the land.
+            <g className="est-plot">
+              <polygon points={pointsAttr(map.plot.map((g) => toPixel(g, map.centre)))} fill="none" stroke="rgba(33,31,24,.75)" strokeWidth="5" strokeLinejoin="round" />
+              <polygon points={pointsAttr(map.plot.map((g) => toPixel(g, map.centre)))} fill="rgba(248,188,30,.06)" stroke="#f8bc1e" strokeWidth="2.6" strokeDasharray="9 6" strokeLinejoin="round" />
+            </g>
+          )}
           {outline && (
             <>
               {/* The rest of the picture is dimmed a little, and the property lit with a light wash, so it is clear which building we mean. */}
@@ -81,7 +88,7 @@ export function SolarMap({ map, panels, address, plain = false, planes = false }
         </svg>
       </div>
       {!plain && <figcaption>
-        {shown.length} panels shown as an indicative layout{outline ? ', with the outline of the building' : ''}. A survey confirms what fits. Includes solar data and imagery from Google{outline ? '; building outline from Ordnance Survey data © Crown copyright and database rights, or © OpenStreetMap contributors' : ''}.
+        {shown.length} panels shown as an indicative layout{outline ? ', with the outline of the building' : ''}. A survey confirms what fits. Includes solar data and imagery from Google{outline ? '; building outline from Ordnance Survey data © Crown copyright and database rights, or © OpenStreetMap contributors' : ''}{map.plot ? `. Plot boundary (dashed) from HM Land Registry INSPIRE Index Polygons: Crown copyright and database rights ${new Date().getFullYear()}, reproduced with the permission of HM Land Registry; polygons Crown copyright and database rights Ordnance Survey AC0000851063` : ''}.
       </figcaption>}
     </figure>
   );
