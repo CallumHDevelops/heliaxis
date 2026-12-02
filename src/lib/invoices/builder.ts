@@ -285,6 +285,73 @@ function quoteWarnings(quote: BuilderQuote | null): InvoiceWarning[] {
 /** Invoices that count: raised (pushed or later) and not voided. Drafts count for nothing until they are pushed. */
 export const isRaised = (i: Pick<InvoiceRow, 'status'>) => i.status !== 'draft' && i.status !== 'void';
 
+/**
+ * Gross invoiced towards the quote so far: the project's raised deposit and stage invoices, each less the raised credit notes
+ * against it (as the final invoice deducts them), never below zero each. `excludeId` leaves out the draft being checked.
+ */
+export function raisedTowardsQuote(prior: InvoiceRow[], projectId: string, excludeId?: string | null): number {
+  const mine = prior.filter((i) => i.project_id === projectId && i.id !== excludeId);
+  const credits = mine.filter((i) => isRaised(i) && i.kind === 'credit_note');
+  return mine
+    .filter((i) => isRaised(i) && (i.kind === 'deposit' || i.kind === 'stage'))
+    .reduce((a, i) => a + Math.max(0, i.gross_pence - credits.filter((c) => c.credit_for === i.id).reduce((s, c) => s + c.gross_pence, 0)), 0);
+}
+
+/** Gross already credited on an invoice: every credit note against it that is not void (drafts too, so two drafts cannot both pass). */
+export function creditedSoFar(prior: InvoiceRow[], invoiceId: string, excludeId?: string | null): number {
+  return prior.filter((c) => c.kind === 'credit_note' && c.credit_for === invoiceId && c.status !== 'void' && c.id !== excludeId).reduce((a, c) => a + c.gross_pence, 0);
+}
+
+const sameLabel = (a: string | null | undefined, b: string | null | undefined) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+/** The other stage invoices (draft or raised, not void) with this label on the project. */
+const sameStage = (prior: InvoiceRow[], projectId: string, label: string | null, excludeId?: string | null) =>
+  prior.filter((i) => i.kind === 'stage' && i.status !== 'void' && i.project_id === projectId && i.id !== excludeId && sameLabel(i.stage_label, label));
+
+const stageExists = (others: InvoiceRow[]) =>
+  warn('warn', 'stage_exists', others.some(isRaised) ? 'A stage invoice with this label has already been raised for this project.' : 'There is already a draft stage invoice with this label for this project.');
+
+/** What a saved draft is checked against when it is edited: the quote (deposit, stage), the invoice it credits, the project's invoices. */
+export type LimitContext = { quote?: BuilderQuote | null; invoice?: InvoiceRow | null; prior?: InvoiceRow[] };
+
+/** The warnings limitWarnings works out; on an edit they replace the ones the draft had, never add to them. */
+export const LIMIT_CODES = new Set(['no_source', 'no_accepted_quote', 'deposit_over_total', 'over_invoiced', 'stage_exists', 'over_credit']);
+
+/**
+ * The money limits for a draft as it is now, the same rules the builder applies: a deposit no more than the quote, deposits and
+ * stages together no more than the quote (net of credit notes against them), a credit no more than is left on the invoice. A
+ * deposit, stage or credit note whose source cannot be found is blocked. Nothing for a final (its limit is the balance line rule).
+ */
+export function limitWarnings(
+  d: { id?: string | null; kind: InvoiceKind; project_id: string; gross_pence: number; stage_label?: string | null; credit_for?: string | null },
+  ctx: LimitContext,
+): InvoiceWarning[] {
+  const out: InvoiceWarning[] = [];
+  const prior = ctx.prior ?? [];
+  if (d.kind === 'deposit' || d.kind === 'stage') {
+    const q = ctx.quote;
+    if (!q) return [warn('block', 'no_source', 'The quote this draft was made from cannot be found.')];
+    if (q.status !== 'accepted') out.push(warn('block', 'no_accepted_quote', `Quote ${q.number} has not been accepted.`));
+    const gross = totalsOf(q.content).gross;
+    const raised = raisedTowardsQuote(prior, d.project_id, d.id);
+    if (d.kind === 'deposit' && d.gross_pence > gross) out.push(warn('block', 'deposit_over_total', `The deposit (${money(d.gross_pence)}) is more than the quote total (${money(gross)}).`));
+    else if (raised + d.gross_pence > gross) out.push(warn('block', 'over_invoiced', `With this invoice, deposits and stages would come to ${money(raised + d.gross_pence)}, more than the quote total (${money(gross)}).`));
+    if (d.kind === 'stage') {
+      const others = sameStage(prior, d.project_id, d.stage_label ?? null, d.id);
+      if (others.length) out.push(stageExists(others));
+    }
+  } else if (d.kind === 'credit_note') {
+    const inv = ctx.invoice;
+    if (!inv || inv.id !== d.credit_for) return [warn('block', 'no_source', 'The invoice this credit note corrects cannot be found.')];
+    const left = inv.gross_pence - creditedSoFar(prior, inv.id, d.id);
+    if (d.gross_pence > left) out.push(warn('block', 'over_credit', `The credit (${money(d.gross_pence)}) is more than is left to credit on the invoice (${money(left)}).`));
+  }
+  return out;
+}
+
+/** Blocks an edit cannot clear (nothing in a draft's editable fields changes them). A draft that has one is not saved. */
+export const PERMANENT_BLOCKS = new Set(['no_reason', 'credit_of_credit', 'credit_of_draft', 'credit_of_void']);
+
 function finish(base: Omit<InvoiceDraft, 'totals' | 'warnings'>, warnings: InvoiceWarning[]): InvoiceDraft {
   const all = [...warnings, ...lineWarnings(base.lines, base.kind)];
   // One warning per code: the first is the most specific.
@@ -328,9 +395,11 @@ export function buildDeposit(quote: BuilderQuote, project: BuilderProject, opts:
   const dates = datesOf(opts, DEPOSIT_TERMS_DAYS);
   const dep = Math.round(Number(quote.deposit_pence) || 0);
   const gross = totalsOf(quote.content).gross;
+  const raised = raisedTowardsQuote(opts.prior ?? [], project.id);
   let lines: InvoiceLine[] = [];
   if (dep <= 0) warnings.push(warn('block', 'no_deposit', `Quote ${quote.number} has no deposit.`));
   else if (dep > gross) warnings.push(warn('block', 'deposit_over_total', `The deposit (${money(dep)}) is more than the quote total (${money(gross)}).`));
+  else if (raised + dep > gross) warnings.push(warn('block', 'over_invoiced', `With this deposit, deposits and stages would come to ${money(raised + dep)}, more than the quote total (${money(gross)}).`));
   else {
     const r = paymentLines('dep', `Deposit for ${ref(quote)}`, dep, quote, 'deposit');
     lines = r.lines;
@@ -346,7 +415,8 @@ export function buildDeposit(quote: BuilderQuote, project: BuilderProject, opts:
 
 /**
  * A stage invoice: a fixed gross amount, or a percentage of the quote's gross rounded down to the penny (the HX-OG-05 schedule's
- * rule). VAT split as for the deposit. `prior` (the project's invoices) stops the deposits and stages invoiced going over the quote.
+ * rule). VAT split as for the deposit. `prior` (the project's invoices) stops the deposits and stages invoiced (net of credit notes
+ * against them) going over the quote, and flags another stage with the same label.
  */
 export function buildStage(quote: BuilderQuote, project: BuilderProject, stage: StageInput, opts: BuildOpts & { prior?: InvoiceRow[] } = {}): InvoiceDraft {
   const warnings = quoteWarnings(quote);
@@ -360,8 +430,7 @@ export function buildStage(quote: BuilderQuote, project: BuilderProject, stage: 
         ? Math.floor((gross * Number(stage.percent)) / 100)
         : 0;
   let lines: InvoiceLine[] = [];
-  const raised = (opts.prior ?? []).filter((i) => isRaised(i) && (i.kind === 'deposit' || i.kind === 'stage') && i.project_id === project.id);
-  const raisedGross = raised.reduce((a, i) => a + i.gross_pence, 0);
+  const raisedGross = raisedTowardsQuote(opts.prior ?? [], project.id);
   if (amount <= 0) warnings.push(warn('block', 'no_amount', 'The stage needs an amount or a percentage above zero.'));
   else if (raisedGross + amount > gross) warnings.push(warn('block', 'over_invoiced', `With this stage, deposits and stages would come to ${money(raisedGross + amount)}, more than the quote total (${money(gross)}).`));
   else {
@@ -369,6 +438,8 @@ export function buildStage(quote: BuilderQuote, project: BuilderProject, stage: 
     lines = r.lines;
     if (r.short) warnings.push(warn('info', 'stage_rounded', `${money(amount)} cannot be split into net and VAT exactly; the invoice is ${money(amount - r.short)}.`));
   }
+  const others = sameStage(opts.prior ?? [], project.id, label);
+  if (others.length) warnings.push(stageExists(others));
   return finish({ project_id: project.id, quote_id: quote.id, kind: 'stage', title: `${label}: ${ref(quote)}`, stage_label: label, credit_for: null, lines, ...dates }, warnings);
 }
 
@@ -501,8 +572,7 @@ export function buildCreditNote(invoice: InvoiceRow, opts: CreditOpts): InvoiceD
   if (invoice.kind === 'credit_note') warnings.push(warn('block', 'credit_of_credit', 'A credit note cannot be credited.'));
   if (invoice.status === 'draft') warnings.push(warn('block', 'credit_of_draft', 'This invoice is still a draft: edit it instead.'));
   if (invoice.status === 'void') warnings.push(warn('block', 'credit_of_void', 'This invoice has been voided.'));
-  const credited = (opts.priorCredits ?? []).filter((c) => c.kind === 'credit_note' && c.credit_for === invoice.id && c.status !== 'void').reduce((a, c) => a + c.gross_pence, 0);
-  const left = invoice.gross_pence - credited;
+  const left = invoice.gross_pence - creditedSoFar(opts.priorCredits ?? [], invoice.id);
 
   let lines: InvoiceLine[] = [];
   if (opts.lines && opts.lines.length) {
@@ -553,9 +623,15 @@ export type PatchResult =
 
 /**
  * A draft after an edit, checked: item lines may be changed, added or removed (each repriced by the quote's rule), deduction lines
- * are kept exactly as built (they mirror invoices already raised), totals and line warnings are worked out again. Pure.
+ * are kept exactly as built (they mirror invoices already raised), totals and line warnings are worked out again, and so are the
+ * money limits (limitWarnings) against `ctx`, replacing the ones the draft had. Pure.
  */
-export function applyDraftPatch(row: Pick<InvoiceRow, 'kind' | 'lines' | 'warnings' | 'issue_date' | 'due_date'>, patch: DraftPatch, projectCodes: readonly string[] | null): PatchResult {
+export function applyDraftPatch(
+  row: Pick<InvoiceRow, 'id' | 'kind' | 'project_id' | 'stage_label' | 'credit_for' | 'lines' | 'warnings' | 'issue_date' | 'due_date'>,
+  patch: DraftPatch,
+  projectCodes: readonly string[] | null,
+  ctx: LimitContext,
+): PatchResult {
   const fields: Partial<Extract<PatchResult, { ok: true }>['fields']> = {};
   if (patch.title !== undefined) {
     const t = String(patch.title ?? '').trim().slice(0, 300);
@@ -615,7 +691,11 @@ export function applyDraftPatch(row: Pick<InvoiceRow, 'kind' | 'lines' | 'warnin
     lines = [...items, ...row.lines.filter((l) => l.kind === 'deduction')];
   }
   const t = totalsOfLines(lines);
-  return { ok: true, fields: { ...fields, lines, net_pence: t.net_pence, vat_pence: t.vat_pence, gross_pence: t.gross_pence, warnings: refreshWarnings(row.warnings ?? [], lines, row.kind) } };
+  const stage_label = fields.stage_label !== undefined ? fields.stage_label : row.stage_label;
+  const limits = limitWarnings({ id: row.id, kind: row.kind, project_id: row.project_id, gross_pence: t.gross_pence, stage_label, credit_for: row.credit_for }, ctx);
+  // A final has no limits here: what it was built with stays.
+  const kept = row.kind === 'final' ? (row.warnings ?? []) : (row.warnings ?? []).filter((w) => !LIMIT_CODES.has(w.code));
+  return { ok: true, fields: { ...fields, lines, net_pence: t.net_pence, vat_pence: t.vat_pence, gross_pence: t.gross_pence, warnings: [...limits, ...refreshWarnings(kept, lines, row.kind)] } };
 }
 
 /** May this row be deleted? Only a draft that was never sent to QuickBooks (no id, no push attempted). HAP only. */

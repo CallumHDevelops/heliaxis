@@ -204,6 +204,26 @@ describe('stage invoice', () => {
     // A draft deposit does not count.
     expect(codes(buildStage(q, project, { label: 'x', amount_pence: 400000 }, { ...D, prior: [{ ...dep, status: 'draft' }] }).warnings)).not.toContain('over_invoiced');
   });
+  it('credit notes against a deposit or stage reduce what counts towards the quote', () => {
+    const dep = row({ id: 'd0', lines: [iline('d', 500000, 0)] });
+    const cn = row({ id: 'c0', kind: 'credit_note', credit_for: 'd0', lines: [iline('c', 500000, 0)] });
+    expect(codes(buildStage(q, project, { label: 'x', amount_pence: 600000 }, { ...D, prior: [dep] }).warnings)).toContain('over_invoiced');
+    const s = buildStage(q, project, { label: 'x', amount_pence: 600000 }, { ...D, prior: [dep, cn] });
+    expect(isBlocked(s.warnings)).toBe(false);
+    expect(s.totals.gross_pence).toBe(600000);
+    // A voided credit note does not count.
+    expect(codes(buildStage(q, project, { label: 'x', amount_pence: 600000 }, { ...D, prior: [dep, { ...cn, status: 'void' }] }).warnings)).toContain('over_invoiced');
+  });
+  it('warns when a stage with the same label is already drafted or raised, ignoring voids', () => {
+    const st = row({ id: 's0', kind: 'stage', status: 'draft', stage_label: 'Delivery', lines: [iline('s', 100000, 0)] });
+    expect(codes(buildStage(q, project, { label: ' delivery ', amount_pence: 100000 }, { ...D, prior: [st] }).warnings)).toContain('stage_exists');
+    expect(codes(buildStage(q, project, { label: 'Scaffold', amount_pence: 100000 }, { ...D, prior: [st] }).warnings)).not.toContain('stage_exists');
+    expect(codes(buildStage(q, project, { label: 'Delivery', amount_pence: 100000 }, { ...D, prior: [{ ...st, status: 'void' }] }).warnings)).not.toContain('stage_exists');
+  });
+  it('a deposit is blocked when it would take deposits and stages past the quote', () => {
+    const st = row({ id: 's0', kind: 'stage', lines: [iline('s', 900000, 0)] });
+    expect(codes(buildDeposit(q, project, { ...D, prior: [st] }).warnings)).toContain('over_invoiced');
+  });
 });
 
 describe('final invoice', () => {
@@ -314,10 +334,10 @@ describe('credit note', () => {
 });
 
 describe('editing a draft', () => {
-  const draft = { kind: 'final' as const, issue_date: '2026-12-02', due_date: '2026-12-16', warnings: [{ level: 'warn' as const, code: 'no_install_date', message: 'x' }], lines: [iline('a', 1000, 20, { category: 'panels' }), iline('d', -500, 20, { kind: 'deduction', vat_pence: -100 })] };
+  const draft = { id: 'f1', project_id: 'p1', stage_label: null, credit_for: null, kind: 'final' as const, issue_date: '2026-12-02', due_date: '2026-12-16', warnings: [{ level: 'warn' as const, code: 'no_install_date', message: 'x' }], lines: [iline('a', 1000, 20, { category: 'panels' }), iline('d', -500, 20, { kind: 'deduction', vat_pence: -100 })] };
 
   it('reprices item lines by the quote rule, keeps deductions as built, recomputes totals', () => {
-    const r = applyDraftPatch(draft, { lines: [{ id: 'a', description: 'Solar panels', qty: 3, unit_pence: 333, vat_rate: 20, net_pence: 1, vat_pence: 999999 }, { kind: 'deduction', description: 'forged', qty: 1, unit_pence: -999999, vat_rate: 0 }] }, ['PV']);
+    const r = applyDraftPatch(draft, { lines: [{ id: 'a', description: 'Solar panels', qty: 3, unit_pence: 333, vat_rate: 20, net_pence: 1, vat_pence: 999999 }, { kind: 'deduction', description: 'forged', qty: 1, unit_pence: -999999, vat_rate: 0 }] }, ['PV'], {});
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.fields.lines).toHaveLength(2);
@@ -328,12 +348,59 @@ describe('editing a draft', () => {
   });
 
   it('refuses bad VAT, bad prices, bad dates and a due date before the issue date', () => {
-    expect(applyDraftPatch(draft, { lines: [{ description: 'x', qty: 1, unit_pence: 100, vat_rate: 17.5 }] }, []).ok).toBe(false);
-    expect(applyDraftPatch(draft, { lines: [{ description: 'x', qty: 1, unit_pence: 1.5, vat_rate: 0 }] }, []).ok).toBe(false);
-    expect(applyDraftPatch(draft, { lines: [{ description: '', qty: 1, unit_pence: 1, vat_rate: 0 }] }, []).ok).toBe(false);
-    expect(applyDraftPatch(draft, { due_date: '2026-02-30' }, []).ok).toBe(false);
-    expect(applyDraftPatch(draft, { due_date: '2026-12-01' }, []).ok).toBe(false);
-    expect(applyDraftPatch(draft, { title: '  ' }, []).ok).toBe(false);
+    expect(applyDraftPatch(draft, { lines: [{ description: 'x', qty: 1, unit_pence: 100, vat_rate: 17.5 }] }, [], {}).ok).toBe(false);
+    expect(applyDraftPatch(draft, { lines: [{ description: 'x', qty: 1, unit_pence: 1.5, vat_rate: 0 }] }, [], {}).ok).toBe(false);
+    expect(applyDraftPatch(draft, { lines: [{ description: '', qty: 1, unit_pence: 1, vat_rate: 0 }] }, [], {}).ok).toBe(false);
+    expect(applyDraftPatch(draft, { due_date: '2026-02-30' }, [], {}).ok).toBe(false);
+    expect(applyDraftPatch(draft, { due_date: '2026-12-01' }, [], {}).ok).toBe(false);
+    expect(applyDraftPatch(draft, { title: '  ' }, [], {}).ok).toBe(false);
+  });
+
+  // A credit note against a £12.00 deposit (£10 + VAT), saved as a draft for £6.00.
+  const dep12 = row({ id: 'dep', kind: 'deposit', status: 'sent', lines: [iline('d', 1000, 20)] });
+  const cnDraft = row({ id: 'cn1', kind: 'credit_note', status: 'draft', credit_for: 'dep', lines: [iline('c', 500, 20)] });
+  const ln = (unit: number, rate = 20) => [{ description: 'Credit', qty: 1, unit_pence: unit, vat_rate: rate, category: 'deposit' }];
+
+  it('a credit note edited above what is left on the invoice is blocked, and below it is not', () => {
+    const over = applyDraftPatch(cnDraft, { lines: ln(500000) }, [], { invoice: dep12, prior: [dep12, cnDraft] });
+    expect(over.ok && over.fields.gross_pence).toBe(600000);
+    expect(over.ok && codes(over.fields.warnings)).toContain('over_credit');
+    expect(over.ok && isBlocked(over.fields.warnings)).toBe(true);
+    const under = applyDraftPatch({ ...cnDraft, warnings: [{ level: 'block', code: 'over_credit', message: 'stale' }] }, { lines: ln(1000) }, [], { invoice: dep12, prior: [dep12, cnDraft] });
+    expect(under.ok && codes(under.fields.warnings)).not.toContain('over_credit');
+    expect(under.ok && isBlocked(under.fields.warnings)).toBe(false);
+    // Another credit note already against it counts; the draft itself does not.
+    const other = row({ id: 'cn0', kind: 'credit_note', status: 'sent', credit_for: 'dep', lines: [iline('c', 500, 20)] });
+    const both = applyDraftPatch(cnDraft, { lines: ln(600) }, [], { invoice: dep12, prior: [dep12, other, cnDraft] });
+    expect(both.ok && codes(both.fields.warnings)).toContain('over_credit');
+  });
+
+  it('a credit note whose invoice cannot be found is blocked on edit', () => {
+    const r = applyDraftPatch(cnDraft, { lines: ln(100) }, [], {});
+    expect(r.ok && codes(r.fields.warnings)).toContain('no_source');
+  });
+
+  const q10k = quote(content(line('a', 'Solar panels', 1, 1000000, 0)), { deposit_pence: 250000 });
+  const depDraft = row({ id: 'dd', kind: 'deposit', status: 'draft', lines: [iline('d', 250000, 0)] });
+
+  it('a deposit edited above the quote is blocked; edited back down the stale block goes', () => {
+    const over = applyDraftPatch(depDraft, { lines: ln(1500000, 0) }, [], { quote: q10k, prior: [depDraft] });
+    expect(over.ok && codes(over.fields.warnings)).toContain('deposit_over_total');
+    if (!over.ok) return;
+    const back = applyDraftPatch({ ...depDraft, warnings: over.fields.warnings }, { lines: ln(300000, 0) }, [], { quote: q10k, prior: [depDraft] });
+    expect(back.ok && isBlocked(back.fields.warnings)).toBe(false);
+  });
+
+  it('a stage edited so deposits and stages pass the quote is blocked (net of credit notes)', () => {
+    const dep = row({ id: 'd0', kind: 'deposit', status: 'sent', lines: [iline('d', 500000, 0)] });
+    const st = row({ id: 's1', kind: 'stage', status: 'draft', stage_label: 'Delivery', lines: [iline('s', 100000, 0)] });
+    const over = applyDraftPatch(st, { lines: ln(600000, 0) }, [], { quote: q10k, prior: [dep, st] });
+    expect(over.ok && codes(over.fields.warnings)).toContain('over_invoiced');
+    const cn = row({ id: 'c0', kind: 'credit_note', status: 'sent', credit_for: 'd0', lines: [iline('c', 500000, 0)] });
+    const ok = applyDraftPatch(st, { lines: ln(600000, 0) }, [], { quote: q10k, prior: [dep, cn, st] });
+    expect(ok.ok && isBlocked(ok.fields.warnings)).toBe(false);
+    // No quote to check against: blocked.
+    expect(codes((applyDraftPatch(st, { lines: ln(1, 0) }, [], { prior: [st] }) as { ok: true; fields: { warnings: { code: string }[] } }).fields.warnings)).toContain('no_source');
   });
 
   it('only unpushed drafts may be deleted', () => {

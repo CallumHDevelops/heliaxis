@@ -1,7 +1,7 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { cleanContent } from '@/lib/quotes/types';
-import { applyDraftPatch, buildCreditNote, buildDeposit, buildFinal, buildStage, londonYmd, mayDelete, mayEdit, type BuilderProject, type BuilderQuote, type DraftPatch, type StageInput } from './builder';
+import { applyDraftPatch, buildCreditNote, buildDeposit, buildFinal, buildStage, londonYmd, mayDelete, mayEdit, PERMANENT_BLOCKS, type BuilderProject, type BuilderQuote, type DraftPatch, type LimitContext, type StageInput } from './builder';
 import { dryRun, type DryRunReport } from './dry-run';
 import { INVOICE_KINDS, type InvoiceDraft, type InvoiceKind, type InvoiceLine, type InvoiceRow, type InvoiceWarning } from './types';
 
@@ -15,6 +15,9 @@ export type Result<T> = { ok: true; value: T } | { ok: false; status: number; er
 
 const PROJECT_COLS = 'id, project_ref, tech_codes, install_at';
 const QUOTE_COLS = 'id, number, title, status, content, deposit_pence, project_id, updated_at';
+
+/** How many ids go in one `.in()` filter. */
+const IN_CHUNK = 100;
 
 const num = (v: unknown) => (v == null ? 0 : Number(v) || 0);
 const numOrNull = (v: unknown) => (v == null ? null : Number(v));
@@ -109,6 +112,9 @@ export async function createDraftInvoice(projectId: string, kind: InvoiceKind, o
   if (!p.ok) return p;
   const d = p.value;
   if (!d.lines.length) return { ok: false, status: 409, error: d.warnings.find((w) => w.level === 'block')?.message ?? 'There is nothing to invoice.', warnings: d.warnings };
+  // A block no edit can clear (a credit note with no reason, of a draft or a void…) would leave a draft that can never be pushed.
+  const permanent = d.warnings.find((w) => w.level === 'block' && PERMANENT_BLOCKS.has(w.code));
+  if (permanent) return { ok: false, status: 409, error: permanent.message, warnings: d.warnings };
   const { data, error } = await db
     .from('crm_invoices')
     .insert({
@@ -134,13 +140,27 @@ export async function createDraftInvoice(projectId: string, kind: InvoiceKind, o
   return { ok: true, value: invoiceRow(data as Record<string, unknown>) };
 }
 
-/** Edit a draft: only while it is a draft that has never been pushed. Totals and line warnings are worked out again. */
+/** What an edited draft's money limits are checked against: the quote it came from, or the invoice it credits, and the project's invoices. */
+async function limitContext(db: Db, row: InvoiceRow): Promise<LimitContext> {
+  if (row.kind === 'final') return {};
+  const prior = await listProjectInvoices(row.project_id, db);
+  if (row.kind === 'credit_note') return { prior, invoice: prior.find((i) => i.id === row.credit_for) ?? null };
+  if (!row.quote_id) return { prior, quote: null };
+  const { data, error } = await db.from('crm_quotes').select(QUOTE_COLS).eq('id', row.quote_id).maybeSingle();
+  if (error) throw new Error('Could not read the quote.');
+  return { prior, quote: data ? quoteOf(data as Record<string, unknown>) : null };
+}
+
+/**
+ * Edit a draft: only while it is a draft that has never been pushed. Totals, line warnings and the money limits (against the quote
+ * or the credited invoice as they are now) are worked out again.
+ */
 export async function updateDraft(id: string, patch: DraftPatch, db: Db = createAdminClient()): Promise<Result<InvoiceRow>> {
   const row = await getInvoice(id, db);
   if (!row) return { ok: false, status: 404, error: 'Invoice not found.' };
   if (!mayEdit(row)) return { ok: false, status: 409, error: 'Only a draft that has not been pushed can be changed. Use a credit note to correct an issued invoice.' };
   const project = await loadProject(db, row.project_id);
-  const r = applyDraftPatch(row, patch, project?.tech_codes ?? []);
+  const r = applyDraftPatch(row, patch, project?.tech_codes ?? [], await limitContext(db, row));
   if (!r.ok) return { ok: false, status: 400, error: r.error };
   // Conditional on still being an unpushed draft, so a push that started meanwhile wins.
   const { data, error } = await db
@@ -174,11 +194,15 @@ export async function runDryRun(db: Db = createAdminClient(), now = new Date()):
   if (error) throw new Error('Could not read the accepted quotes.');
   const quotes = (qs ?? []) as Record<string, unknown>[];
   const projectIds = [...new Set(quotes.map((q) => String(q.project_id)))];
-  const [{ data: ps }, { data: invs }] = projectIds.length
-    ? await Promise.all([db.from('crm_projects').select(PROJECT_COLS).in('id', projectIds), db.from('crm_invoices').select('*').in('project_id', projectIds)])
-    : [{ data: [] }, { data: [] }];
-  const projects = new Map(((ps ?? []) as Record<string, unknown>[]).map((p) => [String(p.id), projectOf(p)]));
-  const rows = ((invs ?? []) as Record<string, unknown>[]).map(invoiceRow);
+  // In chunks, so no request URL carries a thousand ids; any failed read fails the run rather than giving a report with gaps.
+  const chunks: string[][] = [];
+  for (let i = 0; i < projectIds.length; i += IN_CHUNK) chunks.push(projectIds.slice(i, i + IN_CHUNK));
+  const reads = await Promise.all(chunks.map((ids) => Promise.all([db.from('crm_projects').select(PROJECT_COLS).in('id', ids), db.from('crm_invoices').select('*').in('project_id', ids)])));
+  if (reads.some(([p, i]) => p.error || i.error)) throw new Error('Could not read the projects or their invoices.');
+  const ps = reads.flatMap(([p]) => (p.data ?? []) as Record<string, unknown>[]);
+  const invs = reads.flatMap(([, i]) => (i.data ?? []) as Record<string, unknown>[]);
+  const projects = new Map(ps.map((p) => [String(p.id), projectOf(p)]));
+  const rows = invs.map(invoiceRow);
   const inputs = quotes.flatMap((q) => {
     const project = projects.get(String(q.project_id));
     return project ? [{ quote: quoteOf(q), project, prior: rows.filter((r) => r.project_id === project.id) }] : [];

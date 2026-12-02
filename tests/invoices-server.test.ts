@@ -8,7 +8,7 @@ import { content, line } from './invoices-fixtures';
 
 /** A tiny in-memory stand-in for the Supabase query builder: eq / in / is filters, insert, update, delete, single. */
 type Row = Record<string, unknown>;
-function fakeDb(tables: Record<string, Row[]>) {
+function fakeDb(tables: Record<string, Row[]>, failing = new Set<string>()) {
   let seq = 0;
   const writes: { table: string; op: string; value?: unknown }[] = [];
   const from = (table: string) => {
@@ -50,7 +50,8 @@ function fakeDb(tables: Record<string, Row[]>) {
         const d = run()[0];
         return d ? { data: d, error: null } : { data: null, error: { message: 'no row' } };
       },
-      then: (res: (v: { data: Row[]; error: null }) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve({ data: run(), error: null }).then(res, rej),
+      then: (res: (v: { data: Row[] | null; error: { message: string } | null }) => unknown, rej?: (e: unknown) => unknown) =>
+        Promise.resolve(failing.has(table) ? { data: null, error: { message: 'read failed' } } : { data: run(), error: null }).then(res, rej),
     };
     return q;
   };
@@ -121,6 +122,48 @@ describe('invoice drafts on the server', () => {
   it('a credit note needs an invoice on the same project', async () => {
     const r = await createDraftInvoice(P, 'credit_note', { credit_for: '99999999-9999-4999-8999-999999999999', reason: 'x' }, 'u', env.db);
     expect(r.ok).toBe(false);
+  });
+
+  it('an edit re-checks the money limits: a deposit pushed past the quote is blocked, and the block goes when it is fixed', async () => {
+    const dep = await createDraftInvoice(P, 'deposit', { issue_date: '2026-12-02' }, 'u', env.db);
+    if (!dep.ok) throw new Error('setup');
+    // The quote is £2,600 gross.
+    const over = await updateDraft(dep.value.id, { lines: [{ description: 'Deposit', qty: 1, unit_pence: 300000, vat_rate: 0 }] }, env.db);
+    expect(over.ok && over.value.warnings.map((w) => w.code)).toContain('deposit_over_total');
+    const back = await updateDraft(dep.value.id, { lines: [{ description: 'Deposit', qty: 1, unit_pence: 50000, vat_rate: 0 }] }, env.db);
+    expect(back.ok && back.value.warnings.some((w) => w.level === 'block')).toBe(false);
+  });
+
+  it('an edited credit note cannot credit more than is left on the invoice', async () => {
+    env.tables.crm_invoices.push({ id: 'inv-dep', project_id: P, quote_id: 'q1', kind: 'deposit', status: 'sent', title: 'Deposit', lines: [{ id: 'd', kind: 'item', description: 'Deposit', qty: 1, unit_pence: 1000, vat_rate: 20, net_pence: 1000, vat_pence: 200, category: 'deposit', tech_code: null }], net_pence: 1000, vat_pence: 200, gross_pence: 1200, warnings: [], qbo_invoice_id: '9', push_request_id: 'k', created_at: '2026-11-01T10:00:00Z' });
+    const cn = await createDraftInvoice(P, 'credit_note', { credit_for: 'inv-dep', amount_pence: 600, reason: 'Goodwill' }, 'u', env.db);
+    if (!cn.ok) throw new Error('setup');
+    expect(cn.value.warnings.some((w) => w.level === 'block')).toBe(false);
+    const over = await updateDraft(cn.value.id, { lines: [{ description: 'Credit', qty: 1, unit_pence: 500000, vat_rate: 20 }] }, env.db);
+    expect(over.ok && over.value.gross_pence).toBe(600000);
+    expect(over.ok && over.value.warnings.map((w) => w.code)).toContain('over_credit');
+  });
+
+  it('a credit note with no reason is not saved: no edit could clear that block', async () => {
+    env.tables.crm_invoices.push({ id: 'inv-dep', project_id: P, quote_id: 'q1', kind: 'deposit', status: 'sent', lines: [{ id: 'd', kind: 'item', description: 'Deposit', qty: 1, unit_pence: 1000, vat_rate: 0, net_pence: 1000, vat_pence: 0, category: 'deposit', tech_code: null }], gross_pence: 1000, warnings: [], created_at: '2026-11-01T10:00:00Z' });
+    const r = await createDraftInvoice(P, 'credit_note', { credit_for: 'inv-dep', amount_pence: 100, reason: ' ' }, 'u', env.db);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.warnings?.map((w) => w.code)).toContain('no_reason');
+    expect(env.writes.filter((w) => w.op === 'insert')).toHaveLength(0);
+  });
+
+  it('the dry run fails rather than report with gaps when a read fails', async () => {
+    for (const t of ['crm_projects', 'crm_invoices']) {
+      const e = fakeDb({ crm_projects: [{ ...projectRow }], crm_quotes: [quoteRow()], crm_invoices: [] }, new Set([t]));
+      await expect(runDryRun(e.db, new Date('2026-12-02T12:00:00Z'))).rejects.toThrow();
+    }
+  });
+
+  it('the dry run reads projects in chunks and keeps every quote', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => `p-${i}`);
+    const e = fakeDb({ crm_projects: many.map((id) => ({ ...projectRow, id })), crm_quotes: many.map((id, i) => quoteRow({ id: `q-${i}`, project_id: id })), crm_invoices: [] });
+    const r = await runDryRun(e.db, new Date('2026-12-02T12:00:00Z'));
+    expect(r.quotes).toBe(250);
   });
 
   it('the dry run only reads', async () => {
