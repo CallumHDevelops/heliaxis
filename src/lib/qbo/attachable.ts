@@ -27,9 +27,22 @@ export type UploadOptions = {
   requestId: string;
   localId?: string;
   actor?: string | null;
+  /** Longest wait for one attempt (default 20s): well inside the route's own time limit. */
+  attemptTimeoutMs?: number;
+  /** Give up (with an error) rather than start or keep waiting on an attempt past this time (epoch ms). */
+  deadline?: number;
   fetchFn?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 };
+
+export const ATTEMPT_TIMEOUT_MS = 20000;
+
+/** How long the next attempt may wait: the per-attempt limit, cut short by the deadline; 0 when there is no time left. Pure. */
+export function attemptBudget(now: number, attemptTimeoutMs: number, deadline?: number): number {
+  const left = deadline == null ? attemptTimeoutMs : Math.min(attemptTimeoutMs, deadline - now);
+  return left >= 1000 ? left : 0;
+}
 
 export type UploadedAttachable = { id: string; fileName: string | null; size: number | null; intuitTid: string | null };
 
@@ -55,6 +68,8 @@ type UploadResponse = { AttachableResponse?: { Attachable?: { Id?: string; FileN
 export async function uploadAttachable(o: UploadOptions): Promise<UploadedAttachable> {
   const fetchFn = o.fetchFn ?? fetch;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = o.now ?? Date.now;
+  const outOfTime = () => new QboApiError('QuickBooks did not take the attachment in time. Publish it again to retry.', 504, null);
   const realm = await getRealmId();
   if (!realm) throw new NotConnectedError();
   const url = buildUrl(realm, { path: 'upload', requestId: o.requestId });
@@ -62,6 +77,8 @@ export async function uploadAttachable(o: UploadOptions): Promise<UploadedAttach
 
   let refreshed = false;
   for (let attempt = 0; attempt < 5; attempt++) {
+    const budget = attemptBudget(now(), o.attemptTimeoutMs ?? ATTEMPT_TIMEOUT_MS, o.deadline);
+    if (!budget) throw outOfTime();
     const token = await tokens.getAccessToken({ force: refreshed && attempt > 0 });
     // A fresh body each time: a FormData stream can be read only once. fetch sets the multipart boundary itself.
     const r = await fetchFn(url, {
@@ -69,7 +86,7 @@ export async function uploadAttachable(o: UploadOptions): Promise<UploadedAttach
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       body: uploadForm(o),
       cache: 'no-store',
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(budget),
     });
     const tid = r.headers.get('intuit_tid');
     const base = { direction: 'push' as const, entity: 'Attachable', localId: o.localId, requestId: o.requestId, intuitTid: tid, callClass: 'Core' as const, payloadHash: hash, actor: o.actor, httpStatus: r.status };
@@ -95,7 +112,9 @@ export async function uploadAttachable(o: UploadOptions): Promise<UploadedAttach
       continue;
     }
     if (r.status === 429 && attempt < 3) {
-      await sleep(Math.min(8000, 1000 * 2 ** attempt));
+      const wait = Math.min(8000, 1000 * 2 ** attempt);
+      if (o.deadline != null && now() + wait + 1000 > o.deadline) throw outOfTime();
+      await sleep(wait);
       continue;
     }
     throw new QboApiError(fault.message, r.status, tid, fault.code);

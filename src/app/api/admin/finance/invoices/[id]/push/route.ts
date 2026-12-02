@@ -9,6 +9,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
+/** Publishing after the push must finish (or give up) this long after the request began: 15s inside maxDuration. */
+const publishDeadline = (started: number) => started + (maxDuration - 15) * 1000;
 
 /**
  * POST /api/admin/finance/invoices/<id>/push : the "Push to QuickBooks" click. Admins only (403 otherwise).
@@ -21,11 +23,14 @@ export async function POST(_: Request, { params }: Ctx) {
   if (!s) return NextResponse.json({ error: 'Only an admin can push invoices to QuickBooks.' }, { status: 403 });
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ error: 'Invoice not found.' }, { status: 404 });
+  const started = Date.now();
   const r = await pushInvoice(id, s.user.id).catch(() => null);
   if (!r) return NextResponse.json({ error: 'The push did not finish. Push again: it will not make a second invoice.' }, { status: 500 });
   switch (r.status) {
     case 'pushed':
-      r.warnings.push(...(await publishAfterPush(id, s.user.id))); // the official PDF: HAP, the customer's portal and the QuickBooks attachment
+      // The official PDF: HAP, the customer's portal and the QuickBooks attachment. It answers within the route's time
+      // limit (with a "publish again" warning if it ran out), so staff always see that the push itself succeeded.
+      r.warnings.push(...(await publishAfterPush(id, s.user.id, undefined, { deadline: publishDeadline(started) })));
       return NextResponse.json({ ok: true, invoice: r.invoice, warnings: r.warnings }, { headers: NO_STORE });
     case 'choose':
       return NextResponse.json({ error: r.message, code: 'choose_customer', customer: r.customer, candidates: r.candidates }, { status: 409, headers: NO_STORE });
