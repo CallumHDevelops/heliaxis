@@ -6,7 +6,7 @@ import { checkCap } from '@/lib/search/server';
 import { ukClock } from '@/lib/search/schedule';
 import { parseDifficulty, parseIntent, parseLabsItems, topRivals } from './parse';
 import { getPlannerSettings, latestRunDate, refreshFreePool, writePool, type Db, type PoolWrite } from './server';
-import { estimateOf, ideaSeedsFor, LIMITS, relatedSeedsFor, researchSteps, type Step } from './steps';
+import { estimateOf, gapRequest, ideaSeedsFor, LIMITS, relatedSeedsFor, researchSteps, type Step } from './steps';
 import { isRelevantIdea } from './words';
 
 /**
@@ -65,14 +65,7 @@ async function runStep(id: string, s: ResearchState, db: Db): Promise<StepLog> {
   }
   if (id.startsWith('gap:')) {
     const rival = id.slice(4);
-    const { result, cost } = await labs('/dataforseo_labs/google/domain_intersection/live', {
-      targets: { '1': rival, '2': OUR_DOMAIN },
-      intersections: false,
-      ...UK,
-      limit: LIMITS.gapRows,
-      order_by: ['keyword_data.keyword_info.search_volume,desc'],
-      filters: [['keyword_data.keyword_info.search_volume', '>', 10]],
-    });
+    const { result, cost } = await labs('/dataforseo_labs/google/domain_intersection/live', gapRequest(rival, OUR_DOMAIN));
     const rows = parseLabsItems(result).filter((r) => isRelevantIdea(r.keyword));
     const n = await writePool(rows.map((r) => ({ keyword: r.keyword, source: 'gap' as const, volume: r.volume, difficulty: r.difficulty, intent: r.intent, pos: r.rivalPos, url: r.rivalUrl, rival })), db);
     return { at, rows: n, cost };

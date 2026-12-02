@@ -320,3 +320,109 @@ export const CMS_FAQ_RUNTIME_SCRIPT = `(function(){
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){bindFaq();});
   else bindFaq();
 })();`;
+
+type GallerySlide = { src: string; style: string; loc: string };
+
+/**
+ * Recent-installs galleries: every few seconds the photos move round the tiles (the big tile gets the next one), each tile fading
+ * out and in a moment after the last so it ripples across. Photo and caption always travel together. Works on already-published
+ * HTML (no republish), pauses while the visitor hovers or focuses a tile, while the section is off screen or the tab is hidden, and
+ * does nothing for people who ask for reduced motion or when a gallery has fewer than three photos. A block can opt out with
+ * data-rotate="0". Returns a function that stops it.
+ */
+/** Tiles on show in the gallery grid: one big and four small. Extra photos rotate in from the pool. */
+export const GALLERY_SHOW = 5;
+
+export function initGalleryRotation(root?: ParentNode | Document | null, every = 5000): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return () => {};
+  const scope = root ?? document;
+  const stops: Array<() => void> = [];
+  scope.querySelectorAll<HTMLElement>('.pv-gallery .gallery').forEach((g) => {
+    const block = g.closest<HTMLElement>('.pv-gallery');
+    if (!block || block.dataset.rotate === '0' || block.classList.contains('is-edit') || g.dataset.rotBound) return;
+    const all = Array.from(g.querySelectorAll<HTMLElement>(':scope > .gcard'));
+    // The tiles on show are the featured one plus the next four. Any further photos wait in the pool and rotate in.
+    const bigAt = Math.max(0, all.findIndex((c) => c.classList.contains('big')));
+    let shown = 0;
+    const cards: HTMLElement[] = [];
+    all.forEach((c, i) => {
+      if (i === bigAt || shown < GALLERY_SHOW - 1) {
+        if (i !== bigAt) shown++;
+        c.classList.remove('gpool');
+        cards.push(c);
+      } else c.classList.add('gpool');
+    });
+    const slides: GallerySlide[] = [];
+    const slideOf = new Map<HTMLElement, number>();
+    for (const c of all) {
+      const img = c.querySelector<HTMLImageElement>('img');
+      if (!img || !img.getAttribute('src')) {
+        if (cards.includes(c)) return; // a tile on show with no photo yet: leave the whole gallery alone
+        continue; // an empty frame in the pool is just skipped
+      }
+      slideOf.set(c, slides.length);
+      slides.push({ src: img.getAttribute('src') || '', style: img.getAttribute('style') || '', loc: c.querySelector('.loc')?.textContent || '' });
+    }
+    const n = slides.length;
+    if (n < 3) return;
+    g.dataset.rotBound = '1';
+    slides.forEach((s) => {
+      const pre = new Image();
+      pre.src = s.src;
+    });
+    let offset = 0;
+    let hold = false;
+    let onScreen = true;
+    const swap = (card: HTMLElement, s: GallerySlide) => {
+      const img = card.querySelector<HTMLImageElement>('img');
+      const loc = card.querySelector<HTMLElement>('.loc');
+      if (!img) return;
+      img.style.transition = 'opacity .5s ease';
+      img.style.opacity = '0';
+      if (loc) {
+        loc.style.transition = 'opacity .5s ease';
+        loc.style.opacity = '0';
+      }
+      window.setTimeout(() => {
+        img.setAttribute('style', `${s.style};transition:opacity .5s ease;opacity:0`);
+        img.src = s.src;
+        if (loc) loc.textContent = s.loc;
+        const show = () => {
+          img.style.opacity = '1';
+          if (loc) loc.style.opacity = '1';
+        };
+        if (img.decode) img.decode().then(show, show);
+        else show();
+      }, 520);
+    };
+    const tick = () => {
+      if (hold || !onScreen || document.hidden) return;
+      offset = (offset + 1) % n;
+      cards.forEach((c, i) => window.setTimeout(() => swap(c, slides[((slideOf.get(c) ?? i) + offset) % n]), i * 180));
+    };
+    const timer = window.setInterval(tick, every);
+    const pause = () => {
+      hold = true;
+    };
+    const resume = () => {
+      hold = false;
+    };
+    g.addEventListener('mouseenter', pause);
+    g.addEventListener('mouseleave', resume);
+    g.addEventListener('focusin', pause);
+    g.addEventListener('focusout', resume);
+    const io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => es.forEach((e) => (onScreen = e.isIntersecting))) : null;
+    io?.observe(g);
+    stops.push(() => {
+      window.clearInterval(timer);
+      io?.disconnect();
+      g.removeEventListener('mouseenter', pause);
+      g.removeEventListener('mouseleave', resume);
+      g.removeEventListener('focusin', pause);
+      g.removeEventListener('focusout', resume);
+      delete g.dataset.rotBound;
+    });
+  });
+  return () => stops.forEach((s) => s());
+}

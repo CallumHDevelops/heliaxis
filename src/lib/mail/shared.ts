@@ -52,6 +52,24 @@ export const GROUPS = ['Customers', 'Suppliers', 'Grid and DNO', 'Partners', 'Fi
 export type Group = (typeof GROUPS)[number];
 export const MARKETING_FOLDER = 'Marketing';
 
+/**
+ * Services whose emails are notices, not conversations (a deploy failed, a build finished, a pull request opened). They are filed out of
+ * the Inbox into Inbox › Software and services › {name} straight away, without waiting to be approved: nothing in them needs a reply.
+ */
+export const SERVICE_DOMAINS: Record<string, string> = {
+  'vercel.com': 'Vercel',
+  'github.com': 'GitHub',
+  'supabase.com': 'Supabase',
+  'supabase.io': 'Supabase',
+  'resend.com': 'Resend',
+};
+/** The name of a notification service for a company domain (its subdomains too: "notifications.vercel.com"), else null. */
+export function serviceFor(domain: string | null | undefined): string | null {
+  const d = String(domain ?? '').toLowerCase();
+  for (const [k, v] of Object.entries(SERVICE_DOMAINS)) if (d === k || d.endsWith(`.${k}`)) return v;
+  return null;
+}
+
 /** Outlook won't take some characters in a folder name, and a / here would make an extra level. */
 export function cleanFolderPart(s: string): string {
   return s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Other';
@@ -369,15 +387,15 @@ export function clearAwayTo(rule: { folder: string; status: string; action: stri
 export const NAME_SLASH = '∕';
 export const pathPart = (name: string) => name.replace(/\//g, NAME_SLASH);
 
-/** Hestia's folder for a company or contact: inside the Inbox, under its group (Inbox › Suppliers › GoodWe). */
+/** Metis's folder for a company or contact: inside the Inbox, under its group (Inbox › Suppliers › GoodWe). */
 export const companyFolder = (name: string, group: string = 'Other') => `Inbox/${cleanFolderPart(group)}/${cleanFolderPart(name)}`;
 
 /**
- * Whether a folder is one of Hestia's own: inside the Inbox under a group (Inbox › Customers › …, Inbox › Suppliers ›
+ * Whether a folder is one of Metis's own: inside the Inbox under a group (Inbox › Customers › …, Inbox › Suppliers ›
  * …), or Inbox › Filed, Inbox › Team, or Marketing. Anything else (your old folders, the app's old top-level ones) is
  * sorted again.
  */
-export function isHestiaFolder(path: string): boolean {
+export function isMetisFolder(path: string): boolean {
   if (path === MARKETING_FOLDER || path === 'Inbox/Filed' || path === 'Inbox/Team') return true;
   return path.startsWith('Inbox/') && path.split('/').length >= 3;
 }

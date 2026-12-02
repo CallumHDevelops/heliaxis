@@ -627,6 +627,11 @@ export function JobDetails({
           </button>
         )}
       </div>
+      {isProjectStage(project.stage) && !project.project_ref && (
+        <p className="crmr-need-ref" role="status">
+          This job has no project reference yet. Tick its products (solar, battery…) and save: the reference is built from them, for example {customer.customer_ref ?? 'HX-0198'}PVBS.
+        </p>
+      )}
       {editing ? (
         <form
           className="crmh-card__b crmr-form"

@@ -5,7 +5,7 @@
  * Inside the Android app, notifications are native instead (Firebase): 'native' means the app is
  * delivering them, 'native-off' that they're switched off in Android's settings for the app.
  */
-export type PushState = 'unsupported' | 'unconfigured' | 'off' | 'on' | 'blocked' | 'working' | 'native' | 'native-off';
+export type PushState = 'unsupported' | 'unconfigured' | 'off' | 'on' | 'blocked' | 'working' | 'native' | 'native-off' | 'desktop';
 
 export const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
 
@@ -23,7 +23,11 @@ export async function swRegistration() {
   return existing ?? navigator.serviceWorker.register('/sw.js', { scope: '/admin' });
 }
 
+/** Inside the Metis desktop app (its window adds HeliaxisDesktop to the browser name). It shows notifications itself. */
+export const inDesktopApp = () => typeof navigator !== 'undefined' && /HeliaxisDesktop\//.test(navigator.userAgent);
+
 export async function getPushState(): Promise<PushState> {
+  if (inDesktopApp()) return 'desktop';
   const native = readNative();
   if (native) return native.enabled ? 'native' : 'native-off';
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';

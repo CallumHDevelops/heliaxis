@@ -18,16 +18,6 @@ const UK_POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/i;
 
 /** A key limited to certain websites (as an Ideal Postcodes browser key can be) refuses a server call unless it says which site is asking. */
 const referer = () => process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk';
-const clean = (t: string) => t.replace(/ak_[A-Za-z0-9]+/g, 'ak_…').slice(0, 300);
-
-/** What happened on the last suggestion call, for the ?debug=1 view of the address route. */
-export async function suggestDebug(term: string): Promise<string> {
-  const key = process.env.IDEAL_POSTCODES_API_KEY;
-  if (!key) return 'IDEAL_POSTCODES_API_KEY is not set on this deployment';
-  const r = await fetch(`${base}/autocomplete/addresses?api_key=${encodeURIComponent(key)}&query=${encodeURIComponent(term.trim())}&limit=8`, { headers: { Referer: referer() }, signal: AbortSignal.timeout(5000) }).catch((e) => String(e));
-  if (typeof r === 'string') return clean(`No answer: ${r}`);
-  return clean(`HTTP ${r.status}: ${await r.text().catch(() => '')}`);
-}
 
 export async function suggest(term: string): Promise<Suggestion[]> {
   const key = process.env.IDEAL_POSTCODES_API_KEY;
@@ -57,4 +47,17 @@ export async function place(id: string): Promise<Place | null> {
   const parts = [a.line_1, a.line_2, a.line_3, a.post_town].map((x) => String(x ?? '').trim()).filter(Boolean);
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return { lat: num(a.latitude), lng: num(a.longitude), address: tidyAddress([...parts, postcode].join(', ')), postcode };
+}
+
+/** Every address on a postcode with its point, from Ideal Postcodes: used to tell joined houses apart. */
+export async function postcodeAddresses(postcode: string): Promise<{ address: string; lat: number; lng: number }[]> {
+  const key = process.env.IDEAL_POSTCODES_API_KEY;
+  const pc = postcode.replace(/\s+/g, '').toUpperCase();
+  if (!key || !UK_POSTCODE.test(pc)) return [];
+  const r = await fetch(`${base}/postcodes/${encodeURIComponent(pc)}?api_key=${encodeURIComponent(key)}`, { headers: { Referer: referer() }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+  if (!r || !r.ok) return [];
+  const d = (await r.json().catch(() => null)) as { result?: Record<string, unknown>[] } | null;
+  return (d?.result ?? [])
+    .map((a) => ({ address: [a.line_1, a.line_2].map((x) => String(x ?? '').trim()).filter(Boolean).join(', '), lat: Number(a.latitude), lng: Number(a.longitude) }))
+    .filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lng));
 }

@@ -54,8 +54,14 @@ export const aspectFromBearing = (bearing: number) => {
   return Math.round(a);
 };
 
-/** A roof face worth putting panels on: not turned away from the sun (within 100 degrees of south). */
-export const usableAspect = (bearing: number) => Math.abs(aspectFromBearing(bearing)) <= 100;
+/**
+ * A roof face worth putting panels on: not turned away from the sun. Within 100 degrees of south; a shallow face (30 degrees or less)
+ * loses little by facing further round, so it counts to 120 degrees (west-north-west or east-north-east).
+ */
+export const usableAspect = (bearing: number, pitch?: number) => {
+  const a = Math.abs(aspectFromBearing(bearing));
+  return a <= 100 || (pitch !== undefined && pitch <= 30 && a <= 120);
+};
 
 export const directionFor = (aspect: number): DirectionKey => {
   const abs = Math.abs(aspect);
@@ -108,7 +114,40 @@ export const compassWord = (bearing: number) => POINTS[Math.round((((bearing % 3
 /** What the picture needs: where each panel of Google's layout sits (best first), its size, and the building's centre. */
 /** `pt` is the roof's pitch when we laid the panel out ourselves: its footprint is then shortened along the slope. */
 export type MapPanel = { lat: number; lng: number; o: 'p' | 'l'; az: number; pt?: number };
-export type MapData = { centre: { lat: number; lng: number }; panels: MapPanel[]; panelW: number; panelH: number; /** The roof faces we found, as outlines, when we worked them out ourselves. */ faces?: { lat: number; lng: number }[][] };
+type LL = { lat: number; lng: number };
+/** One roof plane as we measured it: its outline with holes cut for chimneys and skylights, and how it lies. */
+export type MapPlane = {
+  outer: LL[];
+  holes: LL[][];
+  pitch: number;
+  bearing: number;
+  areaM2: number;
+  panels: number;
+  usable: boolean;
+  /** Height above the ground at a point x metres east and y metres north of the map centre: a·x + b·y + c (for the 3D view). */
+  plane?: { a: number; b: number; c: number };
+};
+/** Something on the roof that panels are kept clear of. */
+export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree' | 'raised'; outline: LL[]; areaM2: number; heightM: number; /** Found or confirmed by the AI check of the picture. */ ai?: 'found' | 'confirmed' };
+export type MapData = {
+  centre: LL;
+  panels: MapPanel[];
+  panelW: number;
+  panelH: number;
+  /** The roof faces we found, as outlines, when we worked them out ourselves. */
+  faces?: LL[][];
+  /** Every plane, and the objects on the roof, when we worked them out ourselves. */
+  planes?: MapPlane[];
+  objects?: MapObject[];
+  /** Height of the eaves above the ground (metres) and the storeys that suggests. */
+  eaveM?: number | null;
+  storeys?: number | null;
+  /** The houses joined on (semi-detached and terraced), for the 3D view: each one's footprint and roof planes, heights from the ground. */
+  neighbours?: MapNeighbour[];
+  /** What the AI check of the aerial picture found: the roof's material and colour, how sure it is, and what it changed. */
+  review?: { material: 'slate' | 'concrete_tile' | 'clay_tile' | 'metal' | 'felt' | 'other' | null; colour: string | null; confidence: 'low' | 'medium' | 'high'; notes: string; confirmed: number; added: number; removed: number } | null;
+};
+export type MapNeighbour = { outline: LL[]; planes: { outer: LL[]; plane: { a: number; b: number; c: number } }[] };
 
 export function mapFromGoogle(b: GoogleBuilding | null | undefined, fallbackCentre: { lat: number; lng: number }): MapData | null {
   const sp = b?.solarPotential;

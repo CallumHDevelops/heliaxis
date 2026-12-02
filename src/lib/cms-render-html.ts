@@ -5,6 +5,9 @@
 
 import { accentText } from '@/lib/cms-accent-text';
 
+/** Tiles on show in the gallery grid (one big, four small); extra photos wait in a hidden pool and rotate in. */
+const GALLERY_SHOW = 5;
+
 type LooseBlock = { id?: string; t?: string; p?: Record<string, unknown> };
 
 const SPARK =
@@ -222,12 +225,12 @@ function renderBlock(b: LooseBlock): string {
         : '';
     // A rating shows only with its value and where it comes from; an install figure only with its value and what it counts.
     const rtVal = String(p.ratingValue || '').trim();
-    const rtSrc = String(p.ratingSource || '').trim();
+    const rtSrc = String(p.ratingPlatform || '').trim();
     const rtInst = String(p.ratingInstalls || '').trim();
     const rtLbl = String(p.ratingInstallsLabel || '').trim();
     const rtCells =
       (rtVal && rtSrc ? `<div class="r"><span class="big">${esc(rtVal)}</span><span class="stars">★★★★★</span><span>${esc(rtSrc)}</span></div>` : '') +
-      (rtInst && rtLbl ? `<div class="r"><span class="big">${esc(rtInst)}</span><span>${esc(rtLbl)}</span></div>` : '');
+      (rtInst && rtLbl ? `<div class="r"><span class="big">${esc(rtInst)}${esc(String(p.ratingInstallsSuffix || ''))}</span><span>${esc(rtLbl)}</span></div>` : '');
     const rthtml = !p.hideRating && rtCells ? `<div class="rating">${rtCells}</div>` : '';
     const eyebrowHtml = p.eyebrow
       ? `<span class="eyebrow on-dark">${SPARK.replace('<svg ', '<svg class="spark-ico" ')}${esc(p.eyebrow)}</span>`
@@ -555,7 +558,7 @@ function renderBlock(b: LooseBlock): string {
         : `<div class="tgrid">${cards}</div>`;
     const fnHtml = fn ? `<p class="pv-testi-note">${esc(fn)}</p>` : '';
     return (
-      `<div class="pv-testi"><div class="wrap"><div class="shead center">${eyebrow(teb)}<h2>${accentText(ttl)}</h2></div>${body}${fnHtml}</div></div>`
+      `<div class="pv-testi"${p.approved === true ? ' data-approved="1"' : ''}><div class="wrap"><div class="shead center">${eyebrow(teb)}<h2>${accentText(ttl)}</h2></div>${body}${fnHtml}</div></div>`
     );
   }
 
@@ -591,8 +594,10 @@ function renderBlock(b: LooseBlock): string {
     });
     if (typeof p.featuredIndex === 'number') gfi = p.featuredIndex;
     gfi = Math.max(0, Math.min(gfi, Math.max(0, items.length - 1)));
+    let others = 0;
     const cards = items
       .map((it, i) => {
+        const pool = i !== gfi && ++others > GALLERY_SHOW - 1;
         const src = imgSrc(it.img);
         let img = '';
         if (src) {
@@ -608,7 +613,7 @@ function renderBlock(b: LooseBlock): string {
         const ph = src
           ? ''
           : `<span class="ph">${GAL_CAM}${i === gfi ? `<span class="t">${esc(gfl)}</span>` : ''}</span>`;
-        return `<div class="gcard${i === gfi ? ' big' : ''}">${img}${ph}<span class="loc">${esc(it.loc)}</span></div>`;
+        return `<div class="gcard${i === gfi ? ' big' : ''}${pool ? ' gpool' : ''}">${img}${ph}<span class="loc">${esc(it.loc)}</span></div>`;
       })
       .join('');
     const subHtml = gsub ? `<p>${esc(gsub)}</p>` : '';

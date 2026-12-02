@@ -15,7 +15,7 @@ import {
   belongsTo,
   isSendingService,
   companyFolder,
-  isHestiaFolder,
+  isMetisFolder,
   matchExisting,
   pathPart,
   prettyFolder,
@@ -226,15 +226,15 @@ describe('your own folders', () => {
     expect(matchExisting('Finance/Bank', existing)).toBe('Inbox/Finance ∕ Bank');
     expect(matchExisting('National Grid', existing)).toBeNull();
   });
-  it('Hestia’s own folders sit inside the Inbox, under their group', () => {
+  it('Metis’s own folders sit inside the Inbox, under their group', () => {
     expect(companyFolder('National Grid', 'Grid and DNO')).toBe('Inbox/Grid and DNO/National Grid');
     expect(companyFolder('Someone')).toBe('Inbox/Other/Someone');
-    expect(isHestiaFolder('Inbox/Suppliers/GoodWe')).toBe(true);
-    expect(isHestiaFolder('Inbox/Customers/Sarah Davies (HX-0069)')).toBe(true);
-    expect(isHestiaFolder('Inbox/Filed')).toBe(true);
-    expect(isHestiaFolder('Marketing')).toBe(true);
-    expect(isHestiaFolder('Inbox/Bell Group')).toBe(false);
-    expect(isHestiaFolder('Suppliers/GoodWe')).toBe(false);
+    expect(isMetisFolder('Inbox/Suppliers/GoodWe')).toBe(true);
+    expect(isMetisFolder('Inbox/Customers/Sarah Davies (HX-0069)')).toBe(true);
+    expect(isMetisFolder('Inbox/Filed')).toBe(true);
+    expect(isMetisFolder('Marketing')).toBe(true);
+    expect(isMetisFolder('Inbox/Bell Group')).toBe(false);
+    expect(isMetisFolder('Suppliers/GoodWe')).toBe(false);
   });
   it('shows paths the way Outlook does', () => {
     expect(prettyFolder('Inbox/Customers/Sarah Davies (HX-0069)')).toBe('Customers › Sarah Davies (HX-0069)');
@@ -258,5 +258,17 @@ describe('your signature carries your name', () => {
   it('so a draft ends at the sign-off', () => {
     expect(endAtSignOff('Hi Sam,\n\nYes.\n\nKind Regards\nCallum', 'Kind Regards')).toBe('Hi Sam,\n\nYes.\n\nKind Regards');
     expect(endAtSignOff('Hi Sam,\n\nYes.\n\nKind Regards', 'Kind Regards')).toBe('Hi Sam,\n\nYes.\n\nKind Regards');
+  });
+});
+
+import { serviceFor } from '@/lib/mail/shared';
+describe('notification services are filed straight away', () => {
+  it('knows Vercel and its subdomains, and leaves everyone else alone', () => {
+    expect(serviceFor('vercel.com')).toBe('Vercel');
+    expect(serviceFor('notifications.vercel.com')).toBe('Vercel');
+    expect(serviceFor('github.com')).toBe('GitHub');
+    expect(serviceFor('notvercel.com')).toBeNull();
+    expect(serviceFor('goodwe.com')).toBeNull();
+    expect(serviceFor(null)).toBeNull();
   });
 });

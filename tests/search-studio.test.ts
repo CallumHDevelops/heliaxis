@@ -460,3 +460,13 @@ describe('JSON-LD on the live page', () => {
     expect(jsonLdScript(undefined)).toBeNull();
   });
 });
+
+describe('proof pack: prices are only required when there are priced packages to pick', () => {
+  it('drops "prices" when no package is active and priced', async () => {
+    const { requiredProof } = await import('@/lib/search/studio/proof');
+    const brief = { target: { name: 'x', primary: 'home battery installer newport', phrases: [], keywordIds: [], service: 'battery', town: 'Newport', intent: 'local_commercial', pageType: 'town', action: 'create', targetPage: null } } as never;
+    expect(requiredProof(brief, null)).toContain('packages');
+    expect(requiredProof(brief, null, { pricedPackages: 0 })).not.toContain('packages');
+    expect(requiredProof(brief, null, { pricedPackages: 2 })).toContain('packages');
+  });
+});

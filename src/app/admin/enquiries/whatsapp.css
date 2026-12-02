@@ -424,7 +424,8 @@ textarea.wa-input {
   flex-direction: column;
   align-items: stretch;
   /* A template's preview and blanks never push the chat off a phone screen. */
-  max-height: 65vh;
+  max-height: 52vh;
+  gap: 0.5rem;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -896,4 +897,52 @@ textarea.wa-input {
   .wsl-row .wsl-sendgroup, .wa-pane__row .wsl-sendgroup { width: 100%; }
   .wsl-row .wsl-sendgroup > .wa-send, .wa-pane__row .wsl-sendgroup > .wa-send { flex: 1; min-height: 46px; }
   .wsl-row > .wa-send, .wa-pane__row > .wa-send { width: 100%; min-height: 46px; }
+}
+
+/* The inbox as two panes, filling the screen under the header (AdminShell flush): chats on the left, the open chat on the right
+   (900px and up). Below that, one at a time. */
+.wa-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  background: var(--bg);
+}
+.wa-split__list,
+.wa-split__chat {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wa-split__list { padding: 0.5rem 1rem 1rem; }
+.wa-split__chat { padding: 0 1rem; }
+.wa-split:not(.has-chat) .wa-split__chat { display: none; }
+.wa-split.has-chat .wa-split__list { display: none; }
+.wa-split__empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 240px;
+  color: var(--muted);
+  text-align: center;
+  padding: 2rem;
+}
+.wa-split .wa-page { max-width: none; margin: 0; }
+.wa-split .wa-chat { min-height: 100%; }
+/* Its own scrolling pane and a static tab bar: the reply box needs no lift above the tabs. */
+.wa-split .wa-compose { bottom: 0; }
+@media (min-width: 900px) {
+  .wa-split {
+    display: grid;
+    grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+  }
+  .wa-split:not(.has-chat) .wa-split__chat,
+  .wa-split.has-chat .wa-split__list { display: block; }
+  .wa-split__list { border-right: 1px solid var(--border); padding: 0.5rem 1rem 1rem; }
+  .wa-split__chat { padding: 0 1.5rem; }
+  /* The list is always beside the chat, so the chat needs no way back. */
+  .wa-split .wa-chat-head .wa-back { display: none; }
+  .wa-split .wa-row.active { background: var(--accent-soft, rgb(0 0 0 / 0.05)); }
 }

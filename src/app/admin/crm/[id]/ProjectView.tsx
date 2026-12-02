@@ -607,6 +607,7 @@ export function ProjectView({
     addPhoto: (cat) => openSheet('photo', { photoCat: cat }),
     startSurvey: (type) => void startSurvey(type),
     bookingLink: () => openSheet('link'),
+    reload: () => void reload(),
   };
 
   const tasksCard = (where: 'page' | 'dock' | 'dock-chats') => (

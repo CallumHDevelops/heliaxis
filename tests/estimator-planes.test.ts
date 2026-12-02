@@ -45,6 +45,31 @@ describe('roof faces from a height map', () => {
     const rows = new Set(placed.map((p) => p.y.toFixed(1)));
     expect(rows.size).toBeLessThanOrEqual(3);
   });
+  it('keeps panels off a rooflight, without overlaps, all one way round on the face', () => {
+    // A long, shallow south slope (10°, 20 m along the eaves, 5 m down it) with a rooflight in the middle.
+    const n = 160;
+    const cell = 0.2;
+    const t = Math.tan((10 * Math.PI) / 180);
+    const g: Grid = { n, cell, z: new Float32Array(n * n).fill(NaN), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(NaN) };
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const { x, y } = cellXY(g, i, j);
+      if (Math.abs(x) > 10 || y > 0 || y < -5) continue;
+      g.z[j * n + i] = 6 + (y + 5) * t;
+      g.ok[j * n + i] = 1;
+      g.flux[j * n + i] = 900;
+    }
+    const face = detectFaces(g).find((f) => Math.abs(f.bearing - 180) < 8)!;
+    const light = (k: number) => { const { x, y } = cellXY(g, k % n, (k - (k % n)) / n); return Math.abs(x - 0.3) < 0.9 && y < -1.9 && y > -3.1; };
+    const placed = packFaces(g, [{ ...face, cells: face.cells.filter((k) => !light(k)) }], OPT);
+    // Rows are broken round the rooflight only when that gains at least two panels and a tenth more; either way the face keeps
+    // one way round for its panels and loses no more than the rooflight's own share.
+    const noLight = packFaces(g, [face], OPT).length;
+    expect(placed.length).toBeGreaterThanOrEqual(noLight - 6);
+    expect(new Set(placed.map((p) => p.o)).size).toBe(1);
+    // Nothing on the rooflight, nothing overlapping.
+    for (const p of placed) expect(Math.abs(p.x - 0.3) < 0.9 + 0.5 && p.y < -1.9 + 0.8 && p.y > -3.1 - 0.8).toBe(false);
+    for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) expect(Math.abs(placed[i].x - placed[j].x) < 1 && Math.abs(placed[i].y - placed[j].y) < 1).toBe(false);
+  });
   it('leaves out panels on shaded ground', () => {
     const g = gable();
     for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {

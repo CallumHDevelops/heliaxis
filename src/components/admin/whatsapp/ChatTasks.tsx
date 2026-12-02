@@ -25,17 +25,26 @@ const ChatTaskSheet = dynamic(() => loadSheets().then((m) => m.ChatTaskSheet), {
 
 type ChatMsg = { id: string; direction: 'in' | 'out'; body: string | null; created_at: string; media_status?: string | null };
 type Lookup = { info: ChatJobInfo | null; error: string };
-type Open = { kind: TaskKind; s: Suggestion; back: HTMLElement | null };
+type Open = { kind: TaskKind; s: Suggestion; back: HTMLElement | null; msgId: string | null };
+/** A task already set from a message: shown on it, so the same one isn't made twice. */
+type MsgTask = { messageId: string; taskId: string; title: string; due: string | null; time: string | null; done: boolean; jobId: string };
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 /** The words of a message that can be read for a time: text, not photos or files. */
 const textOf = (m: ChatMsg) => (m.media_status ? '' : (shownBody(m.body) ?? '').trim());
 
-const MENU: [TaskKind, string, string, string][] = [
-  ['callback', '⏰', 'Call-back reminder', 'At a set time'],
-  ['task', '✓', 'Task', 'Who and which day'],
-  ['note', '✎', 'Note', 'On the job’s timeline'],
+const MENU: [TaskKind, ReactNode, string, string][] = [
+  ['callback', <BrandIcon key="c" k="clock" size={16} />, 'Call-back reminder', 'At a set time'],
+  ['task', <BrandIcon key="t" k="check" size={16} />, 'Task', 'Who and which day'],
+  ['note', <BrandIcon key="n" k="document" size={16} />, 'Note', 'On the job’s timeline'],
 ];
+
+/** "Tue 1 Dec" / "Tue 1 Dec, 09:00" for a task's day (and time). */
+const dueWords = (due: string | null, time: string | null) => {
+  if (!due) return '';
+  const d = new Date(`${due}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/London' });
+  return time ? `${d}, ${time.slice(0, 5)}` : d;
+};
 
 export function useChatTasks({
   threadId,
@@ -71,6 +80,7 @@ export function useChatTasks({
   const [open, setOpen] = useState<Open | null>(null);
   const [lookup, setLookup] = useState<Lookup>({ info: null, error: '' });
   const [done, setDone] = useState<Done | null>(null);
+  const [msgTasks, setMsgTasks] = useState<MsgTask[]>([]);
   const buttonRef = useRef<HTMLButtonElement>(null);
   /** The last read of their job: `at` is when it came back (0 while it's on its way), `url` what it asked. */
   const reading = useRef<{ p: Promise<ChatJobInfo>; at: number; url: string } | null>(null);
@@ -115,6 +125,19 @@ export function useChatTasks({
     readJob().catch(() => {});
   }, [readJob]);
 
+  // Which messages already have a task set from them (the call-back task made when they tapped "Call me tomorrow", or one made here).
+  const loadMsgTasks = useCallback(() => {
+    if (!enabled) return Promise.resolve();
+    return fetch(`/api/whatsapp/message-tasks?enquiry=${encodeURIComponent(threadId)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { tasks: [] }))
+      .then((d: { tasks?: MsgTask[] }) => setMsgTasks(d.tasks ?? []))
+      .catch(() => {});
+  }, [enabled, threadId]);
+  const latestMessage = messages.length ? messages[messages.length - 1].id : '';
+  useEffect(() => {
+    void loadMsgTasks();
+  }, [loadMsgTasks, latestMessage]);
+
   // The confirmation goes by itself after a while.
   useEffect(() => {
     if (!done) return;
@@ -145,7 +168,7 @@ export function useChatTasks({
       const s = suggestReminder(m && { body: textOf(m), direction: m.direction, sentAt: Date.parse(m.created_at) }, name, Date.now(), asked);
       setMenu(false);
       setDone(null);
-      setOpen({ kind, s, back });
+      setOpen({ kind, s, back, msgId: m ? m.id : null });
     },
     [messages, name, warm]
   );
@@ -238,8 +261,13 @@ export function useChatTasks({
       readJob={readJob}
       onClose={close}
       onDone={(d) => {
+        const from = open?.msgId;
         setDone(d);
         close();
+        // Made from a message: tie the task to it, so the message shows it.
+        if (from && d.taskId) {
+          void fetch('/api/whatsapp/message-tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messageId: from, taskId: d.taskId }) }).then(loadMsgTasks, loadMsgTasks);
+        }
         // What the save changed (the job's next step, or a job it opened), so the next sheet warns before replacing it.
         readJob(true).catch(() => {});
         // The job's page, if it's open behind the dock, shows the new next step or task now.
@@ -258,7 +286,21 @@ export function useChatTasks({
       </div>
     ),
     // The same props from one second's re-render of the chat to the next, so each message's menu skips it.
-    actionsFor: (m) => (textOf(m) ? <MessageMenu m={m} onStart={start} onOpen={warm} /> : null),
+    actionsFor: (m) => {
+      if (!textOf(m)) return null;
+      const set = msgTasks.filter((t) => t.messageId === m.id);
+      return (
+        <>
+          {set.map((t) => (
+            <Link key={t.taskId} className={`wa-taskset${t.done ? ' is-done' : ''}`} href={`/admin/crm/${t.jobId}`} title="Open the job">
+              <BrandIcon k="check" size={14} /> {t.done ? 'Task done' : 'Task set'}: {t.title}
+              {t.due ? ` · ${dueWords(t.due, t.time)}` : ''}
+            </Link>
+          ))}
+          <MessageMenu m={m} onStart={start} onOpen={warm} taskSet={set.length > 0} />
+        </>
+      );
+    },
     sheet,
   };
 }
@@ -272,10 +314,13 @@ const MessageMenu = memo(function MessageMenu({
   m,
   onStart,
   onOpen,
+  taskSet,
 }: {
   m: ChatMsg;
   onStart: (kind: TaskKind, from: ChatMsg, back: HTMLElement | null) => void;
   onOpen: () => void;
+  /** A task is already set from this message. */
+  taskSet: boolean;
 }) {
   const [open, setOpen] = useState<'up' | 'down' | null>(null);
   const [copied, setCopied] = useState(false);
@@ -360,10 +405,10 @@ const MessageMenu = memo(function MessageMenu({
             <BrandIcon k="document" size={16} /> {copied ? 'Copied' : 'Copy message'}
           </button>
           <button type="button" role="menuitem" onClick={() => pick('callback')}>
-            ⏰ Make a reminder from this
+            <BrandIcon k="clock" size={16} /> Make a reminder from this
           </button>
           <button type="button" role="menuitem" onClick={() => pick('task')}>
-            ✓ Make a task from this
+            <BrandIcon k="check" size={16} /> {taskSet ? 'Make another task from this' : 'Make a task from this'}
           </button>
         </span>
       )}

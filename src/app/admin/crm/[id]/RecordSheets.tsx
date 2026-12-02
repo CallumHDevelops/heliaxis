@@ -1,5 +1,6 @@
 'use client';
 
+import { findLoggedFollowUp, type FollowUp } from '@/lib/email/call-request';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { addPhotos } from '@/lib/crm/photo-queue';
@@ -166,11 +167,35 @@ export function LogComposer({
   }, [initial]);
   const title = { note: 'Add a note', call: 'Log a call', visit: 'Log a site visit' }[kind];
   const placeholder = { note: 'Anything worth remembering…', call: 'What was said?', visit: 'How did the visit go?' }[kind];
+  /** The note says there is another call to make: asked about before the sheet closes (the call to schedule, and who it is to). */
+  const [offer, setOffer] = useState<{ f: FollowUp; name: string | null; day: string; time: string; msg: string } | null>(null);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+  async function schedule() {
+    if (!offer) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const r = await send<{ name: string; diary: boolean; clashes: string[] }>(`/api/crm/projects/${await jobIdOf(id)}/schedule-call`, 'POST', { day: offer.day, time: offer.time, note: offer.f.snippet });
+      onSaved(`${body.trim()}\n\nCall booked for ${offer.day} at ${offer.time}${r.clashes?.length ? ` (you also have ${r.clashes.join(', ')} then)` : ''}.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Not scheduled');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(thenSendLink = false) {
     setBusy(true);
     setErr('');
     try {
-      await send(`/api/crm/projects/${await jobIdOf(id)}/activities`, 'POST', { kind, body });
+      const jid = await jobIdOf(id);
+      await send(`/api/crm/projects/${jid}/activities`, 'POST', { kind, body });
+      // What was written says there is another call to make: ask, rather than let it be forgotten.
+      const f = thenSendLink ? null : findLoggedFollowUp(body, new Date());
+      if (f) {
+        const who = await fetch(`/api/crm/projects/${jid}/schedule-call`).then((r) => r.json()).catch(() => null);
+        setOffer({ f, name: who?.name ?? null, day: f.ymd, time: f.time, msg: '' });
+        return;
+      }
       if (thenSendLink && onSavedSendLink) onSavedSendLink();
       else onSaved(body.trim());
     } catch (e) {
@@ -178,6 +203,34 @@ export function LogComposer({
     } finally {
       setBusy(false);
     }
+  }
+  if (offer) {
+    return (
+      <Sheet title="Schedule the call?" onClose={() => onSaved(body.trim())}>
+        <p>
+          That’s saved. It says there’s a call to make <b>{offer.f.label}</b>{offer.name ? <> to <b>{offer.name}</b></> : null}. Put it in your diary, with a reminder?
+        </p>
+        <div className="crm-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <label className="crm-label">
+            Day
+            <input className="crm-input" type="date" min={today} value={offer.day} onChange={(e) => setOffer({ ...offer, day: e.target.value })} />
+          </label>
+          <label className="crm-label">
+            Time
+            <input className="crm-input" type="time" value={offer.time} onChange={(e) => setOffer({ ...offer, time: e.target.value })} />
+          </label>
+        </div>
+        {err && <p className="crm-banner crm-banner--err">{err}</p>}
+        <div className="crm-actions">
+          <button type="button" className="crm-btn crm-btn--solar" disabled={busy || !offer.day || !offer.time} onClick={() => void schedule()}>
+            {busy ? 'Scheduling…' : 'Schedule call'}
+          </button>
+          <button type="button" className="crm-btn crm-btn--ghost" disabled={busy} onClick={() => onSaved(body.trim())}>
+            No thanks
+          </button>
+        </div>
+      </Sheet>
+    );
   }
   return (
     <Sheet title={title} onClose={onClose}>
@@ -240,7 +293,7 @@ export function PhotoQuick({ id, initialCat, onDone, onClose }: { id: string; in
 }
 
 /** A task as saved, for whoever opened the sheet ("Task added for Esther, due today"). */
-export type SavedTask = { title: string; due_date: string | null; assignee_id: string | null };
+export type SavedTask = { id?: string; title: string; due_date: string | null; assignee_id: string | null };
 
 export function TaskEditor({
   id,

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { PRODUCTS, PROJECT_START_STAGES, stageLabel } from '@/lib/crm/stages';
+import { PRODUCTS, PROJECT_START_STAGES, isProjectStage, stageLabel } from '@/lib/crm/stages';
+import { codesFromProducts, projectRef } from '@/lib/projects/tech-codes';
 import type { TeamMember } from '@/lib/projects/server';
 import { Sheet } from '../crm/CrmUi';
 import { productsShort } from '../crm/crm-shared';
@@ -215,6 +216,13 @@ export function NewProjectSheet({
           </label>
         ))}
       </div>
+      {isProjectStage(start) && (
+        <p className="crm-muted" role="status">
+          {customer?.customer_ref && codesFromProducts(products).length
+            ? `Project reference: ${projectRef(customer.customer_ref, codesFromProducts(products))} (a number is added if this customer already has one like it).`
+            : 'The project reference is built from the products ticked above, for example HX-0198PVBS.'}
+        </p>
+      )}
 
       <label className="crm-label" htmlFor="nps-title">
         Name for the job

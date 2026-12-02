@@ -1,0 +1,16 @@
+.qm-intro { margin: 0 0 0.75rem; }
+.qm-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.qm-table th, .qm-table td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: normal; }
+.qm-table thead th { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.qm-table tbody th { font-weight: 600; width: 14rem; }
+.qm-table tr.is-missing th { color: #b3261e; }
+.qm-select { min-width: 14rem; max-width: 28rem; }
+.qm-status { width: 12rem; font-size: 0.8rem; }
+.qm-msg { color: var(--muted); }
+.qm-msg.is-good { color: #2e7d32; }
+.qm-msg.is-bad { color: #b3261e; font-weight: 600; }
+.qm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 640px) {
+  .qm-table tbody th { width: auto; }
+  .qm-select { min-width: 0; width: 100%; }
+}

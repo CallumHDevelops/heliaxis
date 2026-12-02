@@ -58,6 +58,8 @@ export type OverviewActions = {
   addPhoto: (category: string) => void;
   startSurvey: (type: 'solar' | 'ashp') => void;
   bookingLink: () => void;
+  /** Fetch the job again (after something was sent or changed on the server). */
+  reload: () => void;
 };
 
 /**
@@ -80,6 +82,7 @@ export function ProjectOverview({ rec, team, today, actions }: { rec: RecordData
           <b>Checklist, install team, system and paperwork</b> appear once crm-v3.sql has been run (see your to-do list).
         </p>
       )}
+      <InstallRequest key={`ir-${p.id}-${p.updated_at}`} rec={rec} actions={actions} />
       <DatesTeam key={p.id} rec={rec} team={team} actions={actions} />
       {/* The DNO paperwork waits for crm-v3.sql, but the ENA photos only need surveys.sql. */}
       {!v3 && rec.ena && (
@@ -1033,5 +1036,109 @@ export function SurveysPanel({ surveys, onStart, busy }: { surveys: SurveyItem[]
         </ul>
       )}
     </div>
+  );
+}
+
+
+/**
+ * The installation date the customer asked for (or provisionally booked in their portal): confirm it, or suggest another day. Confirming
+ * sets the install date and tells them, and asks them to confirm the pin for the property unless we already have one. The pin's state is
+ * always shown, with a button to ask for it on its own.
+ */
+function InstallRequest({ rec, actions }: { rec: RecordData; actions: OverviewActions }) {
+  const p = rec.project;
+  const pref = p.install_pref ?? null;
+  const asked = pref?.dates?.[0] ?? null;
+  const confirmed = pref?.confirmed ?? null;
+  const hasPin = !!p.location_confirmed_at;
+  const [other, setOther] = useState('');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  if (!asked && !confirmed && !isProjectStage(p.stage)) return null;
+  const words = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+  const post = async (what: string, body: Record<string, unknown>) => {
+    setBusy(what);
+    setErr('');
+    setMsg('');
+    try {
+      const r = await fetch(`/api/crm/projects/${p.id}/install-date`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = (await r.json().catch(() => ({}))) as { error?: string; lines?: string[]; pinAsked?: boolean; already?: boolean };
+      if (!r.ok) throw new Error(d.error || 'Not done');
+      setMsg([...(d.lines ?? []), d.pinAsked ? 'Asked them to confirm the pin.' : d.already ? 'We already have their pin.' : ''].filter(Boolean).join(' · '));
+      actions.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Not done');
+    } finally {
+      setBusy('');
+    }
+  };
+  const settled = !!confirmed && !!p.install_at;
+  return (
+    <section className="crmh-card crmr-ovsec" id="rec-install-request" aria-label="Installation date request">
+      <div className="crmh-card__h">
+        <h3>Installation date</h3>
+      </div>
+      <div className="crmh-card__b">
+        {settled ? (
+          <p>
+            <b>Confirmed for {words(confirmed!.date)}</b> <span className="crm-muted crm-small">by {confirmed!.by}</span>
+          </p>
+        ) : null}
+        {settled ? (
+          <div className="crm-actions">
+            <button type="button" className="crm-btn crm-btn--solar crm-btn--small" onClick={() => actions.openTab('site')}>
+              Confirm the trades
+            </button>
+            <span className="crm-muted crm-small">Pick who is doing each part, so their paperwork links go out.</span>
+          </div>
+        ) : asked ? (
+          <>
+            <p>
+              The customer asked for <b>{words(asked)}</b>
+              {pref?.provisional ? ' (a provisional booking)' : ''}
+              {pref?.flexible ? ', and they are flexible' : ''}.
+            </p>
+            {pref?.notes ? <p className="crm-muted crm-small">Their note: {pref.notes}</p> : null}
+            {pref?.proposed ? <p className="crm-muted crm-small">We suggested {words(pref.proposed.date)}: waiting for their answer.</p> : null}
+            <div className="crm-actions">
+              <button type="button" className="crm-btn crm-btn--solar" disabled={!!busy} onClick={() => void post('confirm', { action: 'confirm', date: asked })}>
+                {busy === 'confirm' ? 'Confirming…' : `Confirm ${words(asked)}`}
+              </button>
+            </div>
+            <label className="crm-label" htmlFor="ir-other">
+              Or suggest another day
+            </label>
+            <div className="crm-actions">
+              <input id="ir-other" className="crm-input" type="date" min={today} value={other} onChange={(e) => setOther(e.target.value)} style={{ maxWidth: 220 }} />
+              <button type="button" className="crm-btn crm-btn--ghost" disabled={!!busy || !other} onClick={() => void post('propose', { action: 'propose', date: other })}>
+                {busy === 'propose' ? 'Sending…' : 'Suggest this day'}
+              </button>
+              <button type="button" className="crm-btn crm-btn--ghost" disabled={!!busy || !other} onClick={() => void post('confirm2', { action: 'confirm', date: other })}>
+                {busy === 'confirm2' ? 'Confirming…' : 'Confirm this day instead'}
+              </button>
+            </div>
+            <p className="crm-muted crm-small">Confirming sets the install date, books it in the diary, and tells them by email and WhatsApp.</p>
+          </>
+        ) : (
+          <p className="crm-muted">No date asked for yet. Set the install date under Dates and team, or send them the link to pick one.</p>
+        )}
+        <p className="crmr-lines">
+          <span>
+            <b>Pin:</b> {hasPin ? 'confirmed by the customer' : 'not confirmed yet'}
+          </span>
+        </p>
+        {!hasPin && (
+          <div className="crm-actions">
+            <button type="button" className="crm-btn crm-btn--ghost crm-btn--small" disabled={!!busy} onClick={() => void post('pin', { action: 'ask_pin' })}>
+              {busy === 'pin' ? 'Sending…' : 'Ask them to confirm the pin'}
+            </button>
+          </div>
+        )}
+        {msg && <p className="crm-banner">{msg}</p>}
+        {err && <p className="crm-banner crm-banner--err">{err}</p>}
+      </div>
+    </section>
   );
 }

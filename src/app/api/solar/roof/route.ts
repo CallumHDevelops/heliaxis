@@ -1,19 +1,23 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
+import { recordLookup } from '@/lib/estimator/lookups';
 import { fallbackYield } from '@/lib/estimator/calc';
 import { pvgisYield } from '@/lib/estimator/pvgis';
 import { buildingOutline } from '@/lib/estimator/osm';
-import { osBuildingOutline } from '@/lib/estimator/os-buildings';
-import { place } from '@/lib/estimator/address-lookup';
-import { analyseRoof } from '@/lib/estimator/layers';
+import { osBuildingBlock } from '@/lib/estimator/os-buildings';
+import { place, postcodeAddresses } from '@/lib/estimator/address-lookup';
+import { matchHouse } from '@/lib/estimator/house-match';
+import { analyseRoof, type RoofPicture } from '@/lib/estimator/layers';
+import { reviewRoof, roofAiOn } from '@/lib/estimator/roof-ai';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
+import { readEstimatorSettings } from '@/lib/estimator/settings';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const json = (b: unknown, status = 200) => NextResponse.json(b, { status, headers: { 'Cache-Control': (b as { found?: boolean }).found ? 'private, max-age=600' : 'no-store' } });
 
-type Found = { found: true; address: string; lat: number; lng: number; roof: RoofFound; kwhPerKwp: number; monthly: number[] | null; imageryDate: string | null; /** What the roof analysis saw (only with ?debug). */ info?: unknown; /** How the roof was read: 'ok', or why we fell back to Google's own layout. */ layers?: string; map: (MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null }) | null };
+type Found = { found: true; address: string; lat: number; lng: number; roof: RoofFound; kwhPerKwp: number; monthly: number[] | null; imageryDate: string | null; /** How the roof was read: 'ok', or why we fell back to Google's own layout. */ layers?: string; map: (MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null }) | null };
 type Miss = { found: false; address?: string; postcode?: string; reason: 'not_configured' | 'bad_address' | 'no_address' | 'not_covered' | 'busy' | 'error'; detail?: string };
 
 /** Same address asked again within a day is answered from memory (so it is only billed once). */
@@ -91,6 +95,12 @@ async function geocode(line: string, pc: string): Promise<GeoOut> {
   return { geo: null, why };
 }
 
+/** The house in Royal Mail's list of addresses on the postcode (Ideal Postcodes). Null when it is not there. */
+async function housePoint(line: string, pc: string): Promise<Geo | null> {
+  const hit = matchHouse(line, await postcodeAddresses(pc));
+  return hit ? { lat: hit.lat, lng: hit.lng, address: `${hit.address}, ${pc.toUpperCase()}` } : null;
+}
+
 async function solar(lat: number, lng: number, key: string): Promise<{ b: GoogleBuilding & { imageryDate?: { year: number; month: number; day: number } } | null; error: boolean; why: string }> {
   const referer = process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk';
   for (const quality of ['HIGH', 'MEDIUM']) {
@@ -119,7 +129,6 @@ async function solar(lat: number, lng: number, key: string): Promise<{ b: Google
 export async function GET(req: Request) {
   const u = new URL(req.url);
   const id = (u.searchParams.get('id') || '').trim();
-  const debug = u.searchParams.has('debug');
   let pc = (u.searchParams.get('pc') || '').trim().toUpperCase().slice(0, 9);
   let line = (u.searchParams.get('line') || '').trim().slice(0, 80);
   const key = process.env.GOOGLE_SOLAR_API_KEY;
@@ -133,16 +142,26 @@ export async function GET(req: Request) {
   if (!/^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/.test(pc)) return json({ found: false, reason: 'bad_address' } satisfies Miss);
   if (line.length < 1) return json({ found: false, reason: 'no_address' } satisfies Miss);
 
-  const ck = picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`;
-  const hit = debug ? undefined : cache.get(ck);
-  if (hit && Date.now() - hit.at < 86400_000) return json(hit.value);
+  // The layout packs the admin's own panel, so a change of panel is a fresh answer.
+  const est = await readEstimatorSettings();
+  const panel = { w: est.panelWidthM, h: est.panelHeightM };
+  const partyGap = est.partyWallGapM;
+  const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}|ai${roofAiOn() ? 1 : 0}`;
+  const hit = cache.get(ck);
+  if (hit && Date.now() - hit.at < 86400_000) {
+    note(hit.value, pc);
+    return json(hit.value);
+  }
 
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x';
   if (allowed(ip) !== 'ok') return json({ found: false, reason: 'busy' } satisfies Miss);
 
   let result: Found | Miss = { found: false, reason: 'error' };
   try {
-    const { geo, why } = picked && picked.lat !== null && picked.lng !== null ? { geo: { lat: picked.lat, lng: picked.lng, address: picked.address }, why: 'ok' } : await geocode(line, pc);
+    // The house's point: the picked address's own, else the house found in Royal Mail's list for the postcode (Ideal Postcodes),
+    // else Google's geocoding, which can land a few doors along a terrace.
+    const listed = picked ? null : await housePoint(line, pc);
+    const { geo, why } = picked && picked.lat !== null && picked.lng !== null ? { geo: { lat: picked.lat, lng: picked.lng, address: picked.address }, why: 'ok' } : listed ? { geo: listed, why: 'ok' } : await geocode(line, pc);
     if (!geo) result = { found: false, reason: 'bad_address', detail: why };
     else {
       const { b, error, why: swhy } = await solar(geo.lat, geo.lng, key);
@@ -154,15 +173,19 @@ export async function GET(req: Request) {
         const bc = b.center;
         const centre = typeof bc?.latitude === 'number' && typeof bc?.longitude === 'number' ? { lat: bc.latitude, lng: bc.longitude } : { lat: geo.lat, lng: geo.lng };
         let m = mapFromGoogle(b, centre);
-        const outline = (await osBuildingOutline(centre)) ?? (await buildingOutline(centre));
+        // The house's own outline is found at the address, not at the middle of Google's building: Google often treats a semi or a
+        // whole terrace as one building, so its middle can sit on the party wall or a neighbour's house.
+        const at = { lat: geo.lat, lng: geo.lng };
+        const os = await osBuildingBlock(at);
+        const outline = os?.outline ?? (await buildingOutline(at));
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk');
+        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap, ...(roofAiOn() ? { review: (pic: RoofPicture) => reviewRoof(pic, geo.address) } : {}) });
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;
-          m = { centre, panels: mine.roof.panels, panelW: mine.roof.panelW, panelH: mine.roof.panelH, faces: mine.roof.faces };
+          m = { centre, panels: mine.roof.panels, panelW: mine.roof.panelW, panelH: mine.roof.panelH, faces: mine.roof.faces, planes: mine.roof.planes, objects: mine.roof.objects, eaveM: mine.roof.eaveM, storeys: mine.roof.storeys, neighbours: mine.roof.neighbours, review: mine.roof.review };
           const aspect = aspectFromBearing(mf.bearing);
-          roof = { ...first, bearing: mf.bearing, aspect, angle: Math.max(0, Math.min(60, mf.pitch)), areaM2: mf.areaM2, direction: directionFor(aspect), maxPanels: mine.roof.panels.length };
+          roof = { ...first, bearing: mf.bearing, aspect, angle: Math.max(0, Math.min(60, mf.pitch)), areaM2: mf.areaM2, direction: directionFor(aspect), maxPanels: mine.roof.panels.length, segments: mine.roof.planes.length || first.segments };
         } else if (m) {
           // Only panels that sit on this building's roof, in one group: a stray pair on a bay or lean-to is not shown or counted.
           m.panels = tidyPanels(m.panels, outline);
@@ -172,7 +195,7 @@ export async function GET(req: Request) {
         const kwh = y?.kwhPerKwp ?? fallbackYield(roof.direction, 'typical');
         roof = { ...roof, shade: roofFromGoogle(b, kwh)?.shade ?? roof.shade };
         const layers = mine.ok ? 'ok' : mine.why;
-        result = { found: true, address: geo.address, lat: geo.lat, lng: geo.lng, roof, kwhPerKwp: kwh, monthly: y?.monthly ?? null, imageryDate: d ? `${d.year}-${String(d.month).padStart(2, '0')}` : null, layers, ...(debug && mine.ok ? { info: { ...mine.roof.info, outlineShift: mine.roof.shift } } : {}), map: m ? { ...m, outline: mine.ok ? (mine.roof.outline ?? outline) : outline, imageUrl: `/api/solar/image?lat=${m.centre.lat.toFixed(6)}&lng=${m.centre.lng.toFixed(6)}&sig=${signView(Number(m.centre.lat.toFixed(6)), Number(m.centre.lng.toFixed(6)))}` } : null };
+        result = { found: true, address: geo.address, lat: geo.lat, lng: geo.lng, roof, kwhPerKwp: kwh, monthly: y?.monthly ?? null, imageryDate: d ? `${d.year}-${String(d.month).padStart(2, '0')}` : null, layers, map: m ? { ...m, outline: mine.ok ? (mine.roof.outline ?? outline) : outline, imageUrl: `/api/solar/image?lat=${m.centre.lat.toFixed(6)}&lng=${m.centre.lng.toFixed(6)}&sig=${signView(Number(m.centre.lat.toFixed(6)), Number(m.centre.lng.toFixed(6)))}` } : null };
       }
     }
   } catch (e) {
@@ -183,5 +206,17 @@ export async function GET(req: Request) {
   // Only a good answer is remembered: a failure is tried again next time, so fixing a setting works at once.
   if (result.found) cache.set(ck, { at: Date.now(), value: result });
   if (cache.size > 2000) cache.clear();
+  note(result, pc, line);
   return json(result);
+}
+
+/** Every address looked up goes on the list behind the follow-up letters, after the answer has gone. */
+function note(r: Found | Miss, pc: string, line?: string) {
+  const address = 'address' in r && typeof r.address === 'string' && r.address ? r.address : line ? `${line}, ${pc}` : '';
+  if (!address) return;
+  const postcode = (r as { postcode?: string }).postcode || address.match(/[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}/i)?.[0] || pc;
+  const roof = r.found
+    ? { found: true, maxPanels: r.roof.maxPanels, planes: r.roof.segments, bearing: r.roof.bearing, pitch: r.roof.angle, storeys: r.map?.storeys ?? null, kwhPerKwp: Math.round(r.kwhPerKwp) }
+    : { found: false, reason: r.reason };
+  after(() => recordLookup({ address, postcode, lat: r.found ? r.lat : null, lng: r.found ? r.lng : null, roof }));
 }

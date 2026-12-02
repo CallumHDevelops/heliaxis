@@ -1,12 +1,12 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.5",
+  "versionCode": 9,
+  "versionName": "1.0.8",
   "minVersionCode": 1,
-  "releasedAt": "2026-11-22",
+  "releasedAt": "2026-11-26",
   "notes": [
-    "New: the Hestia widget. Long-press your home screen, then Widgets, Heliaxis, Hestia: today's calendar, the emails that need you and your tasks. Urgent emails also get their own notification setting."
+    "Metis is now its own app (chat only). The Heliaxis app no longer carries a second Metis icon."
   ],
   "apk": "/app/heliaxis.apk",
-  "sizeBytes": 5119796,
-  "sha256": "b53558275e5cc4d673c71c7b79b9c26bc6bedca05e8a25584f2921678e73fceb"
+  "sizeBytes": 5119792,
+  "sha256": "21ed7c39ab6f8246d8f0ebbeaace5fb0b9de792943b12f32fcf67ffdf76e807f"
 }

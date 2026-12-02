@@ -14,7 +14,7 @@ import { MCS_NOTE, mcsTable, type McsSection } from '../quotes/mcs';
 import type { ProposalOption } from '../quotes/types';
 import { signedStatement, summaryStandards, SUMMARY_DECLARATIONS } from '../site/declaration';
 import { MIS3002_NOTES } from '../site/fixed/mis3002';
-import { approved, DRAFTS, warrantyReady, type HandoverSettings, type ScheduleRow } from './settings-shared';
+import { approved, DRAFTS, warrantyReady, type DraftKey, type HandoverSettings, type ScheduleRow } from './settings-shared';
 import { contentsGroups, type Fix, type SlotCode, type SlotView, type Tech } from './slots';
 
 /* ── The facts (the server reads them from the database: facts.ts) ──────── */
@@ -638,45 +638,101 @@ export function summaryInput(f: HandoverFacts): Made<SummaryInput> {
 /** Heliaxis's insurance-backed guarantee provider, unless a job's Paperwork names another. */
 export const IBG_PROVIDER = 'QualityMark';
 
-/** HX-HO-09's own page: how to switch this house's system off, from where the switches are. */
-export const SWITCH_FIELDS: { key: 'cu' | 'ac' | 'dc' | 'battery'; label: string; hint: string; for?: Tech }[] = [
-  { key: 'cu', label: 'Consumer unit circuit', hint: 'Where it is and its label, e.g. Under the stairs, labelled Solar PV' },
-  { key: 'ac', label: 'AC isolator', hint: 'e.g. On the wall next to the inverter, in the loft' },
+/** HX-HO-09's own page: how to switch this house's system off, one section for each technology on the job. */
+type SwitchKey = 'ev' | 'evcu' | 'cu' | 'ac' | 'dc' | 'battery' | 'hp' | 'hpcu';
+export const SWITCH_FIELDS: { key: SwitchKey; label: string; hint: string; for?: Tech | Tech[] }[] = [
+  { key: 'ev', label: 'EV charger isolator', hint: 'e.g. On the wall beside the charger', for: 'ev' },
+  { key: 'evcu', label: 'EV charger circuit at the consumer unit', hint: 'e.g. Under the stairs, labelled EV charger', for: 'ev' },
+  { key: 'cu', label: 'Consumer unit circuit (solar or battery)', hint: 'Where it is and its label, e.g. Under the stairs, labelled Solar PV', for: ['solar', 'battery'] },
+  { key: 'ac', label: 'AC isolator', hint: 'e.g. On the wall next to the inverter, in the loft', for: ['solar', 'battery'] },
   { key: 'dc', label: 'DC isolator', hint: 'e.g. Built into the inverter', for: 'solar' },
   { key: 'battery', label: 'Battery isolator', hint: 'e.g. On the side of the battery', for: 'battery' },
+  { key: 'hp', label: 'Heat pump isolator', hint: 'e.g. On the wall beside the outdoor unit', for: 'heatpump' },
+  { key: 'hpcu', label: 'Heat pump circuit at the consumer unit', hint: 'e.g. Under the stairs, labelled Heat pump', for: 'heatpump' },
 ];
+/** The switches to ask about for a job's products. */
+export const switchFieldsFor = (products: readonly string[]) => SWITCH_FIELDS.filter((x) => !x.for || ([] as string[]).concat(x.for).some((t) => products.includes(t)));
 /** Where each switch usually is, used until the office or the electrician says exactly where. */
-export const SWITCH_DEFAULTS: Record<'cu' | 'ac' | 'dc' | 'battery', string> = {
+export const SWITCH_DEFAULTS: Record<SwitchKey, string> = {
+  ev: 'the isolator next to your charger',
+  evcu: 'the circuit breaker labelled for your EV charger',
   cu: 'the circuit breaker labelled for your solar or battery system',
   ac: 'the switch labelled AC isolator, next to your inverter',
   dc: 'the switch labelled DC isolator, on or next to your inverter',
   battery: 'the isolator on or next to your battery',
+  hp: 'the isolator next to your heat pump’s outdoor unit',
+  hpcu: 'the circuit breaker labelled for your heat pump',
 };
-export type SwitchInput = JobHead & { steps: string[]; backup: boolean; procedures: string[] };
-export function switchInput(f: HandoverFacts): Made<SwitchInput> {
-  if (!approved(f.settings, 'shutdown')) return missing('Approve the switching-off wording in CRM settings.', 'settings');
-  const v = f.electrician?.values ?? {};
-  const dcSite = Array.isArray(v.pvt_iso_where) ? str((v.pvt_iso_where as unknown[])[0]) : str(v.pvt_iso_where);
-  const where: Record<string, string | null> = { cu: val(f, 'HX-HO-09', 'cu'), ac: val(f, 'HX-HO-09', 'ac'), dc: val(f, 'HX-HO-09', 'dc') ?? dcSite, battery: val(f, 'HX-HO-09', 'battery') };
-  // Not told where a switch is: the standard place, so the page is always made (the office can say exactly where on the Handover tab).
-  for (const x of SWITCH_FIELDS) if (!where[x.key]) where[x.key] = SWITCH_DEFAULTS[x.key];
-  const lines = DRAFTS.shutdown.text.split('\n');
-  const kept = lines
-    .filter((l) => (!/^3\./.test(l) || has(f, 'solar')) && (!/^4\./.test(l) || has(f, 'battery')))
-    .filter((l) => !/back-up power/.test(l) || f.design.battery_backup === true || f.electrician?.values.eess_backup === 'yes');
-  // The steps this job has, numbered 1…n, and switched back on the other way from the last of them (n…1).
+/** The consumer unit's circuit on a job with only a charger to switch off (kept: older jobs may have it typed in as the "cu" switch). */
+export const SWITCH_CU_EV = 'the circuit breaker labelled for your EV charger';
+export type SwitchSection = { title: string; steps: string[] };
+export type SwitchInput = JobHead & { sections: SwitchSection[]; backup: boolean; procedures: string[] };
+
+/** One technology's section: its approved wording with the lines this job doesn't need left out, numbered 1…n, and the way back on worked out. */
+export function switchSection(title: string, text: string, drop: (line: string) => boolean, where: Record<string, string>): SwitchSection {
+  const kept = text.split('\n').filter((l) => !drop(l));
   let n = 0;
   const numbered = kept.map((l) => (/^\d+\./.test(l) ? l.replace(/^\d+\./, `${++n}.`) : l));
   const back = n > 1 ? `${Array.from({ length: n - 1 }, (_, i) => n - i).join(', ')}, then 1` : '1';
   const steps = numbered
-    .map((l) => (/^\d+\./.test(l) ? l : l.replace(/\d+(?:, \d+)*,? then \d+/, back)))
-    .map((l) => l.replace('{cu}', where.cu ?? '').replace('{ac}', where.ac ?? '').replace('{dc}', where.dc ?? '').replace('{battery}', where.battery ?? ''));
+    // One step: back on at the same switch, not "the other way: 1".
+    .map((l) => (/^\d+\./.test(l) ? l : n === 1 && /^To switch it back on/.test(l) ? l.replace(/go the other way: [^.]*\./, 'switch the same circuit back on.') : l.replace(/\d+(?:, \d+)*,? then \d+/, back)))
+    .map((l) => l.replace(/\{(\w+)\}/g, (_, k: string) => where[k] ?? ''));
+  return { title, steps };
+}
+
+export function switchInput(f: HandoverFacts): Made<SwitchInput> {
+  const techs = {
+    solar: has(f, 'solar'),
+    battery: has(f, 'battery'),
+    heatpump: has(f, 'heatpump'),
+    ev: has(f, 'ev'),
+  };
+  // Each technology on the job has its own wording, and each has to be approved before the page can be made.
+  const needs: [boolean, DraftKey, string][] = [
+    [techs.solar, 'shutdownSolar', 'solar'],
+    [techs.battery, 'shutdownBattery', 'battery'],
+    [techs.heatpump, 'shutdownHeatPump', 'heat pump'],
+    [techs.ev, 'shutdown', 'EV charger'],
+  ];
+  for (const [on, key, label] of needs) if (on && !approved(f.settings, key)) return missing(`Approve the ${label} switching-off wording in CRM settings.`, 'settings');
+  if (!needs.some(([on]) => on)) return missing('Add what was installed (solar, battery, heat pump or EV charger) to the job first.', 'settings');
+
+  const v = f.electrician?.values ?? {};
+  const dcSite = Array.isArray(v.pvt_iso_where) ? str((v.pvt_iso_where as unknown[])[0]) : str(v.pvt_iso_where);
+  const typed = (k: string) => val(f, 'HX-HO-09', k);
+  const where: Record<string, string> = {};
+  const given: Record<string, string | null> = { ev: typed('ev'), evcu: typed('evcu') ?? (!techs.solar && !techs.battery && !techs.heatpump ? typed('cu') : null), cu: typed('cu'), ac: typed('ac'), dc: typed('dc') ?? dcSite, battery: typed('battery'), hp: typed('hp'), hpcu: typed('hpcu') };
+  // Not told where a switch is: the standard place, so the page is always made (the office can say exactly where on the Handover tab).
+  for (const x of SWITCH_FIELDS) where[x.key] = given[x.key] || SWITCH_DEFAULTS[x.key];
+  const backup = techs.battery && (f.design.battery_backup === true || f.electrician?.values.eess_backup === 'yes');
+  const evIsolator = techs.ev && (v.ev_isolator === 'yes' || !!typed('ev'));
+
+  const sections: SwitchSection[] = [];
+  if (techs.solar) sections.push(switchSection('Solar panels', DRAFTS.shutdownSolar.text, () => false, where));
+  if (techs.battery)
+    sections.push(
+      switchSection(
+        'Battery',
+        DRAFTS.shutdownBattery.text,
+        (l) =>
+          // With solar the consumer unit circuit and AC isolator are the solar steps' switches: say so, and back on through them.
+          techs.solar
+            ? /^\d+\. Switch off (the circuit for your battery|the AC isolator)/.test(l) || /^To switch it back on, go the other way/.test(l)
+            : /^If you also have solar panels/.test(l),
+        where
+      )
+    );
+  if (techs.heatpump) sections.push(switchSection('Heat pump', DRAFTS.shutdownHeatPump.text, () => false, where));
+  if (techs.ev) sections.push(switchSection('EV charger', DRAFTS.shutdown.text, (l) => !evIsolator && /^\d+\. Switch off the charger’s own isolator/.test(l), where));
+  // The back-up warning only when the battery gives back-up power (a design detail left ticked on a job with no battery isn't one).
+  for (const sec of sections) if (!backup) sec.steps = sec.steps.filter((l) => !/back-up power/.test(l));
   return {
     ok: true,
     input: {
       ...head(f),
-      steps,
-      backup: f.design.battery_backup === true || f.electrician?.values.eess_backup === 'yes',
+      sections,
+      backup,
       procedures: f.library.filter((l) => l.slot === 'HX-HO-09' || l.kind === 'procedure').map((l) => l.name),
     },
   };

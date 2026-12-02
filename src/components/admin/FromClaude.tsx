@@ -15,8 +15,8 @@ export type FromClaudeProps = {
 };
 
 /**
- * Setup jobs Claude has left, each with step-by-step instructions. Admins see them all unless one
- * has been passed to particular people ("Who sees this"); members see only what's passed to them.
+ * Setup jobs Claude has left, each with step-by-step instructions. A to-do nobody has been picked for is the owner's alone (Callum's); one passed to particular people
+ * ("Who sees this") is theirs, and members see only what's passed to them.
  * Most tick themselves off once done (the app checks the database / Vercel keys on each visit);
  * one-offs have a Done button.
  */

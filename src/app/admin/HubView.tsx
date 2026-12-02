@@ -30,8 +30,8 @@ export type HubTodayItem = {
   directions: string | null;
 };
 export type HubToday = { items: HubTodayItem[]; canAddDiary: boolean };
-/** One day of the week strip: its surveys and install days for the whole team. */
-export type HubWeekDay = { iso: string; dow: string; dom: number; items: { key: string; kind: 'survey' | 'install'; sort: number; time: string; title: string; sub: string; href: string }[] };
+/** One day of the week strip: surveys and install days for the whole team, plus my own diary entries and Outlook appointments. */
+export type HubWeekDay = { iso: string; dow: string; dom: number; items: { key: string; kind: 'survey' | 'install' | 'diary' | 'outlook'; sort: number; time: string; title: string; sub: string; href: string }[] };
 
 const ICONS: Record<PortalKey | 'users' | 'app', string> = {
   app: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
@@ -47,6 +47,7 @@ const ICONS: Record<PortalKey | 'users' | 'app', string> = {
   social: '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="12" cy="12" r="3.5"/><circle cx="16.8" cy="7.2" r=".6" fill="currentColor"/>',
   social_monitoring: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   team: '<circle cx="8" cy="8" r="2.6"/><circle cx="16" cy="8" r="2.6"/><path d="M3 19c0-2.8 2.2-4.8 5-4.8s5 2 5 4.8"/><path d="M11 19c0-2.8 2.2-4.8 5-4.8s5 2 5 4.8"/>',
+  finance: '<path d="M4 18h16"/><path d="M6 18V11M11 18V6M16 18v-5"/><path d="M4.5 8.5 9 5l4 3 6-4"/>',
   rams: '<path d="M12 3 4 6v6c0 4.5 3.4 8.2 8 9 4.6-.8 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   users: '<circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.5-5 6-5s6 2 6 5"/><circle cx="17" cy="9" r="2.5"/><path d="M21 19c0-2.2-1.5-3.8-4-4.2"/>',
 };

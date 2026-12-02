@@ -1,0 +1,623 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
+import type { MapPlane } from '@/lib/estimator/roof';
+import { buildHouse, openings, pointIn, tidyRing, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
+
+const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
+const UNUSED_TINT = 0xa69f8e;
+/** The tile texture covers 2.4 m of roof each way: eight courses of 300 mm tiles. */
+const TILE_M = 2.4;
+
+type RGB = [number, number, number];
+
+/** Roof tiles drawn on a canvas: courses with a shadow under each, staggered joints and a little variation from tile to tile. */
+function tileCanvas(base: RGB, seed: number, slate = false): HTMLCanvasElement {
+  const S = 512;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d')!;
+  let r = seed;
+  const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  // Slates are thinner and wider, in more courses; tiles are chunkier.
+  const rows = slate ? 11 : 8;
+  const cols = slate ? 6 : 8;
+  const ch = S / rows;
+  const cw = S / cols;
+  for (let row = 0; row < rows; row++) {
+    const off = row % 2 ? cw / 2 : 0;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * cw + off;
+      const y = row * ch;
+      const k = 0.9 + rnd() * 0.2;
+      const col = (f: number) => `rgb(${base.map((v) => Math.max(0, Math.min(255, Math.round(v * k * f)))).join(',')})`;
+      const grad = g.createLinearGradient(0, y, 0, y + ch);
+      grad.addColorStop(0, col(1.12));
+      grad.addColorStop(0.75, col(0.98));
+      grad.addColorStop(1, col(0.78));
+      g.fillStyle = grad;
+      g.fillRect(x, y, cw, ch);
+      // The joint between two tiles.
+      g.fillStyle = col(0.62);
+      g.fillRect(x, y, 2, ch);
+    }
+    // The shadow where the course above overlaps this one.
+    g.fillStyle = slate ? 'rgba(0,0,0,.25)' : 'rgba(0,0,0,.35)';
+    g.fillRect(0, row * ch + ch - 4, S, 4);
+  }
+  // A fine grain, so it does not look printed.
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 14;
+    img.data[i] += n;
+    img.data[i + 1] += n;
+    img.data[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  return cv;
+}
+
+/** A flat roof: felt or membrane, plain with a little grain. */
+function feltCanvas(base: RGB): HTMLCanvasElement {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = `rgb(${base.join(',')})`;
+  g.fillRect(0, 0, 128, 128);
+  const img = g.getImageData(0, 0, 128, 128);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * 16;
+    img.data[i] += n;
+    img.data[i + 1] += n;
+    img.data[i + 2] += n;
+  }
+  g.putImageData(img, 0, 0);
+  return cv;
+}
+
+/** A roof colour that reads as real tiles: the picture's colour, with the saturation and lightness kept within what roofs are. */
+function roofColour(avg: RGB | null, mute: number): RGB {
+  const fallback: RGB = [92, 88, 84];
+  let [r, g, b] = (avg ?? fallback).map((v) => v / 255);
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  let l = (mx + mn) / 2;
+  let s = mx === mn ? 0 : l > 0.5 ? (mx - mn) / (2 - mx - mn) : (mx - mn) / (mx + mn);
+  let h = 0;
+  if (mx !== mn) {
+    const d = mx - mn;
+    h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h /= 6;
+  }
+  l = Math.max(0.24, Math.min(0.46, l));
+  s = Math.min(0.32, s) * (1 - mute);
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue = (t: number) => {
+    t = (t + 1) % 1;
+    return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+  };
+  [r, g, b] = [hue(h + 1 / 3), hue(h), hue(h - 1 / 3)];
+  return [r, g, b].map((v) => Math.round(v * 255)) as RGB;
+}
+
+/** The look of one house: ours is white render with dark trim; the houses joined on are a soft, single grey. */
+type Look = { wall: number; plinth: number; trim: number; frame: number; glass: number; door: number; sill: number };
+const OURS: Look = { wall: 0xffffff, plinth: 0x56585a, trim: 0x2f3133, frame: 0xffffff, glass: 0x33414c, door: 0x2f3a33, sill: 0xd9d4ca };
+const NEXT_DOOR: Look = { wall: 0xcac7c1, plinth: 0xa9a49a, trim: 0xa29d94, frame: 0xe6e2da, glass: 0x7d848a, door: 0xa8a399, sill: 0xcdc8be };
+
+/**
+ * The house in 3D from what we measured: a clean roof over the whole outline (each plane at its real pitch, meeting its
+ * neighbours along exact ridges and hips), tiled, with white walls, windows and doors; the houses joined on beside it in a quiet
+ * grey; chimneys at their real height; and the suggested panels laid on the roof. Drag to turn it; it turns slowly by itself
+ * until touched. "Planes" tints each plane and labels them. Three.js is loaded only when this shows.
+ */
+export function House3D({ map, panels, planesView = false, className = '' }: { map: RoofMap; panels: number; planesView?: boolean; className?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const api = useRef<{ setPlanes: (on: boolean) => void; setPanels: (n: number) => void } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const planes = (map.planes ?? []).filter((p): p is MapPlane & { plane: NonNullable<MapPlane['plane']> } => !!p.plane);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !planes.length) return;
+    let stop = false;
+    let cleanup: (() => void) | null = null;
+    (async () => {
+      const THREE = await import('three');
+      const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js');
+      if (stop) return;
+      const lat0 = map.centre.lat;
+      const lng0 = map.centre.lng;
+      const mLat = 111320;
+      const mLng = 111320 * Math.cos((lat0 * Math.PI) / 180);
+      const loc = (g: { lat: number; lng: number }): V2 => ({ x: (g.lng - lng0) * mLng, y: (g.lat - lat0) * mLat });
+      // Three's axes: x east, y up, z south.
+      const V = (x: number, y: number, h: number) => new THREE.Vector3(x, h, -y);
+      const P: RoofIn[] = planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane }));
+
+      // Our outline (or, without one, the hull of the roof planes), and the houses joined on.
+      const hull = (pts: V2[]) => {
+        const s = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+        const cr = (o: V2, a: V2, b: V2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+        const lo: V2[] = [];
+        for (const q of s) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+        const up: V2[] = [];
+        for (const q of [...s].reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+        return lo.slice(0, -1).concat(up.slice(0, -1));
+      };
+      const ourRing = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
+      const house = buildHouse(ourRing, P);
+      const others = (map.neighbours ?? [])
+        // Next door's footprint is traced from the picture: straightened, with its side against ours put exactly on our wall.
+        .map((nb) => ({ ring: tidyRing(nb.outline.map(loc), { snapTo: ourRing, tol: 0.7 }), planes: nb.planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane })) }))
+        .filter((nb) => nb.ring.length >= 3 && nb.planes.length);
+      const theirHouses = others.map((nb) => buildHouse(nb.ring, nb.planes, { angle: house.angle }));
+      const rings = [ourRing, ...others.map((o) => o.ring)];
+
+      let renderer: import('three').WebGLRenderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      } catch {
+        setFailed(true);
+        return;
+      }
+      const W = () => el.clientWidth || 600;
+      const H = () => el.clientHeight || 450;
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      renderer.setSize(W(), H());
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      el.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      scene.add(new THREE.HemisphereLight(0xffffff, 0xc4beb2, 1.7));
+      const sun = new THREE.DirectionalLight(0xfff6e6, 2.0);
+      sun.position.set(-12, 24, 14);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(2048, 2048);
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.03;
+      Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 });
+      scene.add(sun);
+
+      // The aerial picture on the ground; its colours also set the colour of each roof's tiles.
+      const size = MAP_SIZE * metresPerPixel(lat0);
+      const tex = await new Promise<import('three').Texture | null>((res) => new THREE.TextureLoader().load(map.imageUrl, (t) => res(t), undefined, () => res(null)));
+      if (stop) return;
+      if (tex) tex.colorSpace = THREE.SRGBColorSpace;
+      let pixels: ImageData | null = null;
+      try {
+        const im = tex?.image as HTMLImageElement | undefined;
+        if (im?.width) {
+          const cv = document.createElement('canvas');
+          cv.width = im.width;
+          cv.height = im.height;
+          const g = cv.getContext('2d')!;
+          g.drawImage(im, 0, 0);
+          pixels = g.getImageData(0, 0, im.width, im.height);
+        }
+      } catch {
+        pixels = null;
+      }
+      /** The picture's average colour over some roof outlines. */
+      const avgOver = (outs: V2[][]): RGB | null => {
+        if (!pixels) return null;
+        const px = pixels;
+        let n = 0;
+        const s = [0, 0, 0];
+        for (const r of outs) {
+          const xs = r.map((q) => q.x);
+          const ys = r.map((q) => q.y);
+          for (let x = Math.min(...xs); x <= Math.max(...xs); x += 0.4) {
+            for (let y = Math.min(...ys); y <= Math.max(...ys); y += 0.4) {
+              if (!pointIn({ x, y }, r)) continue;
+              const i = Math.floor((x / size + 0.5) * px.width);
+              const j = Math.floor((0.5 - y / size) * px.height);
+              if (i < 0 || j < 0 || i >= px.width || j >= px.height) continue;
+              const k = (j * px.width + i) * 4;
+              s[0] += px.data[k];
+              s[1] += px.data[k + 1];
+              s[2] += px.data[k + 2];
+              n++;
+            }
+          }
+        }
+        return n ? (s.map((v) => v / n) as RGB) : null;
+      };
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map: tex ?? undefined, color: tex ? 0xf2f0ea : 0x7d9466, roughness: 1 }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      const tileTex = (c: RGB, seed: number, slate = false) => {
+        const t = new THREE.CanvasTexture(tileCanvas(c, seed, slate));
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        return t;
+      };
+      const feltTex = (c: RGB) => {
+        const t = new THREE.CanvasTexture(feltCanvas(c));
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      // Our roof's colour and covering: from the AI check of the picture when it ran, otherwise the picture's average.
+      const hex = map.review?.colour;
+      const aiColour: RGB | null = hex && /^#[0-9a-f]{6}$/i.test(hex) ? [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)) as RGB : null;
+      const ourTiles = tileTex(roofColour(aiColour ?? avgOver(P.map((p) => p.outer)), 0), 7, map.review?.material === 'slate');
+      const theirTiles = tileTex(roofColour(avgOver(others.flatMap((o) => o.planes.map((p) => p.outer))), 0.6), 11);
+      const ourFelt = feltTex([74, 74, 76]);
+      const theirFelt = feltTex([128, 126, 122]);
+      const disposables: { dispose: () => void }[] = [ourTiles, theirTiles, ourFelt, theirFelt];
+
+      /** The roof of one house: a mesh per plane, the tiles running along its eaves. */
+      const roofMeshes = (h: HouseMesh, pls: RoofIn[], tiles: import('three').Texture, felt: import('three').Texture) =>
+        pls.map((p, i) => {
+          const tri = h.roof[i];
+          const g = Math.hypot(p.plane.a, p.plane.b);
+          const flatRoof = g < Math.tan((9 * Math.PI) / 180);
+          const down = g > 1e-6 ? { x: -p.plane.a / g, y: -p.plane.b / g } : { x: 0, y: -1 };
+          const along = { x: -down.y, y: down.x };
+          const slope = Math.sqrt(1 + g * g);
+          const pos: number[] = [];
+          const uvs: number[] = [];
+          for (let k = 0; k < tri.length; k += 3) {
+            const v = V(tri[k], tri[k + 1], tri[k + 2]);
+            pos.push(v.x, v.y, v.z);
+            const q = { x: tri[k], y: tri[k + 1] };
+            uvs.push((q.x * along.x + q.y * along.y) / TILE_M, (-(q.x * down.x + q.y * down.y) * slope) / TILE_M);
+          }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+          geo.computeVertexNormals();
+          const m = new THREE.MeshStandardMaterial({ map: flatRoof ? felt : tiles, roughness: 0.9, side: THREE.DoubleSide });
+          const mesh = new THREE.Mesh(geo, m);
+          mesh.castShadow = mesh.receiveShadow = true;
+          scene.add(mesh);
+          return m;
+        });
+      const ourRoofMats = roofMeshes(house, P, ourTiles, ourFelt);
+      theirHouses.forEach((h, n) => roofMeshes(h, others[n].planes, theirTiles, theirFelt));
+
+      /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */
+      const box3 = new THREE.BoxGeometry(1, 1, 1);
+      const build = (h: HouseMesh, ring: V2[], look: Look, pls: RoofIn[]) => {
+        const mat = (c: number, rough = 0.9, metal = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
+        const wallMat = new THREE.MeshStandardMaterial({ color: look.wall, roughness: 0.95, side: THREE.DoubleSide });
+        const trimMat = new THREE.MeshStandardMaterial({ color: look.trim, roughness: 0.7, side: THREE.DoubleSide });
+        const plinthMat = mat(look.plinth);
+        const frameMat = mat(look.frame, 0.5);
+        const glassMat = mat(look.glass, 0.15, 0.3);
+        const doorMat = mat(look.door, 0.6);
+        const sillMat = mat(look.sill);
+        const wallPos: number[] = [];
+        const trimPos: number[] = [];
+        const plinthPos: number[] = [];
+        const quad = (out: number[], a: import('three').Vector3, b: import('three').Vector3, c: import('three').Vector3, d: import('three').Vector3) => {
+          for (const q of [a, b, c, a, c, d]) out.push(q.x, q.y, q.z);
+        };
+        // A wall is a party wall when the next building is right behind it: no windows or trim there.
+        const party = (w: HouseMesh['walls'][number]) => {
+          const m = { x: (w.a.x + w.b.x) / 2 + w.out.x * 0.6, y: (w.a.y + w.b.y) / 2 + w.out.y * 0.6 };
+          return rings.some((r) => r !== ring && pointIn(m, r));
+        };
+        const outside = h.walls.filter((w) => !party(w));
+        const lenOf = (w: HouseMesh['walls'][number]) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+        // Front and back: the walls under the eaves of the main roof (its biggest sloping plane), facing the way it slopes or the
+        // opposite way. The sides (gable ends, the end of a terrace) get no windows: most do not have any.
+        const slopes = pls.filter((p) => Math.hypot(p.plane.a, p.plane.b) > Math.tan((8 * Math.PI) / 180));
+        const area = (r: V2[]) => Math.abs(r.reduce((s2, q, i) => s2 + q.x * r[(i + 1) % r.length].y - r[(i + 1) % r.length].x * q.y, 0) / 2);
+        const main = slopes.reduce<RoofIn | null>((a, p) => (!a || area(p.outer) > area(a.outer) ? p : a), null);
+        const axis = main ? { x: -main.plane.a, y: -main.plane.b } : (() => { const w = [...h.walls].sort((p, q) => lenOf(q) - lenOf(p))[0]; return w ? w.out : { x: 0, y: -1 }; })();
+        const al = Math.hypot(axis.x, axis.y) || 1;
+        const facing = (w: HouseMesh['walls'][number]) => (w.out.x * axis.x + w.out.y * axis.y) / al;
+        const faces = outside.filter((w) => Math.abs(facing(w)) > 0.7);
+        // A door on the longest wall each way: the front door and the back door.
+        const longest = (ws: HouseMesh['walls']) => ws.reduce<HouseMesh['walls'][number] | undefined>((a, w) => (!a || lenOf(w) > lenOf(a) ? w : a), undefined);
+        const front = longest(faces.filter((w) => facing(w) > 0));
+        const back = longest(faces.filter((w) => facing(w) < 0));
+        for (const w of h.walls) {
+          const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+          const dir = { x: (w.b.x - w.a.x) / len, y: (w.b.y - w.a.y) / len };
+          const at = (t: number) => ({ x: w.a.x + dir.x * t, y: w.a.y + dir.y * t });
+          const isParty = !outside.includes(w);
+          for (let k = 0; k < w.tops.length - 1; k++) {
+            const p = w.tops[k];
+            const q = w.tops[k + 1];
+            const A = at(p.t);
+            const B = at(q.t);
+            quad(wallPos, V(A.x, A.y, 0), V(B.x, B.y, 0), V(B.x, B.y, q.h), V(A.x, A.y, p.h));
+            if (isParty || q.t - p.t < 1e-4) continue;
+            // The fascia and barge boards: a dark band just under the roof's edge.
+            const o = { x: w.out.x * 0.015, y: w.out.y * 0.015 };
+            quad(trimPos, V(A.x + o.x, A.y + o.y, p.h - 0.2), V(B.x + o.x, B.y + o.y, q.h - 0.2), V(B.x + o.x, B.y + o.y, q.h + 0.02), V(A.x + o.x, A.y + o.y, p.h + 0.02));
+          }
+          if (isParty) continue;
+          const o = { x: w.out.x * 0.01, y: w.out.y * 0.01 };
+          quad(plinthPos, V(w.a.x + o.x, w.a.y + o.y, 0), V(w.b.x + o.x, w.b.y + o.y, 0), V(w.b.x + o.x, w.b.y + o.y, 0.28), V(w.a.x + o.x, w.a.y + o.y, 0.28));
+          const turn = Math.atan2(w.out.x, -w.out.y);
+          const put = (m: import('three').Material, t: number, hgt: number, sx: number, sy: number, sz: number, outBy: number) => {
+            const c = at(t);
+            const mesh = new THREE.Mesh(box3, m);
+            mesh.scale.set(sx, sy, sz);
+            mesh.position.copy(V(c.x + w.out.x * outBy, c.y + w.out.y * outBy, hgt));
+            mesh.rotation.y = turn;
+            mesh.castShadow = true;
+            scene.add(mesh);
+          };
+          if (!faces.includes(w)) continue;
+          // Set into the wall: the frame stands 2 cm proud, the glass and door sit just behind its face.
+          for (const op of openings(len, wallClear(w), w === front || w === back)) {
+            put(frameMat, op.t, op.h, op.w + 0.12, op.tall + (op.kind === 'door' ? 0.06 : 0.12), 0.06, -0.01);
+            if (op.kind === 'door') {
+              put(doorMat, op.t, op.h - 0.03, op.w - 0.08, op.tall - 0.08, 0.06, -0.005);
+              put(glassMat, op.t, op.h + op.tall / 2 - 0.32, op.w - 0.36, 0.3, 0.06, 0.0);
+            } else {
+              put(glassMat, op.t, op.h, op.w - 0.06, op.tall - 0.06, 0.06, -0.008);
+              if (op.w > 0.7) put(frameMat, op.t, op.h, 0.05, op.tall - 0.06, 0.06, -0.005);
+              put(frameMat, op.t, op.h + 0.18, op.w - 0.06, 0.04, 0.06, -0.005);
+              put(sillMat, op.t, op.h - op.tall / 2 - 0.07, op.w + 0.22, 0.06, 0.1, 0.03);
+            }
+          }
+        }
+        for (let k = 0; k < h.steps.length; k += 12) {
+          const s = h.steps;
+          quad(wallPos, V(s[k], s[k + 1], s[k + 2]), V(s[k + 3], s[k + 4], s[k + 5]), V(s[k + 6], s[k + 7], s[k + 8]), V(s[k + 9], s[k + 10], s[k + 11]));
+        }
+        for (const [arr, m] of [[wallPos, wallMat], [trimPos, trimMat], [plinthPos, plinthMat]] as const) {
+          if (!arr.length) continue;
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+          geo.computeVertexNormals();
+          const mesh = new THREE.Mesh(geo, m);
+          mesh.castShadow = mesh.receiveShadow = true;
+          scene.add(mesh);
+        }
+      };
+      build(house, ourRing, OURS, P);
+      theirHouses.forEach((h, n) => build(h, others[n].ring, NEXT_DOOR, others[n].planes));
+
+      // The boundary of the property: a gold line round the outline on the ground, and over the roof where it meets a neighbour's.
+      if (map.outline?.length) {
+        const gold = new THREE.MeshBasicMaterial({ color: 0xf8bc1e });
+        const tube = (pts: import('three').Vector3[]) => {
+          const path = new THREE.CurvePath<import('three').Vector3>();
+          for (let i = 0; i < pts.length - 1; i++) path.add(new THREE.LineCurve3(pts[i], pts[i + 1]));
+          scene.add(new THREE.Mesh(new THREE.TubeGeometry(path, Math.max(8, pts.length * 2), 0.05, 6, false), gold));
+        };
+        tube([...ourRing, ourRing[0]].map((q) => V(q.x, q.y, 0.04)));
+        // Over the roof: along each party wall, at the roof's own height there.
+        if (others.length) {
+          for (const w of house.walls) {
+            const m = { x: (w.a.x + w.b.x) / 2 + w.out.x * 0.6, y: (w.a.y + w.b.y) / 2 + w.out.y * 0.6 };
+            if (!others.some((o) => pointIn(m, o.ring))) continue;
+            const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+            tube(w.tops.map((p) => V(w.a.x + ((w.b.x - w.a.x) * p.t) / len, w.a.y + ((w.b.y - w.a.y) * p.t) / len, p.h + 0.07)));
+          }
+        }
+      }
+
+      // Objects on the roof: chimneys and vents at their real height; skylights and old panels flat on the roof.
+      const tags: { el: HTMLSpanElement; at: import('three').Vector3 }[] = [];
+      for (const o of map.objects ?? []) {
+        const ring = o.outline.map(loc);
+        const c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
+        const base = house.heightAt(c);
+        if (!Number.isFinite(base)) continue;
+        let topH = base;
+        if (o.kind === 'skylight' || o.kind === 'panels') {
+          const pos: number[] = [];
+          for (const t of triangulate(ring)) for (const q of t) { const v = V(q.x, q.y, house.heightAt(q) + 0.04); pos.push(v.x, v.y, v.z); }
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          geo.computeVertexNormals();
+          scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: o.kind === 'skylight' ? 0x6f8798 : 0x1b2230, roughness: 0.2, metalness: 0.3, side: THREE.DoubleSide })));
+          topH = base + 0.1;
+        } else {
+          const dormer = o.kind === 'dormer';
+          // A higher part of the roof is not a box on it: keep its label, draw nothing.
+          if (o.kind === 'raised' || o.kind === 'tree') {
+            const tag = document.createElement('span');
+            tag.className = 'h3d-tag';
+            tag.textContent = OBJECT_NAMES[o.kind] ?? o.kind;
+            el.appendChild(tag);
+            tags.push({ el: tag, at: V(c.x, c.y, base + 0.5) });
+            continue;
+          }
+          const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
+          // A dormer's flat top clears the slope behind it (it meets the roof at the back); a chimney stands its measured height.
+          // A chimney stands at most 1.8 m above the roof round it in the drawing (taller readings are usually the roof behind it).
+          const top = dormer ? Math.max(base + Math.min(o.heightM, 2.4), Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.min(1.8, Math.max(0.3, o.heightM));
+          const tall = top - base;
+          const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, q.y)));
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false });
+          geo.rotateX(-Math.PI / 2);
+          const colour = o.kind === 'chimney' ? 0x8a5a44 : o.kind === 'dormer' ? 0xf6f3ec : 0x3b3b3b;
+          const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
+          mesh.position.y = low;
+          mesh.castShadow = mesh.receiveShadow = true;
+          scene.add(mesh);
+          if (dormer) {
+            // A dark flat roof, a little over the walls, and a window in its front (the side facing down the slope).
+            const lip = ring.map((q) => new THREE.Vector2(q.x + Math.sign(q.x - c.x) * 0.08, q.y + Math.sign(q.y - c.y) * 0.08));
+            const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(lip), { depth: 0.12, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x3a3c3e, roughness: 0.8 }));
+            cap.geometry.rotateX(-Math.PI / 2);
+            cap.position.y = top;
+            cap.castShadow = true;
+            scene.add(cap);
+            let front: { a: V2; b: V2; h: number } | null = null;
+            for (let k = 0; k < ring.length; k++) {
+              const a = ring[k];
+              const b = ring[(k + 1) % ring.length];
+              const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+              const h = house.heightAt(mid);
+              if (Math.hypot(b.x - a.x, b.y - a.y) > 1 && (!front || h < front.h)) front = { a, b, h };
+            }
+            if (front) {
+              const len = Math.hypot(front.b.x - front.a.x, front.b.y - front.a.y);
+              const face = top - front.h;
+              const w = Math.min(1.4, len - 0.6);
+              const hgt = Math.min(1.1, face - 0.35);
+              if (w > 0.4 && hgt > 0.3) {
+                const mid = { x: (front.a.x + front.b.x) / 2, y: (front.a.y + front.b.y) / 2 };
+                // Outward: away from the dormer's middle.
+                let out = { x: (front.b.y - front.a.y) / len, y: -(front.b.x - front.a.x) / len };
+                if (out.x * (mid.x - c.x) + out.y * (mid.y - c.y) < 0) out = { x: -out.x, y: -out.y };
+                const turn = Math.atan2(out.x, -out.y);
+                const cy = front.h + 0.2 + hgt / 2;
+                for (const [m, sx, sy, sz, by] of [[0xffffff, w + 0.1, hgt + 0.1, 0.05, 0.0], [0x33414c, w - 0.06, hgt - 0.06, 0.06, 0.0]] as const) {
+                  const win = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshStandardMaterial({ color: m, roughness: m === 0xffffff ? 0.5 : 0.15, metalness: m === 0xffffff ? 0 : 0.3 }));
+                  win.position.copy(V(mid.x + out.x * (0.01 + by), mid.y + out.y * (0.01 + by), cy));
+                  win.rotation.y = turn;
+                  scene.add(win);
+                }
+              }
+            }
+          }
+          if (o.kind === 'chimney') {
+            // A cap on the stack.
+            const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x + (q.x - c.x) * 0.15, q.y + (q.y - c.y) * 0.15))), { depth: 0.08, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x6b6762, roughness: 0.9 }));
+            cap.geometry.rotateX(-Math.PI / 2);
+            cap.position.y = base + tall;
+            cap.castShadow = true;
+            scene.add(cap);
+          }
+          topH = base + tall;
+        }
+        const tag = document.createElement('span');
+        tag.className = 'h3d-tag';
+        tag.textContent = OBJECT_NAMES[o.kind] ?? o.kind;
+        el.appendChild(tag);
+        tags.push({ el: tag, at: V(c.x, c.y, topH + 0.5) });
+      }
+      // Plane letters, matching the cards on the page.
+      P.forEach((p, i) => {
+        const c = p.outer.reduce((s, q) => ({ x: s.x + q.x / p.outer.length, y: s.y + q.y / p.outer.length }), { x: 0, y: 0 });
+        const tag = document.createElement('span');
+        tag.className = 'h3d-tag h3d-tag--plane';
+        tag.textContent = planeLetter(i);
+        el.appendChild(tag);
+        tags.push({ el: tag, at: V(c.x, c.y, house.heightAt(c) + 0.3) });
+      });
+
+      // The suggested panels, on the roof under each one, tilted with it.
+      const panelGroup = new THREE.Group();
+      const panelMat = new THREE.MeshStandardMaterial({ color: 0x1b2230, roughness: 0.25, metalness: 0.35 });
+      const frameMat = new THREE.LineBasicMaterial({ color: 0xc9ccd2 });
+      const all = map.panels.map((m, i) => {
+        const q = loc(m);
+        const az = (m.az * Math.PI) / 180;
+        const pt = ((m.pt ?? 30) * Math.PI) / 180;
+        const across = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
+        const up = new THREE.Vector3(-Math.sin(az) * Math.cos(pt), Math.sin(pt), Math.cos(az) * Math.cos(pt));
+        let normal = new THREE.Vector3().crossVectors(across, up).normalize();
+        if (normal.y < 0) { across.negate(); normal = new THREE.Vector3().crossVectors(across, up).normalize(); }
+        const [w, h] = m.o === 'p' ? [map.panelW, map.panelH] : [map.panelH, map.panelW];
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), panelMat);
+        mesh.setRotationFromMatrix(new THREE.Matrix4().makeBasis(across, up, normal));
+        mesh.position.copy(V(q.x, q.y, house.heightAt(q))).addScaledVector(normal, 0.045);
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), frameMat));
+        mesh.castShadow = true;
+        mesh.userData.delay = i * 60;
+        mesh.scale.setScalar(0.001);
+        panelGroup.add(mesh);
+        return mesh;
+      });
+      scene.add(panelGroup);
+
+      // Camera: round the house, a little above, framing all of it.
+      const span = Math.max(8, ...ourRing.map((q) => Math.hypot(q.x, q.y)));
+      const ridge = Math.max(...ourRing.map((q) => house.heightAt(q)), ...P.flatMap((p) => p.outer.map((q) => house.heightAt(q))));
+      const camera = new THREE.PerspectiveCamera(34, W() / H(), 0.1, 500);
+      camera.position.set(span * 1.7, ridge + span * 1.3, span * 2.1);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.set(0, ridge * 0.55, 0);
+      controls.enableDamping = true;
+      controls.enablePan = false;
+      controls.minDistance = span * 1.2;
+      controls.maxDistance = span * 5;
+      controls.maxPolarAngle = Math.PI * 0.47;
+      const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      controls.autoRotate = !still;
+      controls.autoRotateSpeed = 0.7;
+      controls.addEventListener('start', () => (controls.autoRotate = false));
+
+      let planesOn = planesView;
+      let shownPanels = panels;
+      const setPlanes = (on: boolean) => {
+        planesOn = on;
+        ourRoofMats.forEach((m, i) => {
+          m.color.setHex(on ? (planes[i].panels > 0 ? PLANE_TINTS[Math.min(i, PLANE_TINTS.length - 1)] : UNUSED_TINT) : 0xffffff);
+          m.needsUpdate = true;
+        });
+      };
+      setPlanes(planesView);
+      api.current = { setPlanes, setPanels: (n: number) => (shownPanels = n) };
+
+      let t0: number | null = null;
+      const v = new THREE.Vector3();
+      let raf = 0;
+      const frame = (t: number) => {
+        if (t0 === null) t0 = t;
+        const e = t - t0;
+        all.forEach((p, i) => {
+          if (i >= shownPanels) { p.visible = false; return; }
+          p.visible = true;
+          const k = still ? 1 : Math.min(1, Math.max(0, (e - 500 - p.userData.delay) / 380));
+          p.scale.setScalar(Math.max(0.001, 1 - Math.pow(1 - k, 3)));
+        });
+        controls.update();
+        renderer.render(scene, camera);
+        for (const tg of tags) {
+          v.copy(tg.at).project(camera);
+          tg.el.style.transform = `translate(-50%,-100%) translate(${((v.x + 1) / 2) * W()}px,${((1 - v.y) / 2) * H()}px)`;
+          tg.el.style.opacity = planesOn && v.z < 1 ? '1' : '0';
+        }
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
+      const ro = new ResizeObserver(() => {
+        renderer.setSize(W(), H());
+        camera.aspect = W() / H();
+        camera.updateProjectionMatrix();
+      });
+      ro.observe(el);
+      cleanup = () => {
+        cancelAnimationFrame(raf);
+        ro.disconnect();
+        controls.dispose();
+        renderer.dispose();
+        scene.traverse((o) => {
+          const m = o as import('three').Mesh;
+          m.geometry?.dispose?.();
+        });
+        tex?.dispose();
+        disposables.forEach((d) => d.dispose());
+        tags.forEach((tg) => tg.el.remove());
+        renderer.domElement.remove();
+        api.current = null;
+      };
+    })().catch(() => setFailed(true));
+    return () => {
+      stop = true;
+      cleanup?.();
+    };
+    // Built once per roof; the panel count and the planes view change in place below.
+  }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Braces: an effect may only return a clean-up, and setPanels returns how many it drew.
+  useEffect(() => { api.current?.setPlanes(planesView); }, [planesView]);
+  useEffect(() => { api.current?.setPanels(panels); }, [panels]);
+
+  if (!planes.length || failed) return null;
+  return (
+    <div ref={box} className={`h3d ${className}`} role="img" aria-label={`Your home in 3D with ${panels} panels on the roof. Drag to turn it.`}>
+      <span className="h3d-note">For illustration only</span>
+    </div>
+  );
+}

@@ -25,6 +25,7 @@ export async function POST(req: Request) {
     mode: b.mode === 'phone' || b.mode === 'video' ? b.mode : undefined,
     when: b.when === 'morning' || b.when === 'afternoon' || b.when === 'evening' ? b.when : undefined,
     reason: b.reason === 'quote' ? 'quote' : undefined,
+    notes: str('notes', 1000) || undefined,
     source: sourceLabel(parseAttribution((await cookies()).get(ATTR_COOKIE)?.value)),
   });
   return publicJson(o.body, o.status);

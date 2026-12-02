@@ -29,6 +29,8 @@ type Tab =
   | 'reviews'
   | 'content'
   | 'orders'
+  | 'finance'
+  | 'qbo'
   | 'surveys'
   | 'whatsapp'
   | 'approvals'
@@ -43,6 +45,9 @@ type Tab =
   | 'tasks'
   | 'builds'
   | 'cmsguide'
+  | 'academy'
+  | 'cmsfacts'
+  | 'cmschecks'
   | 'assistant'
   | 'design'
   | 'social'
@@ -153,6 +158,12 @@ export const icons = {
     <svg {...ICON}>
       <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
       <circle cx="12" cy="12" r="3" />
+    </svg>
+  ),
+  finance: (
+    <svg {...ICON}>
+      <path d="M4 18h16" />
+      <path d="M6 18V11M11 18V6M16 18v-5" />
     </svg>
   ),
   orders: (
@@ -467,7 +478,9 @@ export async function AdminShell({
       label: 'Finance',
       dropdown: true,
       items: [
+        { href: '/admin/finance', label: 'Finance (beta)', short: 'Finance', icon: icons.finance, active: active === 'finance', show: can('finance') },
         { href: '/admin/projects/orders', label: 'Purchase orders', short: 'Orders', icon: icons.orders, active: active === 'orders', show: orders },
+        { href: '/admin/finance/quickbooks', label: 'QuickBooks', icon: icons.finance, active: active === 'qbo', show: admin },
       ],
     },
     {
@@ -486,6 +499,9 @@ export async function AdminShell({
       items: [
         { href: '/admin/cms', label: 'Manage CMS', icon: icons.cms, show: can('cms'), reload: true, section: 'Website' },
         { href: '/admin/blog', label: 'Blog', icon: icons.blog, active: active === 'blog', show: can('cms'), section: 'Website' },
+        { href: '/admin/cms-facts', label: 'Facts sheet', short: 'Facts', icon: icons.guide, active: active === 'cmsfacts', show: can('cms'), section: 'Website' },
+        { href: '/admin/cms-checks', label: 'Page checks', short: 'Checks', icon: icons.guide, active: active === 'cmschecks', show: can('cms'), section: 'Website' },
+        { href: '/admin/academy', label: 'Academy', icon: icons.guide, active: active === 'academy', show: can('cms') || can('search'), section: 'Website' },
         { href: '/admin/cms-guide', label: 'CMS guide', short: 'Guide', icon: icons.guide, active: active === 'cmsguide', show: can('cms'), section: 'Website' },
         { href: '/admin/analytics', label: 'Website analytics', icon: icons.analytics, active: active === 'analytics', show: can('analytics'), section: 'Analytics' },
         { href: '/admin/search', label: 'Search: SEO and AI answers', short: 'Search', icon: icons.analytics, active: active === 'search', show: can('search'), section: 'Analytics' },

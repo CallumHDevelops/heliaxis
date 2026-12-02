@@ -10,6 +10,18 @@
     {
       "path": "/api/cron/site",
       "schedule": "5 7 * * *"
+    },
+    {
+      "path": "/api/cron/qbo-health",
+      "schedule": "15 7 * * *"
+    },
+    {
+      "path": "/api/cron/qbo-sync",
+      "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/qbo-webhooks",
+      "schedule": "30 3 * * *"
     }
   ]
 }

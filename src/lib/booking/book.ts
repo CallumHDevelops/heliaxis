@@ -1551,6 +1551,8 @@ export async function requestCallback(x: {
   mode?: 'phone' | 'video';
   when?: 'morning' | 'afternoon' | 'evening';
   reason?: 'quote';
+  /** What they were looking at when they asked: the estimator's summary of their system. */
+  notes?: string;
 }): Promise<Outcome> {
   if (x.name.trim().length < 2) return { status: 400, body: { error: 'Please enter your name.' } };
   if (!toWaId(x.phone)) return { status: 400, body: { error: 'Please check your phone number.' } };
@@ -1581,6 +1583,7 @@ export async function requestCallback(x: {
     await setNextStep(made.projectId, 'Call to arrange survey (outside online booking area)');
     await pushStaff({ projectId: made.projectId, title: `Call ${x.name} to arrange a survey`, body: `${pc}: outside the online booking area`, href: `/admin/crm/${made.projectId}` });
   }
+  if (x.notes) await logActivity({ enquiryId: made.enquiryId, projectId: made.projectId, kind: 'note', body: `From the booking form: ${x.notes}` }).catch(() => null);
   if (made.duplicateOf) {
     const { data: dup } = await createAdminClient().from('enquiries').select('name').eq('id', made.duplicateOf).maybeSingle();
     await logActivity({ enquiryId: made.enquiryId, projectId: made.projectId, kind: 'system', body: `Possible duplicate of ${dup?.name || 'another customer'}`, meta: { duplicate_of: made.duplicateOf } }).catch(() => null);

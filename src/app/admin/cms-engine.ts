@@ -121,14 +121,14 @@ function moveGalItem(id,key,i,dir){
  (arr||[]).forEach(function(it,ix){it.featured=ix===bl.p.featuredIndex;});
  renderPreview();renderBuild();save();
 }
-function gcardHtml(it,i,big,edit,id,featLabel){
+function gcardHtml(it,i,big,edit,id,featLabel,pool){
  var m=imgResolve(it.img);
  var hasImg=!!m.src;
  var imgPath=id+'.items.'+i+'.img';
  var img=hasImg?mediaFrameHtml(it.img,edit,imgPath):'';
  var fl=(featLabel!=null&&String(featLabel).trim()!=='')?featLabel:'Featured install';
  var ph=hasImg?'':('<span class="ph gcard-pick"'+(edit?' onclick="pvGalImgClick(event,\''+imgPath+'\')" title="Click to add photo"':'')+'>'+GAL_CAM+(big?('<span class="t"'+ce(id+'.featuredLabel',edit)+'>'+esc(fl)+'</span>'):'')+'</span>');
- return '<div class="gcard'+(big?' big':'')+'">'+img+ph+'<span class="loc"'+ce(id+'.items.'+i+'.loc',edit)+'>'+esc(it.loc)+'</span></div>';
+ return '<div class="gcard'+(big?' big':'')+(pool?' gpool':'')+'">'+img+ph+'<span class="loc"'+ce(id+'.items.'+i+'.loc',edit)+'>'+esc(it.loc)+'</span></div>';
 }
 function pvGalImgClick(ev,path){
  ev.stopPropagation();
@@ -454,12 +454,12 @@ function renderBlock(b,edit){
    var btnrow=btns?'<div class="cbtns">'+btns+'</div>':'';
    var mt=p.microtrust!==undefined?p.microtrust:'Free survey · No obligation · No salespeople · Insurance-backed guarantees';
    var mthtml=(!p.hideMicrotrust&&mt&&String(mt).trim())?('<p class="microtrust"'+ce(id+'.microtrust',edit)+'>'+esc(mt)+'</p>'):'';
-   var rtVal=String(p.ratingValue||'').trim(),rtSrc=String(p.ratingSource||'').trim();
+   var rtVal=String(p.ratingValue||'').trim(),rtSrc=String(p.ratingPlatform||'').trim();
    var rtInst=String(p.ratingInstalls||'').trim(),rtLbl=String(p.ratingInstallsLabel||'').trim();
    /* A rating shows only with its value AND where it comes from; an install figure only with its value AND what it counts. Nothing is filled in for you. */
    var rtCells='';
-   if(rtVal&&rtSrc)rtCells+='<div class="r"><span class="big"'+ce(id+'.ratingValue',edit)+'>'+esc(rtVal)+'</span><span class="stars">★★★★★</span><span'+ce(id+'.ratingSource',edit)+'>'+esc(rtSrc)+'</span></div>';
-   if(rtInst&&rtLbl)rtCells+='<div class="r"><span class="big"'+ce(id+'.ratingInstalls',edit)+'>'+esc(rtInst)+'</span><span'+ce(id+'.ratingInstallsLabel',edit)+'>'+esc(rtLbl)+'</span></div>';
+   if(rtVal&&rtSrc)rtCells+='<div class="r"><span class="big"'+ce(id+'.ratingValue',edit)+'>'+esc(rtVal)+'</span><span class="stars">★★★★★</span><span'+ce(id+'.ratingPlatform',edit)+'>'+esc(rtSrc)+'</span></div>';
+   if(rtInst&&rtLbl)rtCells+='<div class="r"><span class="big"><span'+ce(id+'.ratingInstalls',edit)+'>'+esc(rtInst)+'</span>'+esc(p.ratingInstallsSuffix||'')+'</span><span'+ce(id+'.ratingInstallsLabel',edit)+'>'+esc(rtLbl)+'</span></div>';
    var rthtml=(!p.hideRating&&rtCells)?('<div class="rating">'+rtCells+'</div>'):'';
    var eyebrowHtml = p.eyebrow ? '<span class="eyebrow on-dark"'+ce(id+'.eyebrow',edit)+'>'+SPARK.replace('<svg ','<svg class="spark-ico" ')+esc(p.eyebrow)+'</span>' : '';
    var markHtml='';
@@ -502,7 +502,7 @@ function renderBlock(b,edit){
    if(p.items.length>3){body='<div class="pv-tmarquee"><div class="trk" style="animation-duration:'+(p.speed||36)+'s">'+cards.join('')+cards.join('')+'</div></div>';}
    else{body='<div class="tgrid">'+cards.join('')+'</div>';}
    var fnHtml=fn?'<p class="pv-testi-note"'+ce(id+'.footnote',edit)+'>'+esc(fn)+'</p>':'';
-   return '<div class="pv-testi"><div class="wrap"><div class="shead center">'+eyebrow(teb,id+'.eyebrow',edit)+'<h2'+ce(id+'.title',edit)+'>'+accentText(ttl)+'</h2></div>'+body+fnHtml+'</div></div>';}
+   return '<div class="pv-testi"'+(p.approved===true?' data-approved="1"':'')+'><div class="wrap"><div class="shead center">'+eyebrow(teb,id+'.eyebrow',edit)+'<h2'+ce(id+'.title',edit)+'>'+accentText(ttl)+'</h2></div>'+body+fnHtml+'</div></div>';}
  if(t==='gallery'){
    var geb=(p.eyebrow!=null&&String(p.eyebrow).trim()!=='')?p.eyebrow:'Recent work';
    var gtl=(p.title!=null&&String(p.title).trim()!=='')?p.title:'Recent installs';
@@ -511,7 +511,7 @@ function renderBlock(b,edit){
    var gfl=p.featuredLabel!=null?p.featuredLabel:'Featured install';
    var items=Array.isArray(p.items)?p.items:[];
    var gfi=galleryFeaturedIndex(p);
-   var cards=items.map(function(it,i){return gcardHtml(it,i,i===gfi,edit,id,gfl);}).join('');
+   var gOthers=0;var cards=items.map(function(it,i){var gp=!edit&&i!==gfi&&(++gOthers>4);return gcardHtml(it,i,i===gfi,edit,id,gfl,gp);}).join('');
    var subHtml=gsub?('<p'+ce(id+'.sub',edit)+'>'+esc(gsub)+'</p>'):'';
    var gfnHtml=gfn?('<p class="pv-gal-note"'+ce(id+'.footnote',edit)+'>'+esc(gfn)+'</p>'):'';
    return '<div class="pv-gallery"><div class="wrap"><div class="shead center">'+eyebrow(geb,id+'.eyebrow',edit)+'<h2'+ce(id+'.title',edit)+'>'+accentText(gtl)+'</h2>'+subHtml+'</div><div class="gallery">'+cards+'</div>'+gfnHtml+'</div></div>';}
@@ -554,7 +554,7 @@ function renderBlock(b,edit){
    }).join('');
    var xsubHtml=xsub?('<p'+ce(id+'.sub',edit)+'>'+esc(xsub)+'</p>'):'';
    return '<section class="pv-fx'+(edit?' is-edit':'')+'"><div class="pv-fx-glow"></div><div class="wrap"><div class="shead">'+eyebrow(xeb,id+'.eyebrow',edit,true)+'<h2'+ce(id+'.title',edit)+'>'+accentText(xtl)+'</h2>'+xsubHtml+'</div>'+radios+'<div class="pv-fx-inner"><div class="pv-fx-stage">'+shots+'</div><div class="pv-fx-list">'+rows+'</div></div></div></section>';}
- if(t==='banner'){const ls=STATE.site.logos.filter(l=>l.bnr);const chip=l=>'<span class="pv-brand">'+(l.img?'<img src="'+l.img+'">':esc(l.name))+'</span>';
+ if(t==='banner'){const ls=STATE.site.logos.filter(l=>l.bnr);const chip=l=>'<span class="pv-brand">'+(l.img?'<img src="'+l.img+'" alt="'+esc(l.name)+' logo" loading="lazy">':esc(l.name))+'</span>';
    return '<div class="pv-banner"><div class="bh"'+ce(id+'.heading',edit)+'>'+accentText(p.heading)+'</div><div class="pv-bmarq"><div class="trk">'+ls.map(chip).join('')+ls.map(chip).join('')+'</div></div></div>';}
  if(t==='cta'){
    var btns='';
@@ -748,7 +748,7 @@ function inspector(bl){const p=bl.p,id=bl.id;const bt=blockTypeKey(bl.t);let h='
    h+='</div>';
    h+=chk('Disable primary button',!!p.ctaDisabled,id+'.ctaDisabled')+(p.ctaDisabled?'<div class="hint">Primary button is hidden.</div>':txt('Primary button',p.ctaLabel,id+'.ctaLabel')+routeFld('Primary button link',p.ctaHref||'#quote',id+'.ctaHref')+chk('Pulse animation on button',p.ctaPulse,id+'.ctaPulse'));
    h+=chk('Disable secondary button',!!p.cta2Disabled,id+'.cta2Disabled')+(p.cta2Disabled?'<div class="hint">Secondary button is hidden.</div>':txt('Secondary button',p.cta2,id+'.cta2')+routeFld('Secondary button link',p.cta2Href||'',id+'.cta2Href'));
-   h+=txt('Microtrust bar',p.microtrust!=null?p.microtrust:'Free survey · No obligation · No salespeople · Insurance-backed guarantees',id+'.microtrust')+'<div class="hint"><b>Rating row</b> Shows only when the value and its source are both filled in (and the install figure with its label). Leave empty until the figures are verified.</div>'+txt('Rating value',p.ratingValue||'',id+'.ratingValue')+txt('Rating source (for example Google)',p.ratingSource||'',id+'.ratingSource')+txt('Installs figure',p.ratingInstalls||'',id+'.ratingInstalls')+txt('Installs label (what it counts)',p.ratingInstallsLabel||'',id+'.ratingInstallsLabel');}
+   h+=txt('Microtrust bar',p.microtrust!=null?p.microtrust:'Free survey · No obligation · No salespeople · Insurance-backed guarantees',id+'.microtrust')+'<div class="hint"><b>Rating row</b> Shows only when the value and its source are both filled in (and the install figure with its label). Leave empty until the figures are verified.</div>'+txt('Rating value',p.ratingValue||'',id+'.ratingValue')+txt('Rating source (for example Google)',p.ratingPlatform||'',id+'.ratingPlatform')+txt('Installs figure',p.ratingInstalls||'',id+'.ratingInstalls')+txt('Installs label (what it counts)',p.ratingInstallsLabel||'',id+'.ratingInstallsLabel');}
  else if(bt==='stats'){h+='<div class="hint">Stat tiles</div>';p.items.forEach((s,i)=>{h+='<div class="sub"><div class="sh"><b>Tile '+(i+1)+'</b><button class="rm" onclick="rmItem(\''+id+'\',\'items\','+i+')">remove</button></div>'+txt('Number',s.n,id+'.items.'+i+'.n')+txt('Label',s.k,id+'.items.'+i+'.k')+'</div>';});h+='<button class="miniadd" onclick="addItem(\''+id+'\',\'items\',{n:\'0\',k:\'Label\'})">+ Add tile</button>';}
  else if(bt==='footer'){h+=imagePicker(p.logoImg||'',id+'.logoImg','Footer logo',true)+'<div class="hint">Leave empty to show the brand name as text.</div>'+txt('Brand name (fallback)',p.brandText||'Heliaxis',id+'.brandText')+area('About text',p.about,id+'.about');
    (p.cols||[]).forEach(function(col,ci){
@@ -788,7 +788,7 @@ function inspector(bl){const p=bl.p,id=bl.id;const bt=blockTypeKey(bl.t);let h='
  else if(bt==='testi'){h+=txt('Eyebrow',p.eyebrow||'Real customers',id+'.eyebrow')+accentArea('Title',p.title||'What customers say',id+'.title')+area('Footnote (leave empty to hide)',p.footnote!=null?p.footnote:'Illustrative testimonials — replace with your real Google & Trustpilot reviews.',id+'.footnote')+'<div class="hint">Add testimonials. <b>More than 3 turns it into an auto-scrolling slider.</b></div>';
    h+='<div class="fld"><label>Slider speed — '+(p.speed||36)+'s per loop (lower = faster)</label><input type="range" min="12" max="80" value="'+(p.speed||36)+'" oninput="updT(\''+id+'.speed\',+this.value)"></div>';
    p.items.forEach((tt,i)=>{h+='<div class="sub"><div class="sh"><b>#'+(i+1)+'</b><button class="rm" onclick="rmItem(\''+id+'\',\'items\','+i+')">remove</button></div>'+area('Quote',tt.quote,id+'.items.'+i+'.quote')+'<div class="row2">'+txt('Name',tt.name,id+'.items.'+i+'.name')+txt('Location',tt.loc,id+'.items.'+i+'.loc')+'</div><div class="fld"><label>Stars — '+(tt.stars||5)+'</label><div class="seg">'+[1,2,3,4,5].map(s=>'<button class="'+((tt.stars||5)===s?'on':'')+'" onclick="upd(\''+id+'.items.'+i+'.stars\','+s+')">'+s+'★</button>').join('')+'</div></div></div>';});
-   h+='<button class="miniadd" onclick="addItem(\''+id+'\',\'items\',{stars:5,quote:\'Great service.\',name:\'Name\',loc:\'Town · Solar\'})">+ Add testimonial</button>';
+   h+='<button class="miniadd" onclick="addItem(\''+id+'\',\'items\',{stars:5,quote:\'Great service.\',name:\'Name\',loc:\'Town · Solar\'})">+ Add testimonial</button>'+'<button class="miniadd" onclick="useApprovedTestimonials(\''+id+'\')">Use approved testimonials from the facts sheet</button><div class="hint" id="tst-msg-'+id+'">Only testimonials approved on the facts sheet can show on the live site. Anything else is hidden, and stops the page publishing.</div>';
    if(p.items.length>3)h+='<div class="hint" style="color:var(--ok)">✓ Slider active ('+p.items.length+' testimonials)</div>';}
  else if(bt==='banner'){h+=accentArea('Heading',p.heading,id+'.heading')+'<div class="hint">Logos are managed in the <b>Logos</b> tab. Any logo ticked “Include in banner” shows here automatically.</div>';}
  else if(bt==='cta'){h+=accentArea('Headline',p.headline,id+'.headline')+area('Subtext',p.sub,id+'.sub');
@@ -849,7 +849,7 @@ function addFooterLink(id,ci){var p=findBlock(id).p;if(!p.cols||!p.cols[ci])retu
 function rmFooterCol(id,ci){var p=findBlock(id).p;if(!p.cols)return;p.cols.splice(ci,1);renderPreview();renderBuild();save();}
 function selectBlock(id){if(SEL===id)return;SEL=id;tplHide();renderPreview();renderBuild();}
 function blockDefs(){const defs={
-  hero:{eyebrow:'Eyebrow',headline:'Your headline here',sub:'Supporting sentence.',dark:true,ctaLabel:'Get a quote',ctaHref:'#quote',ctaPulse:false,cta2:'',cta2Href:'',ctaDisabled:false,cta2Disabled:false,textWide:false,tags:'',hideMark:false,hideSun:false,hideRating:false,hideMicrotrust:false,markImg:'',bgImg:'',bgOverlay:62,ratingValue:'',ratingSource:'',ratingInstalls:'',ratingInstallsLabel:'',microtrust:'Free survey · No obligation · No salespeople · Insurance-backed guarantees'},
+  hero:{eyebrow:'Eyebrow',headline:'Your headline here',sub:'Supporting sentence.',dark:true,ctaLabel:'Get a quote',ctaHref:'#quote',ctaPulse:false,cta2:'',cta2Href:'',ctaDisabled:false,cta2Disabled:false,textWide:false,tags:'',hideMark:false,hideSun:false,hideRating:false,hideMicrotrust:false,markImg:'',bgImg:'',bgOverlay:62,ratingValue:'',ratingPlatform:'',ratingInstalls:'',ratingInstallsLabel:'',microtrust:'Free survey · No obligation · No salespeople · Insurance-backed guarantees'},
   stats:{items:[{n:'100+',k:'Installs'},{n:'£1,200',k:'Saved / yr'},{n:'4.9★',k:'Rating'}]},
   grid:{eyebrow:'Section',title:'Section title',anchor:'',cols:3,fill:'none',contactHeading:'Get in touch',contactText:'Not sure which option fits? Tell us your setup and we\'ll point you the right way.',contactBtn:'Contact us',contactHref:'#quote',items:[{icon:'solar',title:'Item one',desc:'Description.'},{icon:'battery',title:'Item two',desc:'Description.'},{icon:'ev',title:'Item three',desc:'Description.'}]},
   footer:footerDefaults(),
@@ -1030,10 +1030,28 @@ function confirmNewPage(){
 function aiPageContext(){var pg=page();if(!pg)return '';var seq=(pg.blocks||[]).map(function(b){return blockDisplayName(b.t);}).join(', ');var hero=(pg.blocks||[]).find(function(b){return blockTypeKey(b.t)==='hero';});var head=hero&&hero.p?String(hero.p.headline||''):'';return ('Page name: '+(pg.name||'Untitled')+'. Existing sections: '+(seq||'none')+'.'+(head?(' Current headline: '+head):'')).slice(0,2000);}
 function openAiBuilder(mode){window._aiState={loading:false,error:'',blocks:null,prompt:'',target:(mode==='new'?'new':'append')};var box=document.getElementById('modalbox');if(box)box.className='modalbox';renderAiBuilder();var m=document.getElementById('modal');if(m)m.classList.add('show');var inp=document.getElementById('ai-prompt');if(inp)inp.focus();}
 function aiTargetChange(){var sel=document.querySelector('input[name="ai-target"]:checked');var t=sel?sel.value:'append';if(window._aiState)window._aiState.target=t;var wrap=document.getElementById('ai-new-name-wrap');if(wrap)wrap.style.display=(t==='new')?'':'none';}
+/** The brief form of the AI page builder: what page, for whom, about what. The server turns it into the builder's instructions. */
+var AI_PAGE_TYPES=[['service','Service or information page'],['landing','Ad landing page'],['blog','Guide'],['case-study','Case study'],['area','Area page']];
+function aiBriefFields(st){
+  var b=st.brief||{pageType:'service',audience:'home',service:'',targetPhrase:'',doubt:'',trafficSource:'',area:'',caseStudy:''};
+  function opt(v,l,cur){return '<option value="'+v+'"'+(cur===v?' selected':'')+'>'+l+'</option>';}
+  var h='<div class="fld"><label for="ai-b-type">Type of page</label><select id="ai-b-type" onchange="aiBriefChange()">'+AI_PAGE_TYPES.map(function(t){return opt(t[0],t[1],b.pageType);}).join('')+'</select></div>';
+  h+='<div class="fld"><label for="ai-b-aud">Who is it for?</label><select id="ai-b-aud">'+opt('home','Homeowners',b.audience)+opt('business','Businesses',b.audience)+opt('both','Both',b.audience)+'</select></div>';
+  h+='<div class="fld"><label for="ai-b-svc">The service it is about</label><input id="ai-b-svc" type="text" value="'+esc(b.service||'')+'" placeholder="e.g. Home battery backup"></div>';
+  h+='<div class="fld"><label for="ai-b-phrase">Search phrase to rank for (optional)</label><input id="ai-b-phrase" type="text" value="'+esc(b.targetPhrase||'')+'" placeholder="e.g. solar battery backup power cut"></div>';
+  h+='<div class="fld"><label for="ai-b-doubt">The reader&#39;s biggest doubt (optional)</label><input id="ai-b-doubt" type="text" value="'+esc(b.doubt||'')+'" placeholder="e.g. Will it still work when the grid goes down?"></div>';
+  h+='<div class="fld" id="ai-b-ad" style="display:'+(b.pageType==='landing'?'':'none')+'"><label for="ai-b-traffic">The ad&#39;s promise and where the traffic comes from</label><input id="ai-b-traffic" type="text" value="'+esc(b.trafficSource||'')+'" placeholder="e.g. Meta ad: Free solar survey, no obligation"></div>';
+  h+='<div class="fld" id="ai-b-areaw" style="display:'+(b.pageType==='area'?'':'none')+'"><label for="ai-b-area">Area</label><input id="ai-b-area" type="text" value="'+esc(b.area||'')+'" placeholder="Only areas with proof on the facts sheet will pass the checks"></div>';
+  h+='<div class="fld" id="ai-b-csw" style="display:'+(b.pageType==='case-study'?'':'none')+'"><label for="ai-b-cs">Approved case study to feature</label><input id="ai-b-cs" type="text" value="'+esc(b.caseStudy||'')+'" placeholder="Its title on the facts sheet"></div>';
+  return h;
+}
+function aiBriefChange(){var t=document.getElementById('ai-b-type');var v=t?t.value:'service';[['ai-b-ad','landing'],['ai-b-areaw','area'],['ai-b-csw','case-study']].forEach(function(x){var el=document.getElementById(x[0]);if(el)el.style.display=(v===x[1])?'':'none';});}
+function aiReadBrief(){function v(id){var el=document.getElementById(id);return el?String(el.value||'').trim():'';}return {pageType:v('ai-b-type')||'service',audience:v('ai-b-aud')||'home',service:v('ai-b-svc'),targetPhrase:v('ai-b-phrase'),doubt:v('ai-b-doubt'),trafficSource:v('ai-b-traffic'),area:v('ai-b-area'),caseStudy:v('ai-b-cs')};}
+function aiIssuesHtml(issues){var errs=issues.filter(function(i){return i.level==='error';});var warns=issues.filter(function(i){return i.level!=='error';});var h='<div class="hint" style="margin-top:6px"><b>Page checks on this draft:</b> '+errs.length+' error'+(errs.length===1?'':'s')+', '+warns.length+' warning'+(warns.length===1?'':'s')+'. Errors must be fixed before the page can publish (pictures are added after inserting).</div>';if(issues.length)h+='<ul style="margin:4px 0 8px 18px;padding:0;font-size:.78rem;max-height:120px;overflow:auto">'+issues.slice(0,14).map(function(i){return '<li style="'+(i.level==='error'?'color:var(--amber-2)':'')+'">'+esc(i.message)+'</li>';}).join('')+'</ul>';return h;}
 function aiBlockPreview(b,i){return '<div style="border:1px solid var(--line);border-radius:5px;overflow:hidden;background:var(--paper)"><div style="font-family:var(--mono);font-size:.55rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:6px 9px;border-bottom:1px solid var(--line);background:var(--paper-2)">'+esc(blockDisplayName(b.t))+'</div><div style="height:150px;overflow:hidden;pointer-events:none"><div style="width:1160px;transform:scale(.2);transform-origin:top left">'+renderBlock({t:b.t,p:b.p,id:'aiprev'+i},false)+'</div></div></div>';}
-function renderAiBuilder(){var box=document.getElementById('modalbox');if(!box)return;var st=window._aiState||{};var tgt=st.target||'append';var h='<button class="close" onclick="closeModal()">×</button>';h+='<h2>AI page builder</h2>';h+='<p>Describe the page you want — a case study, a service page, an FAQ. The assistant researches the top-ranking pages for your topic, then writes a full, SEO &amp; GEO-optimised draft (with meta title/description) you can edit and drop in.</p>';h+='<div class="fld"><label for="ai-prompt">What should this page cover?</label><textarea id="ai-prompt" rows="4" placeholder="e.g. A case study about a 55 kWp warehouse rooftop install in Newport that cut the client&#39;s grid use by 42%. Cover the challenge, what we installed, the results, and a call to action.">'+esc(st.prompt||'')+'</textarea></div>';h+='<div class="fld"><label>Where should it go?</label><label class="chk"><input type="radio" name="ai-target" value="append"'+(tgt!=='new'?' checked':'')+' onchange="aiTargetChange()"> Add to the current page</label><label class="chk"><input type="radio" name="ai-target" value="new"'+(tgt==='new'?' checked':'')+' onchange="aiTargetChange()"> Create a new page</label></div>';h+='<div class="fld" id="ai-new-name-wrap" style="display:'+(tgt==='new'?'':'none')+'"><label for="ai-new-name">New page title</label><input id="ai-new-name" type="text" placeholder="e.g. Warehouse Case Study — Newport"></div>';if(st.error)h+='<div class="modal-err" role="alert">'+esc(st.error)+'</div>';if(st.loading)h+='<div class="hint">Reading the top-ranking pages and writing a full SEO/GEO-optimised page — this can take up to ~2 minutes. Keep this window open.</div>';if(st.debug)h+='<div class="hint" style="font-size:.72rem;opacity:.85">Model: '+esc(st.debug.model)+' · '+st.debug.rawCount+' sections generated, '+st.debug.keptCount+' kept after validation.'+((st.debug.keptCount<st.debug.rawCount&&st.debug.firstKeys&&st.debug.firstKeys.length)?' · block keys: '+esc(st.debug.firstKeys.join(', ')):'')+'</div>';if(st.blocks&&st.blocks.length){h+='<div class="hint">Proposed sections ('+st.blocks.length+') — preview below, then insert.</div>';h+='<div style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:10px;margin:8px 0">'+st.blocks.map(aiBlockPreview).join('')+'</div>';}h+='<div class="modal-actions">';h+='<button type="button" class="tbtn modal-btn-ghost" onclick="closeModal()">Cancel</button>';if(st.blocks&&st.blocks.length){h+='<button type="button" class="tbtn tbtn-quiet" onclick="aiGenerate()"'+(st.loading?' disabled':'')+'>'+(st.loading?'Researching &amp; writing…':'Regenerate')+'</button>';h+='<button type="button" class="tbtn solar modal-btn-primary" onclick="aiInsert()">Insert '+st.blocks.length+' section'+(st.blocks.length>1?'s':'')+'</button>';}else{h+='<button type="button" class="tbtn solar modal-btn-primary" onclick="aiGenerate()"'+(st.loading?' disabled':'')+'>'+(st.loading?'Researching &amp; writing…':'Generate page')+'</button>';}h+='</div>';box.innerHTML=h;}
-async function aiGenerate(){var st=window._aiState||(window._aiState={});var inp=document.getElementById('ai-prompt');var prompt=(inp&&inp.value||'').trim();if(prompt.length<8){st.error='Describe the page in a sentence or two first.';renderAiBuilder();return;}var sel=document.querySelector('input[name="ai-target"]:checked');st.target=sel?sel.value:'append';st.prompt=prompt;st.loading=true;st.error='';st.blocks=null;renderAiBuilder();try{var r=await fetch('/api/cms/ai-page',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:prompt,context:aiPageContext()})});var d=null;try{d=await r.json();}catch(e){}st.loading=false;st.debug=(d&&d.debug)||null;if(!r.ok){st.error=(d&&d.error)||('Generation failed ('+r.status+')');renderAiBuilder();return;}st.blocks=(d&&Array.isArray(d.blocks))?d.blocks:[];st.seo=(d&&d.seo)||null;if(!st.blocks.length)st.error='The AI did not return any usable sections. Try rephrasing your description.';renderAiBuilder();}catch(e){st.loading=false;st.error='Network error — please try again.';renderAiBuilder();}}
-function aiInsert(){var st=window._aiState;if(!st||!st.blocks||!st.blocks.length)return;var sel=document.querySelector('input[name="ai-target"]:checked');var target=sel?sel.value:'append';var blocks=st.blocks.map(function(b){return {id:uid(),t:b.t,p:JSON.parse(JSON.stringify(b.p))};});var aiseo=st.seo||{};if(target==='new'){var nameInp=document.getElementById('ai-new-name');var typed=(nameInp&&nameInp.value.trim())||'';var name=uniquePageTitle(typed||aiseo.title||st.prompt.slice(0,50)||'AI page');var slug=uniquePageSlug(titleToSlug(aiseo.slug||name));STATE.pages.push({id:uid(),_draft:1,name:name,slug:slug,type:'page',seo:{slug:slug,title:(aiseo.title||name),desc:(aiseo.description||'')},blocks:blocks.concat([makeBlock('footer')])});STATE.current=STATE.pages.length-1;}else{if(!page()){closeModal();return;}var pg=page();pg.blocks=pg.blocks.concat(blocks);pg.seo=pg.seo||{};if(aiseo.title&&!pg.seo.title)pg.seo.title=aiseo.title;if(aiseo.description&&!pg.seo.desc)pg.seo.desc=aiseo.description;}SEL=blocks.length?blocks[blocks.length-1].id:null;closeModal();MODE='edit';setMode();renderAll();tab('build');save();syncCmsUrl(false);}
+function renderAiBuilder(){var box=document.getElementById('modalbox');if(!box)return;var st=window._aiState||{};var tgt=st.target||'append';var h='<button class="close" onclick="closeModal()">×</button>';h+='<h2>AI page builder</h2>';h+='<p>Describe the page you want — a case study, a service page, an FAQ. The assistant researches the top-ranking pages for your topic, then writes a full, SEO &amp; GEO-optimised draft (with meta title/description) you can edit and drop in.</p>';h+='<div class="fld"><label for="ai-prompt">What should this page cover?</label><textarea id="ai-prompt" rows="4" placeholder="e.g. A case study about a 55 kWp warehouse rooftop install in Newport that cut the client&#39;s grid use by 42%. Cover the challenge, what we installed, the results, and a call to action.">'+esc(st.prompt||'')+'</textarea></div>';h+=aiBriefFields(st);h+='<div class="fld"><label>Where should it go?</label><label class="chk"><input type="radio" name="ai-target" value="append"'+(tgt!=='new'?' checked':'')+' onchange="aiTargetChange()"> Add to the current page</label><label class="chk"><input type="radio" name="ai-target" value="new"'+(tgt==='new'?' checked':'')+' onchange="aiTargetChange()"> Create a new page</label></div>';h+='<div class="fld" id="ai-new-name-wrap" style="display:'+(tgt==='new'?'':'none')+'"><label for="ai-new-name">New page title</label><input id="ai-new-name" type="text" placeholder="e.g. Warehouse Case Study — Newport"></div>';if(st.error)h+='<div class="modal-err" role="alert">'+esc(st.error)+'</div>';if(st.loading)h+='<div class="hint">Reading the top-ranking pages and writing a full SEO/GEO-optimised page — this can take up to ~2 minutes. Keep this window open.</div>';if(st.debug)h+='<div class="hint" style="font-size:.72rem;opacity:.85">Model: '+esc(st.debug.model)+' · '+st.debug.rawCount+' sections generated, '+st.debug.keptCount+' kept after validation.'+((st.debug.keptCount<st.debug.rawCount&&st.debug.firstKeys&&st.debug.firstKeys.length)?' · block keys: '+esc(st.debug.firstKeys.join(', ')):'')+'</div>';if(st.issues&&st.blocks&&st.blocks.length)h+=aiIssuesHtml(st.issues);if(st.blocks&&st.blocks.length){h+='<div class="hint">Proposed sections ('+st.blocks.length+') — preview below, then insert.</div>';h+='<div style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:10px;margin:8px 0">'+st.blocks.map(aiBlockPreview).join('')+'</div>';}h+='<div class="modal-actions">';h+='<button type="button" class="tbtn modal-btn-ghost" onclick="closeModal()">Cancel</button>';if(st.blocks&&st.blocks.length){h+='<button type="button" class="tbtn tbtn-quiet" onclick="aiGenerate()"'+(st.loading?' disabled':'')+'>'+(st.loading?'Researching &amp; writing…':'Regenerate')+'</button>';h+='<button type="button" class="tbtn solar modal-btn-primary" onclick="aiInsert()">Insert '+st.blocks.length+' section'+(st.blocks.length>1?'s':'')+'</button>';}else{h+='<button type="button" class="tbtn solar modal-btn-primary" onclick="aiGenerate()"'+(st.loading?' disabled':'')+'>'+(st.loading?'Researching &amp; writing…':'Generate page')+'</button>';}h+='</div>';box.innerHTML=h;}
+async function aiGenerate(){var st=window._aiState||(window._aiState={});var inp=document.getElementById('ai-prompt');var prompt=(inp&&inp.value||'').trim();if(prompt.length<8){st.error='Describe the page in a sentence or two first.';renderAiBuilder();return;}var sel=document.querySelector('input[name="ai-target"]:checked');st.target=sel?sel.value:'append';st.prompt=prompt;st.brief=aiReadBrief();st.loading=true;st.error='';st.blocks=null;renderAiBuilder();try{var r=await fetch('/api/cms/ai-page',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:prompt,context:aiPageContext(),brief:st.brief})});var d=null;try{d=await r.json();}catch(e){}st.loading=false;st.debug=(d&&d.debug)||null;if(!r.ok){st.error=(d&&d.error)||('Generation failed ('+r.status+')');renderAiBuilder();return;}st.blocks=(d&&Array.isArray(d.blocks))?d.blocks:[];st.seo=(d&&d.seo)||null;st.issues=(d&&Array.isArray(d.issues))?d.issues:[];if(!st.blocks.length)st.error='The AI did not return any usable sections. Try rephrasing your description.';renderAiBuilder();}catch(e){st.loading=false;st.error='Network error — please try again.';renderAiBuilder();}}
+function aiInsert(){var st=window._aiState;if(!st||!st.blocks||!st.blocks.length)return;var sel=document.querySelector('input[name="ai-target"]:checked');var target=sel?sel.value:'append';var blocks=st.blocks.map(function(b){var p=JSON.parse(JSON.stringify(b.p));if(b.t==='accbanner'){var ex=null;STATE.pages.forEach(function(pg){(pg.blocks||[]).forEach(function(x){if(!ex&&x.t==='accbanner'&&x.p&&(x.p.items||[]).some(function(i){return i&&i.img;}))ex=x;});});p=Object.assign({},makeBlock('accbanner').p,ex?JSON.parse(JSON.stringify(ex.p)):{},p);}return {id:uid(),t:b.t,p:p};});var aiseo=st.seo||{};if(target==='new'){var nameInp=document.getElementById('ai-new-name');var typed=(nameInp&&nameInp.value.trim())||'';var name=uniquePageTitle(typed||aiseo.title||st.prompt.slice(0,50)||'AI page');var slug=uniquePageSlug(titleToSlug(aiseo.slug||name));STATE.pages.push({id:uid(),_draft:1,name:name,slug:slug,type:'page',seo:{slug:slug,title:(aiseo.title||name),desc:(aiseo.description||'')},blocks:blocks.concat([makeBlock('footer')])});STATE.current=STATE.pages.length-1;}else{if(!page()){closeModal();return;}var pg=page();pg.blocks=pg.blocks.concat(blocks);pg.seo=pg.seo||{};if(aiseo.title&&!pg.seo.title)pg.seo.title=aiseo.title;if(aiseo.description&&!pg.seo.desc)pg.seo.desc=aiseo.description;}SEL=blocks.length?blocks[blocks.length-1].id:null;closeModal();MODE='edit';setMode();renderAll();tab('build');save();syncCmsUrl(false);}
 /* ============ BULK AI PAGES ============ */
 function openBulkPages(){window._bulkState={loaded:false,loading:true,error:'',briefs:[],rules:'',sel:{},status:{},running:false,cancel:false,done:0,total:0};var box=document.getElementById('modalbox');if(box)box.className='modalbox bulk-box';renderBulkPages();var m=document.getElementById('modal');if(m)m.classList.add('show');fetch('/api/cms/page-briefs',{credentials:'same-origin'}).then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d};});}).then(function(x){var st=window._bulkState;if(!st)return;st.loading=false;if(!x.ok){st.error=(x.d&&x.d.error)||'Could not load the page briefs.';renderBulkPages();return;}st.briefs=(x.d&&x.d.briefs)||[];st.rules=(x.d&&x.d.rules)||'';st.loaded=true;st.briefs.forEach(function(b){st.sel[b.slug]=!bulkSlugExists(b.slug);});renderBulkPages();}).catch(function(){var st=window._bulkState;if(!st)return;st.loading=false;st.error='Network error loading briefs.';renderBulkPages();});}
 function bulkSlugExists(slug){return pageSlugTaken(normSlug(slug));}
@@ -2131,6 +2149,7 @@ function openPublish(){
     +'<button class="tbtn" style="color:var(--ink);border-color:var(--line)" onclick="openPublishPreview()">Preview before publish</button>'
     +'<button class="tbtn solar" style="color:var(--ink)" onclick="doPublish()">Publish now</button>'
     +'<button class="tbtn" style="color:var(--ink);border-color:var(--line)" onclick="exportJSON()">Download data (JSON)</button>'
+    +'<a class="tbtn" style="color:var(--ink);border-color:var(--line);text-decoration:none;display:inline-flex;align-items:center" href="/admin/cms-checks" target="_blank" rel="noopener">Page checks</a>'
     +'</div>';
   document.getElementById('modal').classList.add('show');
 }
@@ -2177,7 +2196,7 @@ async function openPublishPreview(pageIdx,opts){
     else console.error(err);
   }
 }
-async function doPublish(){
+async function doPublish(overrideReason){
   if(!document.getElementById('modal')||!document.getElementById('modal').classList.contains('show')||!document.getElementById('pubmsg'))openPublish();
   var m=document.getElementById('pubmsg');
   if(!m)return;
@@ -2204,10 +2223,11 @@ async function doPublish(){
     });
     // Send live STATE (incl. site.menu) so publish does not re-read a stale draft.
     var r=await fetch('/api/cms/publish',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
-      body:JSON.stringify({state:STATE,rendered:{css:css,pages:pages}})});
+      body:JSON.stringify({state:STATE,rendered:{css:css,pages:pages},override:overrideReason?{reason:String(overrideReason)}:undefined})});
     if(!r.ok){
-      var em='Publish failed';
-      try{em=(await r.json()).error||em;}catch(e){}
+      var em='Publish failed';var ej=null;
+      try{ej=await r.json();em=(ej&&ej.error)||em;}catch(e){}
+      if(r.status===422&&ej&&ej.blocked){if(typeof m!=='undefined'&&m){showPublishBlocked(m,ej);return;}em+=' Fix them under CMS, Page checks, or publish from the editor Publish box.';}
       if(r.status===401)throw new Error('You must be signed in as an approved admin to publish.');
       if(r.status===413||/payload|too large|entity|FUNCTION_PAYLOAD_TOO_LARGE/i.test(String(em))){
         throw new Error('Publish payload too large. Try uploading fewer or smaller images, then publish again.');
@@ -2231,6 +2251,40 @@ async function doPublish(){
     m.style.color='var(--amber-2)';
     m.textContent='⚠ '+(e&&e.message?e.message:'Publish failed');
   }
+}
+/** Publish stopped by the page checks: say which pages and why, and let an admin publish past them with a reason (kept on record). */
+function showPublishBlocked(m,ej){
+  var h='<div style="color:var(--amber-2);font-weight:700">'+esc(ej.error||'Publishing stopped.')+'</div>';
+  h+='<div style="margin-top:8px;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:4px;padding:8px 10px;font-size:.82rem;color:var(--ink)">';
+  (ej.pages||[]).forEach(function(pg){
+    h+='<div style="margin-bottom:8px"><b>'+esc(pg.name||pg.slug)+'</b> <span style="color:var(--muted)">'+esc(pg.slug)+(pg.draft?' · draft':'')+'</span><ul style="margin:3px 0 0 16px;padding:0">'+(pg.errors||[]).map(function(e){return '<li>'+esc(e.message)+'</li>';}).join('')+(pg.more?'<li style="color:var(--muted)">and '+pg.more+' more</li>':'')+'</ul></div>';
+  });
+  h+='</div>';
+  h+='<div style="margin-top:8px;font-size:.82rem;color:var(--muted)">Fix these, or delete the pages, then publish again. The full list, with warnings, is on <a href="/admin/cms-checks" target="_blank" rel="noopener" style="color:var(--amber-2);font-weight:700">Page checks</a>.</div>';
+  if(ej.canOverride){
+    h+='<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:.82rem"><b>Admins only:</b> publish anyway. Every page listed goes live exactly as it is.<textarea id="pub-why" rows="2" placeholder="Why is it safe to publish these? At least 10 characters, kept on record." style="width:100%;margin-top:6px;font:inherit"></textarea><div id="pub-why-err" style="color:var(--amber-2);min-height:1.2em"></div><button class="tbtn" style="color:var(--ink);border-color:var(--line)" onclick="doPublishAnyway()">Publish anyway</button></div>';
+  }
+  m.style.color='var(--ink)';m.innerHTML=h;
+}
+function doPublishAnyway(){
+  var t=document.getElementById('pub-why');var v=t?String(t.value||'').trim():'';
+  var er=document.getElementById('pub-why-err');
+  if(v.length<10){if(er)er.textContent='Write a reason of at least 10 characters.';return;}
+  doPublish(v);
+}
+/** Fill a Testimonials block with the testimonials approved on the facts sheet, and mark it approved (only those may show on the live site). */
+async function useApprovedTestimonials(id){
+  var msg=document.getElementById('tst-msg-'+id);
+  try{
+    var r=await fetch('/api/cms/facts',{credentials:'same-origin',cache:'no-store'});
+    var d=await r.json();
+    var list=(d&&d.facts&&d.facts.testimonials)||[];
+    if(!list.length){if(msg)msg.textContent='The facts sheet has no approved testimonials yet. An admin adds them under CMS, Facts sheet.';return;}
+    var b=findBlock(id);if(!b)return;
+    b.p.items=list.map(function(t){return {stars:5,quote:t.quote,name:t.name,loc:(t.town||'')+(t.product?(t.town?' · ':'')+t.product:'')};});
+    b.p.approved=true;
+    renderPreview();renderBuild();save();
+  }catch(e){if(msg)msg.textContent='Could not read the facts sheet. Try again.';}
 }
 function closeModal(){
   var m=document.getElementById('modal');
@@ -2546,10 +2600,10 @@ function ensureHeroCustomize(){
       if(p.bgImg==null){p.bgImg='';changed=true;}
       if(p.bgOverlay==null){p.bgOverlay=62;changed=true;}
       /* 4.9 and 1200 were sample figures this step used to write into every hero. They were never verified, so they go. */
-      if(p.ratingValue==null){p.ratingValue='';changed=true;}else if(p.ratingValue==='4.9'&&!p.ratingSource){p.ratingValue='';changed=true;}
-      if(p.ratingInstalls==null){p.ratingInstalls='';changed=true;}else if(p.ratingInstalls==='1200'&&!p.ratingInstallsLabel){p.ratingInstalls='';changed=true;}
-      if(p.ratingSource==null){p.ratingSource='';changed=true;}
-      if(p.ratingInstallsLabel==null){p.ratingInstallsLabel='';changed=true;}
+      if(p.ratingValue==null){p.ratingValue='';changed=true;}else if(p.ratingValue==='4.9'&&(!p.ratingPlatform||p.ratingPlatform==='Google & Trustpilot')){p.ratingValue='';changed=true;}
+      if(p.ratingInstalls==null){p.ratingInstalls='';changed=true;}else if(p.ratingInstalls==='1200'&&(!p.ratingInstallsLabel||p.ratingInstallsLabel==='installs across South Wales')){p.ratingInstalls='';changed=true;}
+      if(p.ratingPlatform==null||p.ratingPlatform==='Google & Trustpilot'){p.ratingPlatform='';changed=true;}
+      if(p.ratingInstallsLabel==null||p.ratingInstallsLabel==='installs across South Wales'){p.ratingInstallsLabel='';changed=true;}
       if(p.textWide==null){p.textWide=false;changed=true;}
     });
   });
@@ -3268,8 +3322,9 @@ async function publishMegaMenu(){
       body:JSON.stringify({state:STATE})
     });
     if(!r.ok){
-      var em='Publish failed';
-      try{em=(await r.json()).error||em;}catch(e){}
+      var em='Publish failed';var ej=null;
+      try{ej=await r.json();em=(ej&&ej.error)||em;}catch(e){}
+      if(r.status===422&&ej&&ej.blocked){if(typeof m!=='undefined'&&m){showPublishBlocked(m,ej);return;}em+=' Fix them under CMS, Page checks, or publish from the editor Publish box.';}
       if(r.status===401)throw new Error('Sign in as an approved admin to publish.');
       throw new Error(em);
     }
@@ -3487,6 +3542,9 @@ w.exportHTML = exportHTML;
 w.openPublish = openPublish;
 w.openPublishPreview = openPublishPreview;
 w.doPublish = doPublish;
+w.doPublishAnyway = doPublishAnyway;
+w.aiBriefChange = aiBriefChange;
+w.useApprovedTestimonials = useApprovedTestimonials;
 w.tab = tab;
 w.setView = setView;
 w.selectBlock = selectBlock;

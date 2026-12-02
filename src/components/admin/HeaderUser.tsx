@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ThemeChoice } from '@/components/theme/ThemeChoice';
 import { isChatNotification, NOTIFICATIONS_CHANGED } from '@/lib/notification-refs';
-import { enablePush as subscribePush, PUSH_CHANGED, readNative, shownNotifications, VAPID, type PushState } from '@/lib/push-client';
+import { enablePush as subscribePush, inDesktopApp, PUSH_CHANGED, readNative, shownNotifications, VAPID, type PushState } from '@/lib/push-client';
 import { THEME_GROUP_LABEL } from '@/lib/theme/shared';
 import { useHelpLink } from './HelpLinks';
 
@@ -131,7 +131,9 @@ export function HeaderUser({
     (async () => {
       let state: PushState;
       const native = readNative();
-      if (native) {
+      if (inDesktopApp()) {
+        state = 'desktop';
+      } else if (native) {
         // Android app: notifications are native, managed in Android's settings.
         state = native.enabled ? 'native' : 'native-off';
       } else if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
@@ -274,6 +276,7 @@ export function HeaderUser({
               {push === 'blocked' && <span>Notifications are blocked — allow them for this site in your browser or phone settings.</span>}
               {push === 'native' && <span>Notifications come through the Heliaxis app. Change them in Settings → Apps → Heliaxis → Notifications.</span>}
               {push === 'native-off' && <span>Notifications are off for the Heliaxis app. Turn them on in Settings → Apps → Heliaxis → Notifications.</span>}
+              {push === 'desktop' && <span>Notifications come through the Heliaxis desktop app, as Windows or Mac notifications.</span>}
               {push === 'working' && <span>One moment…</span>}
               {push === 'unsupported' && <span>This browser can&apos;t show notifications — install the app or use Chrome.</span>}
             </div>

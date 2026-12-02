@@ -463,10 +463,10 @@ export default async function SeoReportPage({ searchParams }: { searchParams: Pr
                 <ul className="seo-list">
                   {done.map((p) => (
                     <li key={p.id}>
-                      <span className="seo-pill">{p.status === 'applied' ? 'applied' : 'dismissed'}</span>
+                      <span className="seo-pill">{p.status === 'applied' ? 'applied' : p.status === 'reverted' ? 'put back' : 'dismissed'}</span>
                       <div>
                         <b>{p.path}</b>
-                        <span>{p.status === 'applied' ? `New title and description published${p.appliedBy ? ` by ${p.appliedBy}` : ''}, ${p.appliedAt ? when(p.appliedAt) : ''}.` : 'Dismissed.'}</span>
+                        <span>{p.status === 'applied' ? `New title and description published${p.appliedBy ? ` by ${p.appliedBy}` : ''}, ${p.appliedAt ? when(p.appliedAt) : ''}.` : p.status === 'reverted' ? 'Put back as it was.' : 'Dismissed.'}</span>
                       </div>
                     </li>
                   ))}

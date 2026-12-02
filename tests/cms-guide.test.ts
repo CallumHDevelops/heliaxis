@@ -24,6 +24,7 @@ const everyText = () =>
     ...l.callouts.flatMap((c) => [c.title, c.text]),
     ...l.quiz.flatMap((q) => [q.q, ...q.options, q.why]),
     ...(l.table ? l.table.rows.flat() : []),
+    ...(l.learn ?? []).flatMap((x) => [x.title, ...x.body, ...(x.how ?? []), ...(x.points ?? []), x.example ?? '']),
   ]);
 
 describe('CMS guide content', () => {
@@ -80,26 +81,39 @@ describe('CMS guide content', () => {
   });
 });
 
+describe('CMS guide teaching', () => {
+  it('teaches every lesson in depth before the steps, with something in every section', () => {
+    for (const l of LESSONS) {
+      expect((l.learn ?? []).length, l.id).toBeGreaterThanOrEqual(4);
+      const words = (l.learn ?? []).flatMap((x) => [...x.body, ...(x.how ?? []), ...(x.points ?? []), x.example ?? '']).join(' ').split(/\s+/).length;
+      expect(words, l.id).toBeGreaterThan(350);
+      for (const x of l.learn ?? []) expect(x.body.length + (x.how?.length ?? 0) + (x.points?.length ?? 0) + (x.example ? 1 : 0), x.title).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('CMS guide progress', () => {
-  it('counts steps and quiz answers, and finishes a lesson only when both are done', () => {
+  it('finishes a lesson when its steps are ticked, and keeps the quiz for the end of the course', () => {
     const l = LESSONS[0];
     let p = emptyProgress();
     expect(lessonCounts(l, p).done).toBe(false);
     for (let i = 0; i < l.steps.length; i++) p = toggleStep(p, l.id, i, '2026-11-19');
     expect(lessonCounts(l, p).stepsDone).toBe(l.steps.length);
-    expect(lessonCounts(l, p).done).toBe(false);
-    for (let i = 0; i < l.quiz.length; i++) p = markRight(p, l.id, i, '2026-11-19');
     expect(lessonCounts(l, p).done).toBe(true);
     expect(totals(p).lessonsDone).toBe(1);
+    expect(totals(p).quizPassed).toBe(false);
+    for (let i = 0; i < l.quiz.length; i++) p = markRight(p, l.id, i, '2026-11-19');
+    expect(lessonCounts(l, p).quizDone).toBe(l.quiz.length);
     expect(p.last).toBe(l.id);
   });
 
   it('unticks a step, and records the day everything was first finished', () => {
     let p = emptyProgress();
-    for (const l of LESSONS) {
-      l.steps.forEach((_, i) => (p = toggleStep(p, l.id, i, '2026-11-19')));
-      l.quiz.forEach((_, i) => (p = markRight(p, l.id, i, '2026-11-19')));
-    }
+    for (const l of LESSONS) l.steps.forEach((_, i) => (p = toggleStep(p, l.id, i, '2026-11-19')));
+    // Every lesson is done, but the course is not finished until the final quiz is too.
+    expect(totals(p).lessonsDone).toBe(LESSONS.length);
+    expect(p.finishedAt).toBe('');
+    for (const l of LESSONS) l.quiz.forEach((_, i) => (p = markRight(p, l.id, i, '2026-11-19')));
     expect(totals(p)).toMatchObject({ pct: 100, lessonsDone: LESSONS.length });
     expect(p.finishedAt).toBe('2026-11-19');
     p = toggleStep(p, LESSONS[2].id, 0, '2026-11-20');

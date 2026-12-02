@@ -1,0 +1,25 @@
+{
+  "Header": { "ReportName": "ProfitAndLoss", "Currency": "GBP" },
+  "Columns": { "Column": [
+    { "ColTitle": "", "ColType": "Account" },
+    { "ColTitle": "Sep 2026", "ColType": "Money", "MetaData": [{ "Name": "StartDate", "Value": "2026-09-01" }, { "Name": "EndDate", "Value": "2026-09-30" }] },
+    { "ColTitle": "Oct 2026", "ColType": "Money", "MetaData": [{ "Name": "StartDate", "Value": "2026-10-01" }, { "Name": "EndDate", "Value": "2026-10-31" }] },
+    { "ColTitle": "Total", "ColType": "Money" }
+  ] },
+  "Rows": { "Row": [
+    { "type": "Section", "group": "Income", "Header": { "ColData": [{ "value": "Income" }, { "value": "" }, { "value": "" }, { "value": "" }] },
+      "Rows": { "Row": [
+        { "type": "Data", "ColData": [{ "value": "Solar installs", "id": "40" }, { "value": "10000.00" }, { "value": "3309.00" }, { "value": "13309.00" }] },
+        { "type": "Data", "ColData": [{ "value": "Battery", "id": "41" }, { "value": "2500.50" }, { "value": "0.00" }, { "value": "2500.50" }] }
+      ] },
+      "Summary": { "ColData": [{ "value": "Total Income" }, { "value": "12500.50" }, { "value": "3309.00" }, { "value": "15809.50" }] } },
+    { "type": "Section", "group": "COGS", "Header": { "ColData": [{ "value": "Cost of Goods Sold" }] },
+      "Rows": { "Row": [{ "type": "Data", "ColData": [{ "value": "Materials", "id": "50" }, { "value": "6000.25" }, { "value": "1500.00" }, { "value": "7500.25" }] }] },
+      "Summary": { "ColData": [{ "value": "Total Cost of Goods Sold" }, { "value": "6000.25" }, { "value": "1500.00" }, { "value": "7500.25" }] } },
+    { "type": "Section", "group": "GrossProfit", "Summary": { "ColData": [{ "value": "Gross Profit" }, { "value": "6500.25" }, { "value": "1809.00" }, { "value": "8309.25" }] } },
+    { "type": "Section", "group": "Expenses", "Header": { "ColData": [{ "value": "Expenses" }] },
+      "Rows": { "Row": [{ "type": "Data", "ColData": [{ "value": "Insurance", "id": "60" }, { "value": "500.00" }, { "value": "5736.00" }, { "value": "6236.00" }] }] },
+      "Summary": { "ColData": [{ "value": "Total Expenses" }, { "value": "500.00" }, { "value": "5736.00" }, { "value": "6236.00" }] } },
+    { "type": "Section", "group": "NetIncome", "Summary": { "ColData": [{ "value": "Net Income" }, { "value": "6000.25" }, { "value": "-3927.00" }, { "value": "2073.25" }] } }
+  ] }
+}

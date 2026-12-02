@@ -330,3 +330,12 @@ describe('research steps', () => {
     expect(ideaSeedsFor(['ev'], ['EV charger Cardiff', 'ev charger installation'])).toEqual(['ev charger installation', 'home ev charger', 'ev charger cardiff']);
   });
 });
+
+describe('rival gaps: the request DataForSEO accepts', () => {
+  it('sends the two domains as target1 and target2, keywords the rival has and we lack', async () => {
+    const { gapRequest } = await import('@/lib/search/planner/steps');
+    const r = gapRequest('redbridgeandsons.co.uk', 'heliaxis.co.uk');
+    expect(r).toMatchObject({ target1: 'redbridgeandsons.co.uk', target2: 'heliaxis.co.uk', intersections: false, location_code: 2826, language_code: 'en' });
+    expect('targets' in r).toBe(false);
+  });
+});
