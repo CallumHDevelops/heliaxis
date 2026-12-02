@@ -29,6 +29,7 @@ import { EmailComposerV2, SEND_QUOTE } from './ProjectExtras';
 import { RecordFabs } from './RecordFabs';
 import { RecordHeader } from './RecordHeader';
 import { SiteTab } from './SiteTab';
+import { FinancePanel } from './finance/FinancePanel';
 import {
   ActionMenu,
   CallPrompt,
@@ -110,6 +111,7 @@ export function ProjectView({
   me,
   isAdmin,
   canInbox,
+  canFinance = false,
   area = 'crm',
   initialTab = null,
   initialView = null,
@@ -121,6 +123,8 @@ export function ProjectView({
   me: string;
   isAdmin: boolean;
   canInbox: boolean;
+  /** Finance portal (or admin): the Finance tab on projects (never leads); its API checks again. */
+  canFinance?: boolean;
   area?: Area;
   initialTab?: Tab | null;
   /** ?view=inhouse: Docs opens on that pack (or General); initialForm, on one form in it. */
@@ -314,10 +318,12 @@ export function ProjectView({
   const ordersTab = !!schema.purchaseOrders && (isProjectStage(stage) || ordersCount(rec?.orders) > 0);
   // Site (site-commissioning.sql): the trades on the job, from Won.
   const siteTab = !!schema.site && isProjectStage(stage);
+  // Finance: projects only (a lead has no project reference), for finance users.
+  const financeTab = canFinance && !!rec?.project.project_ref;
   let tab: Tab = tabSel ?? fallbackTab;
   // The Handover pack lives in Docs now: an old link or a stale tab lands there.
   if (tab === 'handover') tab = 'docs';
-  if ((tab === 'details' && wide1280) || (tab === 'surveys' && !schema.surveys) || (tab === 'orders' && !ordersTab) || (tab === 'site' && !siteTab))
+  if ((tab === 'details' && wide1280) || (tab === 'surveys' && !schema.surveys) || (tab === 'orders' && !ordersTab) || (tab === 'site' && !siteTab) || (tab === 'finance' && !financeTab))
     tab = fallbackTab;
 
   const pickTab = useCallback((t: Tab) => {
@@ -638,6 +644,7 @@ export function ProjectView({
     site: 'Site',
     handover: 'Handover',
     surveys: <>Surveys{counts.surveys > 0 && <i>{counts.surveys}</i>}</>,
+    finance: 'Finance',
   };
   const shownTabs = [
     'overview',
@@ -647,6 +654,7 @@ export function ProjectView({
     ...(ordersTab ? ['orders'] : []),
     ...(siteTab ? ['site'] : []),
     ...(schema.surveys ? ['surveys'] : []),
+    ...(financeTab ? ['finance'] : []),
   ] as Exclude<Tab, 'details'>[];
 
   return (
@@ -817,6 +825,7 @@ export function ProjectView({
             )}
             {tab === 'orders' && <OrdersTab projectId={id} today={today} myName={rec.team.find((t) => t.id === me)?.name ?? null} onChanged={refresh} />}
             {tab === 'site' && <SiteTab projectId={id} now={now} onChanged={() => void refresh()} />}
+            {tab === 'finance' && <FinancePanel projectId={id} />}
             {tab === 'surveys' && <SurveysPanel surveys={rec.surveys} busy={starting} onStart={(type) => void startSurvey(type)} />}
           </div>
           <RecordFabs unread={wa.unread} name={c.name} onWhatsApp={() => openWhatsApp()} onAdd={() => openSheet('menu')} />
