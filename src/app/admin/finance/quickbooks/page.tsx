@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getSessionProfile } from '@/lib/auth';
 import { AdminShell } from '@/components/admin/AdminShell';
@@ -71,6 +72,7 @@ export default async function QuickBooksPage({ searchParams }: { searchParams: P
           </dl>
         </section>
 
+        <p className="qb-small"><Link href="/admin/finance/quickbooks/mappings">VAT and item mappings</Link>: which QuickBooks tax code, item and class each HAP VAT rate, line category and technology uses.</p>
         <section className="qb-card" aria-label="Settings in Vercel">
           <h2>Keys</h2>
           {missing.length === 0 ? <p>All the QuickBooks keys are set in Vercel.</p> : <p>Not set in Vercel yet: <b>{missing.join(', ')}</b>. Add them under the project’s Environment Variables.</p>}
