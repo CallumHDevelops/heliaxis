@@ -1,0 +1,106 @@
+/* Supplier accounts: the overview and each supplier's page. Uses the CRM's tokens and classes; only the extras live here. */
+
+.sa-page .crm-kpis b.is-warn,
+.sa-page .is-warn {
+  color: var(--accent-text);
+}
+.sa-page .crm-kpis b.is-bad,
+.sa-page .is-bad {
+  color: var(--danger);
+}
+.sa-page .sa-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sa-page .sa-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: rgb(var(--fg-rgb) / 0.07);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sa-page .sa-flag--warn {
+  background: rgb(var(--accent-rgb) / 0.22);
+  color: var(--accent-text);
+}
+.sa-page .sa-flag--bad {
+  background: rgb(var(--danger-rgb) / 0.1);
+  color: var(--danger);
+}
+.sa-page .sa-flag--ok {
+  background: rgb(var(--ok-rgb) / 0.15);
+  color: var(--ok);
+}
+.sa-page .sa-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.sa-page .sa-head h1 {
+  margin: 0;
+}
+.sa-page .sa-sub {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin: 0.2rem 0 0;
+}
+.sa-page .sa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 1rem;
+}
+.sa-page .sa-section {
+  margin-top: 1.2rem;
+}
+.sa-page .sa-sortbtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.sa-page .sa-sortbtn[aria-pressed='true'] {
+  text-decoration: underline;
+}
+.sa-page .sa-bank {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.04em;
+}
+.sa-page .sa-warnbox {
+  border-left: 3px solid var(--danger);
+  padding: 0.5rem 0.75rem;
+  background: rgb(var(--danger-rgb) / 0.06);
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+.sa-page .sa-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+}
+.sa-page .sa-log {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 0.82rem;
+}
+.sa-page .sa-log li {
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 640px) {
+  .sa-page .sa-grid {
+    grid-template-columns: 1fr;
+  }
+}
