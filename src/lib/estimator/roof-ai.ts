@@ -15,7 +15,7 @@ import type { RoofPicture, RoofReview } from './layers';
 export const roofAiOn = () => assistantConfigured() && process.env.ROOF_AI !== 'off';
 const MODEL = process.env.ROOF_AI_MODEL || ASSISTANT_MODEL;
 
-const KINDS = ['chimney', 'vent', 'dormer', 'skylight', 'panels', 'aerial', 'tree'] as const;
+const KINDS = ['chimney', 'vent', 'dormer', 'skylight', 'panels', 'aerial', 'tree', 'raised'] as const;
 const Box = z.object({ left: z.number(), top: z.number(), right: z.number(), bottom: z.number() });
 const Answer = z.object({
   roof_material: z.enum(['slate', 'concrete_tile', 'clay_tile', 'metal', 'felt', 'other', 'cannot_tell']),
@@ -35,6 +35,10 @@ And these things on the roof (id, kind, box in pixels [left, top, right, bottom]
 ${p.objects.map((o) => `- ${o.id}: ${o.kind}, [${o.box.join(', ')}], ${o.heightM} m`).join('\n') || '- none'}
 
 1. Check each thing listed: "confirmed" if you can see it there, "not_there" if that spot is plain roof, or "different" with the right kind.
+   Height data alone often mixes up dormers and chimneys, so look hard at those: a dormer is built out of the roof slope with a
+   window in its front face (looking down the slope) and its own small roof, usually at least a window wide; a chimney is a
+   narrow brick or rendered stack, often with pots on top, and no window. "raised" means a part of the roof we could not place:
+   say what it really is (often a dormer, or two dormers side by side) if you can see it.
 2. List anything on this house's roof that panels must keep clear of and is not listed: vents, flues and soil pipes ("vent"), skylights and roof windows ("skylight"), aerials and satellite dishes ("aerial"), solar panels or solar thermal already fitted ("panels"), chimneys, dormers, and trees overhanging the roof ("tree"). Give each a tight box in this picture's pixels. Only list what you can clearly see; leave out anything you are unsure of.
 3. Say what the main roof covering is and its colour.
 Confidence is how clear the picture is for this job. Notes are for the surveyor, in plain words.`;

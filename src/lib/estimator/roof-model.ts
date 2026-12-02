@@ -177,21 +177,75 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     if (r > RAISED_M && !nearDormer[k] && !dormerFaces.has(near[k])) raised[k] = 1;
   }
   const area = (cells: number[]) => cells.length * cell * cell;
+  // Each raised patch, measured in its roof plane's own directions: across the slope (along the eaves) and down it. Dormers side
+  // by side are often joined into one patch by the roof between them; where the patch has gaps along the eaves with nothing
+  // standing up, it is split there.
+  const frame = (faceId: number | null) => {
+    const f = faceId !== null ? byId.get(faceId) : undefined;
+    const b = ((f?.bearing ?? 180) * Math.PI) / 180;
+    return { a: { x: Math.cos(b), y: -Math.sin(b) }, d: { x: Math.sin(b), y: Math.cos(b) } };
+  };
+  const majority = (cells: number[]) => {
+    const votes = new Map<number, number>();
+    for (const k of cells) votes.set(near[k], (votes.get(near[k]) ?? 0) + 1);
+    return [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null;
+  };
+  const pieces: number[][] = [];
   for (const comp of components(raised, n)) {
+    if (area(comp) < 4) { pieces.push(comp); continue; }
+    const { a: ax } = frame(majority(comp));
+    const u = comp.map((k) => { const p = cellXY(g, k % n, (k - (k % n)) / n); return p.x * ax.x + p.y * ax.y; });
+    const u0 = Math.min(...u);
+    const bins = Math.floor((Math.max(...u) - u0) / cell) + 1;
+    const tall = new Array(bins).fill(0);
+    comp.forEach((k, i) => { if (rise[k] >= 0.8) tall[Math.floor((u[i] - u0) / cell)]++; });
+    // Runs of bins with something standing up; the bins between are gaps.
+    const runOf = new Int32Array(bins).fill(-1);
+    let run = -1;
+    for (let i = 0; i < bins; i++) {
+      if (tall[i] > 0) { if (i === 0 || tall[i - 1] === 0) run++; runOf[i] = run; }
+    }
+    if (run < 1) { pieces.push(comp); continue; }
+    const parts: number[][] = Array.from({ length: run + 1 }, () => []);
+    comp.forEach((k, i) => { const r = runOf[Math.floor((u[i] - u0) / cell)]; if (r >= 0) parts[r].push(k); });
+    // Only a real split: every part big enough to be something on its own.
+    if (parts.every((pt) => area(pt) >= 1)) pieces.push(...parts);
+    else pieces.push(comp);
+  }
+  for (const comp of pieces) {
     const a = area(comp);
     if (a < 0.1) continue;
     const h = Math.max(...comp.map((k) => rise[k]));
-    // Planes of their own inside the group mean a dormer or a part of the house built up higher, not a chimney.
+    const plane = majority(comp);
+    const { a: ax, d: dx } = frame(plane);
+    const us: number[] = [];
+    const vs: number[] = [];
+    for (const k of comp) {
+      const p = cellXY(g, k % n, (k - (k % n)) / n);
+      us.push(p.x * ax.x + p.y * ax.y);
+      vs.push(p.x * dx.x + p.y * dx.y);
+    }
+    const u0 = Math.min(...us) - cell / 2, u1 = Math.max(...us) + cell / 2, v0 = Math.min(...vs) - cell / 2, v1 = Math.max(...vs) + cell / 2;
+    const wide = u1 - u0;
+    const deep = v1 - v0;
+    // Planes of their own inside the patch mean a dormer (its own little roof), not a chimney.
     const ownFaces = new Set(comp.map((k) => label[k]).filter((l) => l >= 0));
-    let kind: RoofObjectKind = a >= 3.5 || ownFaces.size > 0 && a >= 2 ? 'dormer' : a >= 0.35 && h >= 0.45 ? 'chimney' : 'vent';
-    // Too tall, too big or too ragged to be a chimney or a dormer: a higher part of the roof the plane finding did not take as a
-    // plane of its own (a taller wing, a gable). Panels still keep off it; it is not drawn as a box.
-    const f = fill(comp, n);
-    if (h > 3 || (kind === 'chimney' && (a > 3 || h > 2.5)) || (kind === 'dormer' && (a > 12 || f < 0.5))) kind = 'raised';
-    const votes = new Map<number, number>();
-    for (const k of comp) votes.set(near[k], (votes.get(near[k]) ?? 0) + 1);
-    const plane = [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null;
-    const o = outlineOf(comp, n, cell, { tol: cell * 0.9 });
+    // A chimney stack is small both ways; a dormer is at least a window wide and comes out from the roof; a patch too big or too
+    // tall for either is a higher part of the roof the plane finding did not take as a plane.
+    let kind: RoofObjectKind;
+    if (a < 0.35 || h < 0.45) kind = 'vent';
+    else if (a > 25 || h > 4.5) kind = 'raised';
+    // A thin sliver is the edge of a higher part of the roof (its wall seen from above), not a stack or a dormer.
+    else if (Math.min(wide, deep) < 0.5) kind = 'raised';
+    else if (wide <= 1.6 && deep <= 1.6 && a <= 2.6 && ownFaces.size === 0) kind = 'chimney';
+    // A dormer comes out of the roof by a storey at most; much more is a taller part of the house.
+    else if (wide >= 1.1 && deep >= 0.9) kind = h > 3.5 ? 'raised' : 'dormer';
+    else kind = a <= 2.6 ? 'chimney' : 'raised';
+    // Chimneys and dormers are drawn as tidy rectangles lined up with the roof; anything else keeps its traced outline.
+    const rect = (kind === 'chimney' || kind === 'dormer') && fill(comp, n) >= 0.3
+      ? [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([uu, vv]) => ({ x: uu * ax.x + vv * dx.x, y: uu * ax.y + vv * dx.y }))
+      : null;
+    const o = rect ? { outer: rect } : outlineOf(comp, n, cell, { tol: cell * 0.9 });
     if (o) objects.push({ kind, outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: Math.round(h * 10) / 10, plane, cells: comp });
   }
 

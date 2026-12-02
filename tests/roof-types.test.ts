@@ -223,22 +223,50 @@ describe('the AI check of the picture', () => {
   });
 });
 
-describe('a higher part of the roof the planes missed', () => {
-  it('is kept clear but called a higher part of the roof, not a tall chimney or a ragged dormer', async () => {
-    // A gable roof with a block 3.5 m proud of the south slope (a taller wing the plane finding cannot take as a plane).
-    const on = (x: number, y: number) => Math.abs(x) <= 5 && Math.abs(y) <= 3.5;
-    const block = (x: number, y: number) => x >= 2.6 && x <= 3.8 && y >= -2.6 && y <= -1.4;
-    const roof = (x: number, y: number) => 5 + (3.5 - Math.abs(y)) * t35 + (block(x, y) ? 3.5 : 0);
-    house('raised', on, roof);
+describe('dormers, chimneys and higher parts of the roof (a house like Hollyberry House)', () => {
+  // A 14 m × 9 m gable, ridge east-west at 40 degrees, eaves 5 m. On the north slope two flat-roofed dormers side by side
+  // (2.4 m wide, 2 m deep, 0.8 m apart, joined by a low strip of raised roof); on the south slope one small dormer (1.4 m × 1.6 m)
+  // and a chimney stack (0.7 m square, standing 1.6 m clear of the ridge line).
+  const t40 = Math.tan((40 * Math.PI) / 180);
+  const on = (x: number, y: number) => Math.abs(x) <= 7 && Math.abs(y) <= 4.5;
+  const slope = (y: number) => 5 + (4.5 - Math.abs(y)) * t40;
+  const ridge = slope(0);
+  const rearL = (x: number, y: number) => x >= -4 && x <= -1.6 && y >= 1 && y <= 3;
+  const rearR = (x: number, y: number) => x >= -0.8 && x <= 1.6 && y >= 1 && y <= 3;
+  const strip = (x: number, y: number) => x > -1.6 && x < -0.8 && y >= 1 && y <= 1.6;
+  const front = (x: number, y: number) => x >= 2.6 && x <= 4 && y >= -3 && y <= -1.4;
+  const stack = (x: number, y: number) => Math.abs(x + 5) <= 0.35 && Math.abs(y + 0.6) <= 0.35;
+  const roof = (x: number, y: number) =>
+    rearL(x, y) || rearR(x, y) ? ridge - 0.3 : front(x, y) ? slope(-1.4) + 0.2 : strip(x, y) ? slope(y) + 0.4 : stack(x, y) ? ridge + 1.6 : slope(y);
+
+  it('finds two dormers at the back, one at the front, and the chimney', async () => {
+    house('holly', on, roof);
     const { analyseRoof } = await import('@/lib/estimator/layers');
     const out = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
     if (!out.ok) throw new Error(out.why);
-    const kinds = out.roof.objects.map((o) => o.kind);
-    expect(kinds).toContain('raised');
-    expect(kinds).not.toContain('chimney');
+    dump('holly', out);
+    const objs = out.roof.objects.map((o) => ({ kind: o.kind, at: local(o.outline.reduce((a, q) => ({ lat: a.lat + q.lat / o.outline.length, lng: a.lng + q.lng / o.outline.length }), { lat: 0, lng: 0 })) }));
+    const dormers = objs.filter((o) => o.kind === 'dormer');
+    expect(dormers.filter((o) => o.at.y > 0)).toHaveLength(2);
+    expect(dormers.filter((o) => o.at.y < 0)).toHaveLength(1);
+    expect(objs.filter((o) => o.kind === 'chimney')).toHaveLength(1);
+    expect(objs.some((o) => o.kind === 'raised')).toBe(false);
+    // Dormers are drawn as tidy rectangles.
+    for (const o of out.roof.objects.filter((x) => x.kind === 'dormer')) expect(o.outline).toHaveLength(4);
+    // No panel on the front dormer.
     for (const p of out.roof.panels) {
       const q = local(p);
-      expect(block(q.x, q.y)).toBe(false);
+      expect(front(q.x, q.y)).toBe(false);
     }
+  });
+
+  it('a taller wing is a roof plane of its own, and its edges are not taken for dormers', async () => {
+    const wing = (x: number, y: number) => x >= -6 && x <= 0 && y >= -4 && y <= 0.5;
+    house('wing', on, (x, y) => (wing(x, y) ? slope(y) + 4.8 : slope(y)));
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const out = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
+    if (!out.ok) throw new Error(out.why);
+    expect(out.roof.objects.map((o) => o.kind)).not.toContain('dormer');
+    expect(out.roof.planes.length).toBeGreaterThanOrEqual(3);
   });
 });
