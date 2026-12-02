@@ -6,15 +6,21 @@ import { coverDocumentNotices } from '@/lib/crm/portal-notify';
 import { HELIAXIS_COMPANY, HELIAXIS_PARTY } from '@/lib/subcontractors/agreement';
 import { money } from '@/lib/quotes/types';
 import { toInvoiceRow } from '@/lib/qbo/push';
+import { logSync } from '@/lib/qbo/store';
 import { fixedDate, sha256Hex } from './pdf';
 import { loadPublishContext, type PublishContext, type PublishDeps } from './publish';
 import type { InvoiceRow } from './types';
 
 /**
  * The receipt for a paid invoice (brief: "When an invoice is paid … add a receipt to the portal"). Called by the payments
- * sync (src/lib/qbo/payments-apply.ts) when an invoice becomes paid. The figures are QuickBooks': the invoice total read
- * back at the push and the paid amount QuickBooks reports (crm_invoices.paid_pence), with the payments QuickBooks recorded
- * against it (crm_payments linked to the invoice). Stored as crm_documents category 'receipt' on the project, visible in the
+ * sync (src/lib/qbo/payments-apply.ts) when an invoice becomes paid. The total is QuickBooks' (read back at the push).
+ * The money received is the payments recorded against the invoice (crm_payments linked to it, each from a QuickBooks
+ * payment or typed in by hand and linked), never QuickBooks' "total − balance": that balance also falls when a credit note
+ * is applied, which is not money received. So a receipt is made only when those payments cover the total; otherwise (a
+ * credit note applied, a payment split across invoices or waiting for a person to match it) it is held and the sync log
+ * says why, for a person to check.
+ * When the invoice stops being paid (a QuickBooks payment deleted or moved), its receipt is withdrawn from the portal
+ * (withdrawReceipt): archived, kept in HAP. Stored as crm_documents category 'receipt' on the project, visible in the
  * customer's portal; the portal notice follows the customer's notices setting. Nothing is emailed.
  * Deterministic and safe to run again: the same payment gives the same bytes, and the stored receipt is reused.
  */
@@ -33,6 +39,7 @@ export type ReceiptFacts = {
   /** YYYY-MM-DD: the day the invoice was paid in full. */
   paidOn: string;
   totalPence: number;
+  /** The payments listed, added up: what was received. */
   paidPence: number;
   payments: ReceiptPayment[];
 };
@@ -48,6 +55,12 @@ export function receiptFacts(inv: InvoiceRow, ctx: PublishContext, payments: Rec
   if (inv.status !== 'paid' || !inv.paid_at) return { refused: 'The invoice is not paid.' };
   if (!inv.qbo_doc_number || inv.qbo_total_pence == null) return { refused: 'The invoice has no number or total from QuickBooks.' };
   if (!ctx.projectRef) return { refused: 'The project has no reference.' };
+  const received = payments.reduce((a, p) => a + (Number(p.amount_pence) || 0), 0);
+  if (received < inv.qbo_total_pence) {
+    return {
+      refused: `Receipt held: the payments recorded against invoice ${inv.qbo_doc_number} come to ${money(received)} of ${money(inv.qbo_total_pence)}. QuickBooks shows it cleared, perhaps with a credit note or a payment not yet matched in HAP: check it before a receipt is issued.`,
+    };
+  }
   return {
     facts: {
       docNumber: inv.qbo_doc_number,
@@ -58,7 +71,7 @@ export function receiptFacts(inv: InvoiceRow, ctx: PublishContext, payments: Rec
       site: ctx.site,
       paidOn: londonDay(inv.paid_at),
       totalPence: inv.qbo_total_pence,
-      paidPence: inv.paid_pence,
+      paidPence: received,
       payments: [...payments].sort((a, b) => a.paid_on.localeCompare(b.paid_on) || a.amount_pence - b.amount_pence),
     },
   };
@@ -131,6 +144,30 @@ export async function publishReceipt(invoiceId: string, deps: ReceiptDeps = dbRe
   });
   if (saved.status === 'saved' && !loaded.noticesOn) await deps.coverNotices([saved.doc.id]).catch(() => null);
   return { status: 'published', documentId: saved.doc.id, sha256: sha, newVersion: saved.status === 'saved' };
+}
+
+/**
+ * For the payments sync, when an invoice has just become paid: publish its receipt, and if it is held or fails, say why in
+ * the QuickBooks sync log (the review list staff already read). Never throws.
+ */
+export async function receiptAfterPaid(invoiceId: string, deps?: ReceiptDeps, log: (e: Parameters<typeof logSync>[0]) => Promise<unknown> = logSync): Promise<ReceiptOutcome | null> {
+  const r = await publishReceipt(invoiceId, deps).catch(() => null);
+  if (r?.status === 'published') return r;
+  await log({ direction: 'pull', entity: 'receipt', localId: invoiceId, callClass: 'Auth', status: 'error', error: r?.message ?? 'The receipt could not be made. Publish the invoice again to retry.' }).catch(() => null);
+  return r;
+}
+
+/**
+ * The invoice is no longer paid (a payment deleted or moved in QuickBooks): its receipt leaves the customer's portal.
+ * Archived and hidden, never deleted; if it is paid again, a new receipt is made.
+ */
+export async function withdrawReceipt(invoiceId: string, db: Pick<ReturnType<typeof createAdminClient>, 'from'> = createAdminClient()): Promise<void> {
+  const { error } = await db
+    .from('crm_documents')
+    .update({ archived_at: new Date().toISOString(), visible: false })
+    .eq('generated_key', receiptDocKey(invoiceId))
+    .is('archived_at', null);
+  if (error) throw new Error('The receipt could not be withdrawn from the portal.');
 }
 
 export function dbReceiptDeps(): ReceiptDeps {
