@@ -19,6 +19,7 @@
     find_organisation: 'Finding the organisation', find_contact: 'Finding the contact', add_contact: 'Adding the contact',
     search_help: 'Searching Help', ai_spend: 'Checking AI spend', lead_sources: 'Checking lead sources', ad_performance: 'Checking ad performance',
     list_quotes: 'Looking up quotes', list_surveys: 'Looking up surveys', list_diary: 'Checking the diary', list_subcontractors: 'Looking up subcontractors',
+    search_my_mail: 'Reading your emails', lookup_postcode: 'Finding the postcode', schedule_diary_entries: 'Checking the diary and booking',
     list_my_mail: 'Checking your mail', whats_overdue: 'Checking what’s overdue', whats_new: 'Checking what’s new',
   };
 
@@ -168,18 +169,133 @@
   // --- chat
   async function sendMessage(forced) {
     const text = (typeof forced === 'string' ? forced : $('input').value).trim();
-    if (!text || busy) return;
+    const sending = typeof forced === 'string' ? [] : pics.splice(0);
+    if ((!text && !sending.length) || busy) {
+      pics.unshift(...sending);
+      return;
+    }
     busy = true;
     if (typeof forced !== 'string') $('input').value = '';
+    renderPics();
     autosize();
     $('send').disabled = true;
-    addMessage('user', text);
+    const bubble = addMessage('user', text || (sending.length === 1 ? 'Here is a picture.' : 'Here are some pictures.'));
+    if (sending.length) {
+      const t = document.createElement('div');
+      t.className = 'thumbs';
+      for (const p of sending) {
+        const im = document.createElement('img');
+        im.src = p.url;
+        t.append(im);
+      }
+      bubble.append(t);
+    }
     $('working').hidden = false;
-    $('working-text').textContent = 'Thinking…';
-    const r = await window.metis.send(text, threadId);
+    $('working-text').textContent = sending.length ? 'Reading the picture…' : 'Thinking…';
+    const r = await window.metis.send(text, threadId, sending.map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })));
     // Success and failure inside the stream arrive as events; this only fails if the request itself did.
     if (!r.ok) finish(() => addMessage('error', r.error));
   }
+  // --- pictures: paste, drop or attach (screenshots of a diary, a note, a plan)
+  const pics = [];
+  const MAX_PICS = 4;
+  const MAX_TOTAL = 3_800_000; // base64 characters across all pictures; the server's limit is 4,000,000
+  const blobToDataUrl = (blob) => new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => rej(fr.error);
+    fr.readAsDataURL(blob);
+  });
+  // Big pictures are shrunk (long side 1800px, JPEG) so they send quickly and stay within the size limit; small ones go as they are.
+  async function prepare(file) {
+    const types = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    if (!types.includes(file.type)) throw new Error('Only PNG, JPEG, WebP or GIF pictures can be attached.');
+    let dataUrl = await blobToDataUrl(file);
+    let mediaType = file.type;
+    if (file.size > 600_000) {
+      const img = await new Promise((res, rej) => {
+        const i = new Image();
+        i.onload = () => res(i);
+        i.onerror = () => rej(new Error('That picture could not be read.'));
+        i.src = dataUrl;
+      });
+      const k = Math.min(1, 1800 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      dataUrl = c.toDataURL('image/jpeg', 0.88);
+      mediaType = 'image/jpeg';
+    }
+    return { url: dataUrl, mediaType, data: dataUrl.slice(dataUrl.indexOf(',') + 1), name: file.name || 'picture' };
+  }
+  async function addPics(files) {
+    for (const f of files) {
+      if (pics.length >= MAX_PICS) return addMessage('error', `You can attach up to ${MAX_PICS} pictures at a time.`);
+      try {
+        const p = await prepare(f);
+        if (pics.reduce((n, x) => n + x.data.length, p.data.length) > MAX_TOTAL) return addMessage('error', 'Those pictures are too big to send together. Try one at a time.');
+        pics.push(p);
+      } catch (e) {
+        addMessage('error', e.message);
+      }
+    }
+    renderPics();
+    $('input').focus();
+  }
+  function renderPics() {
+    const box = $('pics');
+    box.textContent = '';
+    box.hidden = !pics.length;
+    pics.forEach((p, n) => {
+      const d = document.createElement('div');
+      d.className = 'pic';
+      const im = document.createElement('img');
+      im.src = p.url;
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '×';
+      x.title = 'Remove';
+      x.addEventListener('click', () => {
+        pics.splice(n, 1);
+        renderPics();
+      });
+      d.append(im, x);
+      box.append(d);
+    });
+  }
+  const imageFiles = (list) => [...(list || [])].filter((f) => f.type.startsWith('image/'));
+  $('attach').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', () => {
+    addPics(imageFiles($('file').files));
+    $('file').value = '';
+  });
+  $('input').addEventListener('paste', (e) => {
+    const files = imageFiles([...(e.clipboardData?.items || [])].map((i) => (i.kind === 'file' ? i.getAsFile() : null)).filter(Boolean));
+    if (files.length) {
+      e.preventDefault();
+      addPics(files);
+    }
+  });
+  const chatEl = document.querySelector('.chat');
+  chatEl.addEventListener('dragover', (e) => {
+    if ([...(e.dataTransfer?.types || [])].includes('Files')) {
+      e.preventDefault();
+      chatEl.classList.add('dropping');
+    }
+  });
+  chatEl.addEventListener('dragleave', (e) => {
+    if (!chatEl.contains(e.relatedTarget)) chatEl.classList.remove('dropping');
+  });
+  chatEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    chatEl.classList.remove('dropping');
+    addPics(imageFiles(e.dataTransfer?.files));
+  });
+
   function finish(fn) {
     busy = false;
     $('working').hidden = true;
@@ -380,9 +496,18 @@
     const text = u.state === 'downloading' ? `Downloading Metis ${u.version}…` : u.state === 'ready' ? `Metis ${u.version} is ready.` : `This version of Metis is too old for HAP. Please update to ${u.version} or later.`;
     $('update-text').textContent = text;
     $('update-btn').hidden = u.state !== 'ready';
+    // The (i): what is in this update. Shown only when the release came with notes.
+    $('update-notes').textContent = u.notes || '';
+    $('update-info').hidden = !u.notes;
+    if (!u.notes) setNotes(false);
     $('update-banner').hidden = false;
   });
   $('update-btn').addEventListener('click', () => window.metis.installUpdate());
+  function setNotes(open) {
+    $('update-notes').hidden = !open;
+    $('update-info').setAttribute('aria-expanded', String(open));
+  }
+  $('update-info').addEventListener('click', () => setNotes($('update-notes').hidden));
 
   // Settings: which version this is, and a way to check for an update right now.
   const UPDATE_WORDS = {

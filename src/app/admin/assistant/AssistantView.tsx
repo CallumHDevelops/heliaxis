@@ -6,9 +6,34 @@ import type { AssistantAction } from '@/lib/assistant/tools';
 import { atWords } from '@/lib/whatsapp/schedule';
 import { MetisIcon } from '@/components/admin/MetisIcon';
 import { fixName, heard, joinSaid } from '@/lib/assistant/dictation';
+import { FileButton } from '@/app/admin/crm/CrmUi';
+import '@/app/admin/crm/crm.css';
 import './assistant.css';
 
-type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean };
+type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean; /** Pictures sent with this message (kept only until the page is reloaded). */ pics?: string[] };
+
+/** A picture Metis is going to read: shrunk to fit a request, as a JPEG (a photo or screenshot of any size and type). */
+type Pic = { url: string; mediaType: 'image/jpeg'; data: string; name: string };
+const MAX_PICS = 4;
+const MAX_TOTAL = 3_600_000; // base64 characters across all pictures (the server allows 4,000,000)
+
+async function preparePic(file: File): Promise<Pic> {
+  if (!/^image\/(png|jpe?g|gif|webp|heic|heif|bmp)$/i.test(file.type) && !file.type.startsWith('image/')) throw new Error('That isn’t a picture I can read.');
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) throw new Error('I couldn’t open that picture.');
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d');
+  if (!g) throw new Error('I couldn’t open that picture.');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  const url = c.toDataURL('image/jpeg', 0.86);
+  return { url, mediaType: 'image/jpeg', data: url.slice(url.indexOf(',') + 1), name: file.name || 'picture' };
+}
 type Draft = {
   id: string;
   kind: 'email' | 'whatsapp';
@@ -110,6 +135,9 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
   const box = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [aloud, setAloud] = useState(false);
+  /** Pictures waiting to go with the next message. */
+  const [pics, setPics] = useState<Pic[]>([]);
+  const [picErr, setPicErr] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [listening, setListening] = useState(false);
   const canListen = useSyncExternalStore(noSubscribe, hasSpeech, () => false);
@@ -125,8 +153,22 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     []
   );
 
+  // The last conversation is kept on this device, so Metis opens at once on where you left off, then brings itself up to date.
+  const cacheKey = `metis-chat:${firstName || 'me'}`;
   useEffect(() => {
-    fetch('/api/assistant')
+    Promise.resolve()
+      .then(() => {
+        try {
+          const c = JSON.parse(window.localStorage.getItem(cacheKey) || 'null') as Line[] | null;
+          if (Array.isArray(c) && c.length) {
+            setLines(c);
+            setLoaded(true);
+          }
+        } catch {
+          /* no cache */
+        }
+        return fetch('/api/assistant');
+      })
       .then((r) => r.json())
       .then((d) => {
         setLines(d.messages ?? []);
@@ -135,11 +177,68 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
       .catch(() => {})
       .finally(() => setLoaded(true));
     loadDrafts();
+  }, [loadDrafts, cacheKey]);
+
+  // Coming back to Metis after a while (switching apps, unlocking the phone, another tab): the conversation and drafts bring themselves up to
+  // date, with whatever was added elsewhere in the meantime, and it settles on the newest message. Not while a reply is being written.
+  const away = useRef<number | null>(null);
+  const busyNow = useRef(false);
+  useEffect(() => {
+    busyNow.current = busy;
+  }, [busy]);
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === 'hidden') {
+        away.current = Date.now();
+        return;
+      }
+      const gone = away.current ? Date.now() - away.current : 0;
+      away.current = null;
+      if (gone < 30_000 || busyNow.current) return;
+      fetch('/api/assistant', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d: { messages?: Line[] }) => {
+          if (busyNow.current || !Array.isArray(d.messages)) return;
+          setLines((cur) => {
+            const next = d.messages as Line[];
+            const same = cur.length === next.length && cur[cur.length - 1]?.text === next[next.length - 1]?.text;
+            return same ? cur : next;
+          });
+          firstScroll.current = true;
+        })
+        .catch(() => {});
+      loadDrafts();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('focus', back);
+    };
   }, [loadDrafts]);
 
+  // Saved after each change: the last 40 messages are plenty to open on.
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    if (!loaded) return;
+    try {
+      window.localStorage.setItem(cacheKey, JSON.stringify(lines.slice(-40)));
+    } catch {
+      /* storage full or blocked */
+    }
+  }, [lines, loaded, cacheKey]);
+
+  // Opens at the newest message with no scrolling through the history; later messages glide into view.
+  const firstScroll = useRef(true);
+  useEffect(() => {
+    if (!lines.length && !busy) return;
+    end.current?.scrollIntoView({ block: 'end', behavior: firstScroll.current ? 'auto' : 'smooth' });
+    if (lines.length) firstScroll.current = false;
   }, [lines, busy]);
+  // Only the latest few show to begin with; the rest are one tap away.
+  const [showAll, setShowAll] = useState(false);
+  const RECENT = 8;
+  const hidden = showAll ? 0 : Math.max(0, lines.length - RECENT);
+  const shown = hidden ? lines.slice(hidden) : lines;
 
   // Leaving the page mid-dictation switches the mic off.
   useEffect(() => () => hush(mic.current), []);
@@ -207,21 +306,49 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     begin();
   }
 
+  async function addPics(files: File[]) {
+    setPicErr('');
+    for (const f of files) {
+      try {
+        const p = await preparePic(f);
+        let blocked = '';
+        setPics((cur) => {
+          if (cur.length >= MAX_PICS) {
+            blocked = `Up to ${MAX_PICS} pictures at a time.`;
+            return cur;
+          }
+          if (cur.reduce((n, x) => n + x.data.length, p.data.length) > MAX_TOTAL) {
+            blocked = 'Those pictures are too big to send together. Try one at a time.';
+            return cur;
+          }
+          return [...cur, p];
+        });
+        if (blocked) setPicErr(blocked);
+      } catch (e) {
+        setPicErr(e instanceof Error ? e.message : 'I couldn’t open that picture.');
+      }
+    }
+    box.current?.focus();
+  }
+
   async function send(msg = text) {
     const t = msg.trim();
-    if (!t || busy) return;
+    const sending = pics;
+    if ((!t && !sending.length) || busy) return;
     // Sent: anything the mic hears after this mustn't put the words back in the box.
     hush(mic.current);
     mic.current = null;
     setListening(false);
     setText('');
-    setLines((l) => [...l, { role: 'user', text: t }]);
+    setPics([]);
+    setPicErr('');
+    setLines((l) => [...l, { role: 'user', text: t || 'Here is a picture.', ...(sending.length ? { pics: sending.map((p) => p.url) } : {}) }]);
     setBusy(true);
     try {
       const r = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: t }),
+        body: JSON.stringify({ text: t, ...(sending.length ? { images: sending.map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })) } : {}) }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok && aloud && d.reply) say(d.reply);
@@ -308,9 +435,22 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
             </div>
           </div>
         )}
-        {lines.map((l, i) => (
-          <div key={i} className={`as-msg is-${l.role}${l.error ? ' is-error' : ''}`}>
+        {hidden > 0 && (
+          <button type="button" className="as-more" onClick={() => setShowAll(true)}>
+            Show {hidden} earlier message{hidden === 1 ? '' : 's'}
+          </button>
+        )}
+        {shown.map((l, i) => (
+          <div key={hidden + i} className={`as-msg is-${l.role}${l.error ? ' is-error' : ''}`}>
             {l.role === 'assistant' && <MetisIcon size={22} className="as-avatar" />}
+            {l.pics && l.pics.length > 0 && (
+              <span className="as-pics">
+                {l.pics.map((u, k) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={k} src={u} alt="Picture you sent" />
+                ))}
+              </span>
+            )}
             <p>{l.role === 'assistant' ? withLinks(l.text) : l.text}</p>
             {l.actions && l.actions.length > 0 && (
               <ul className="as-actions">
@@ -343,9 +483,32 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
           send();
         }}
       >
+        {(pics.length > 0 || picErr) && (
+          <div className="as-attached">
+            {pics.map((p, k) => (
+              <span key={k} className="as-attached__pic">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.url} alt={p.name} />
+                <button type="button" aria-label="Remove picture" onClick={() => setPics((cur) => cur.filter((_, j) => j !== k))}>
+                  ×
+                </button>
+              </span>
+            ))}
+            {picErr && <small className="as-err">{picErr}</small>}
+          </div>
+        )}
         <textarea
           ref={box}
           value={text}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData?.items ?? [])
+              .map((i) => (i.kind === 'file' && i.type.startsWith('image/') ? i.getAsFile() : null))
+              .filter((f): f is File => !!f);
+            if (files.length) {
+              e.preventDefault();
+              void addPics(files);
+            }
+          }}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(pointer: fine)').matches) {
@@ -356,6 +519,9 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
           placeholder={listening ? 'Listening…' : 'Message Metis'}
           rows={text.length > 80 ? 4 : 1}
         />
+        <span className="crm as-attach">
+          <FileButton label="Picture" accept="image/*" multiple disabled={busy} onFiles={(f) => void addPics(f)} />
+        </span>
         {canListen && (
           <button
             type="button"
@@ -369,7 +535,7 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
             </svg>
           </button>
         )}
-        <button type="submit" className="as-send" disabled={busy || !text.trim()} aria-label="Send">
+        <button type="submit" className="as-send" disabled={busy || (!text.trim() && !pics.length)} aria-label="Send">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" />
           </svg>
@@ -403,6 +569,8 @@ function DraftCard({ d, open, onToggle, onDone }: { d: Draft; open: boolean; onT
   const [later, setLater] = useState<string | null>(null);
   /** It's late, but their free window shuts before the morning: Send becomes Send now, while it's still free. */
   const [shut, setShut] = useState(false);
+  /** WhatsApp wouldn't take it, so it went another way. */
+  const [sentVia, setSentVia] = useState<'email' | 'text' | null>(null);
   const [error, setError] = useState('');
 
   const patch = (b: Record<string, unknown>) =>
@@ -430,6 +598,29 @@ function DraftCard({ d, open, onToggle, onDone }: { d: Draft; open: boolean; onT
             body: JSON.stringify(now ? { text: body, now: true } : { text: body }),
           }).catch(() => null);
     const res = await r?.json().catch(() => ({}));
+    // WhatsApp won't take it (the free 24-hour window has closed): send the same words by email, or failing that as a text.
+    if (!r?.ok && d.kind === 'whatsapp' && /window is closed|only allows a template/i.test(String(res?.error ?? ''))) {
+      const ch = await fetch(`/api/assistant/drafts/${d.id}/channels`).then((x) => x.json()).catch(() => null);
+      let via: 'email' | 'text' | null = null;
+      if (ch?.email && ch.projectId) {
+        const m = await fetch(`/api/crm/projects/${ch.projectId}/email`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subject: subject || 'Your Heliaxis enquiry', text: body }) }).catch(() => null);
+        if (m?.ok) via = 'email';
+      }
+      if (!via && ch?.text && ch.enquiryId) {
+        const t = await fetch(`/api/crm/customers/${ch.enquiryId}/text`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: body }) }).catch(() => null);
+        if (t?.ok) via = 'text';
+      }
+      if (via) {
+        await patch({ status: 'sent', subject, body });
+        setSentVia(via);
+        setState('sent');
+        setTimeout(onDone, 2500);
+        return;
+      }
+      setState('idle');
+      setError('WhatsApp can’t take this until they message back (the 24-hour window has closed), and there is no email or UK mobile to send it by instead. Send a WhatsApp template from the chat, or ring them.');
+      return;
+    }
     if (!r?.ok) {
       setState('idle');
       setError(res?.error || 'Not sent — check your connection.');
@@ -481,7 +672,7 @@ function DraftCard({ d, open, onToggle, onDone }: { d: Draft; open: boolean; onT
           )}
           <div className="as-draft-actions">
             <button type="button" className="as-btn is-primary" onClick={() => void send(shut)} disabled={state !== 'idle' || !body.trim()}>
-              {state === 'sending' ? 'Sending…' : state === 'sent' ? (later ? `Scheduled for ${later} ✓` : 'Sent ✓') : shut ? 'Send now (free)' : 'Send'}
+              {state === 'sending' ? 'Sending…' : state === 'sent' ? (sentVia ? `Sent by ${sentVia} instead ✓` : later ? `Scheduled for ${later} ✓` : 'Sent ✓') : shut ? 'Send now (free)' : 'Send'}
             </button>
             {d.project_id && (
               <Link href={`/admin/crm/${d.project_id}`} className="as-btn">

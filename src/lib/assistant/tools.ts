@@ -19,6 +19,8 @@ import { QUOTE_NAMES, QUOTE_TOOLS, runQuoteTool } from './quote-tools';
 import { CONTRACT_NAMES, CONTRACT_TOOLS, runContractTool } from './contract-tools';
 import { QUOTE_EDIT_NAMES, QUOTE_EDIT_TOOLS, runQuoteEditTool } from './quote-edit-tools';
 import { DIARY_NAMES, DIARY_TOOLS, runDiaryTool } from './diary-tools';
+import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
+import { SCHEDULE_NAMES, SCHEDULE_TOOLS, runScheduleTool } from './schedule-tools';
 import { PREDICT_NAMES, PREDICT_TOOLS, runPredictTool } from './predict-tools';
 import { CRM_EDIT_NAMES, CRM_EDIT_TOOLS, runCrmEditTool } from './crm-edit-tools';
 import { adPerformanceAnswer, aiSpendAnswer, leadSourcesAnswer } from './insights';
@@ -51,6 +53,8 @@ export const TOOLS: Anthropic.Tool[] = [
   ...CONTRACT_TOOLS,
   ...QUOTE_EDIT_TOOLS,
   ...DIARY_TOOLS,
+  ...MAIL_TOOLS,
+  ...SCHEDULE_TOOLS,
   ...CRM_EDIT_TOOLS,
   ...PREDICT_TOOLS,
   {
@@ -206,6 +210,8 @@ export async function runTool(name: string, input: Input, me: Actor, actions: As
   if (CONTRACT_NAMES.has(name)) return runContractTool(name, input, me, actions);
   if (QUOTE_EDIT_NAMES.has(name)) return runQuoteEditTool(name, input, me, actions);
   if (DIARY_NAMES.has(name)) return runDiaryTool(name, input, me, actions);
+  if (MAIL_NAMES.has(name)) return runMailTool(name, input, me);
+  if (SCHEDULE_NAMES.has(name)) return runScheduleTool(name, input, me, actions);
   if (PREDICT_NAMES.has(name)) return runPredictTool(name, input);
   if (CRM_EDIT_NAMES.has(name)) return runCrmEditTool(name, input, me, actions);
   const db = createAdminClient();

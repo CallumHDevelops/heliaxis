@@ -4,7 +4,9 @@ const path = require('node:path');
 const fs = require('node:fs');
 const store = require('./store');
 const api = require('./api');
-const { createHapWindow } = require('./hap-window');
+const { createHapWindow, PARTITION: HAP_PARTITION } = require('./hap-window');
+const notify = require('./notify');
+const { badgePng, badgeText } = require('./badge');
 
 const MICA = process.platform === 'win32' && Number(process.getSystemVersion().split('.')[2]) >= 22621;
 /** Set only by automated tests, so they never launch a browser or a PDF reader on someone's computer. */
@@ -83,11 +85,27 @@ function openExternal(url) {
   }
 }
 
+/** The unread count on the app's icon: a red number over the taskbar icon on Windows, on the Dock icon on a Mac. */
+function setBadge(n) {
+  try {
+    if (IS_MAC) return app.setBadgeCount(n > 0 ? n : 0);
+    const png = badgePng(n);
+    const img = png ? nativeImage.createFromBuffer(png) : null;
+    for (const w of [win, hapWin]) if (w && !w.isDestroyed()) w.setOverlayIcon(img, png ? `${badgeText(n)} unread` : '');
+  } catch {
+    /* a badge is a nicety */
+  }
+}
+
 function showHap() {
   if (!hapWin || hapWin.isDestroyed()) hapWin = createHapWindow({ base: api.hapBase(), icon: icon(), openExternal, isQuitting: () => quitting, version: app.getVersion() });
   if (hapWin.isMinimized()) hapWin.restore();
   hapWin.show();
   hapWin.focus();
+  // A Mac app started from Finder (or a tray) isn't the active app until it takes the keyboard: without this, clicks work but typing
+  // goes to whatever had it before. The page itself is given the keyboard too.
+  if (IS_MAC) app.focus({ steal: true });
+  hapWin.webContents.focus();
 }
 
 function showWindow() {
@@ -95,6 +113,8 @@ function showWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  if (IS_MAC) app.focus({ steal: true });
+  win.webContents.focus();
   send('app:focus-input');
 }
 
@@ -176,8 +196,9 @@ function ipc() {
   ipcMain.handle('threads:open', guard((id) => api.history(String(id || ''))));
   ipcMain.handle('threads:new', guard(() => api.newThread()));
   ipcMain.handle('threads:patch', guard((id, patch) => api.patchThread(String(id), { ...(typeof patch?.title === 'string' ? { title: patch.title } : {}), ...(typeof patch?.archived === 'boolean' ? { archived: patch.archived } : {}) })));
-  ipcMain.handle('chat:send', guard(async (text, threadId) => {
-    await api.send(String(text || ''), threadId ? String(threadId) : '', (ev) => send('chat:event', ev));
+  ipcMain.handle('chat:send', guard(async (text, threadId, images) => {
+    const pics = (Array.isArray(images) ? images : []).slice(0, 4).map((i) => ({ mediaType: String(i?.mediaType || ''), data: String(i?.data || ''), name: typeof i?.name === 'string' ? i.name.slice(0, 60) : undefined }));
+    await api.send(String(text || ''), threadId ? String(threadId) : '', pics, (ev) => send('chat:event', ev));
   }));
   ipcMain.handle('settings:set', guard(async (patch) => {
     const allowed = {};
@@ -288,6 +309,13 @@ function installNow(hidden) {
   updater.quitAndInstall(true, true); // silent, and start again afterwards
 }
 
+/** What is new in an update, as plain text (it comes from release-notes.md, through latest.yml). */
+function notesOf(info) {
+  const n = info && info.releaseNotes;
+  const text = typeof n === 'string' ? n : Array.isArray(n) ? n.map((x) => x && x.note).filter(Boolean).join('\n\n') : '';
+  return text.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim().slice(0, 4000);
+}
+
 function wireUpdater() {
   if (updater) return;
   ({ autoUpdater: updater } = require('electron-updater'));
@@ -296,13 +324,13 @@ function wireUpdater() {
   updater.logger = { info: (m) => ulog('info', m), warn: (m) => ulog('warn', m), error: (m) => ulog('error', m), debug: () => {} };
   updater.on('update-available', (i) => {
     ulog('update available', i.version);
-    setStatus({ state: 'downloading', version: i.version });
+    setStatus({ state: 'downloading', version: i.version, notes: notesOf(i) });
   });
   updater.on('update-not-available', () => ulog('up to date'));
   updater.on('update-downloaded', (i) => {
     ulog('update downloaded', i.version);
     pending = { version: i.version, at: Date.now() };
-    setStatus({ state: 'ready', version: i.version });
+    setStatus({ state: 'ready', version: i.version, notes: notesOf(i) });
     if (Notification.isSupported()) {
       const n = new Notification({ title: 'Metis update ready', body: `Version ${i.version} is ready. Click to restart and update.`, icon: icon() });
       n.on('click', () => installNow(false));
@@ -350,6 +378,8 @@ ipcMain.handle('update:check', () => checkNow());
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged, update: updateStatus }));
 
 app.whenReady().then(() => {
+  // New HAP notifications (WhatsApp, enquiries, tasks) as desktop notifications: Electron has no web push service.
+  if (!NO_OPEN) notify.start({ onCount: setBadge, partition: HAP_PARTITION, base: () => api.hapBase(), show: showHap, open: (href) => hapWin && !hapWin.isDestroyed() && hapWin.loadURL(`${api.hapBase().replace(/\/$/, '')}${href}`) });
   setTimeout(checkNow, 30_000);
   setInterval(checkNow, 4 * 3600_000);
   // A tray app can run for weeks without anyone quitting it. An update that has waited an hour, with nothing on screen, is

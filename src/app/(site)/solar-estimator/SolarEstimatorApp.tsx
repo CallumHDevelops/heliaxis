@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import {
   BUSINESS_HOURS,
@@ -8,8 +7,6 @@ import {
   PITCHES,
   estimate,
   fallbackYield,
-  potentialOf,
-  SHADE_FACTOR,
   type Daytime,
   type DirectionKey,
   type EstimatorSettings,
@@ -18,21 +15,18 @@ import {
   type Shade,
   type Who,
 } from '@/lib/estimator/calc';
-import { compassWord, type MapData, type RoofFound } from '@/lib/estimator/roof';
-import { buildEstimateMessage } from '@/lib/estimator/lead';
-import { SurveyModal } from './SurveyModal';
-import { panelPolygon, pointsAttr, toPixel, MAP_SIZE } from '@/lib/estimator/overlay';
+import { compassWord } from '@/lib/estimator/roof';
+import { TalkLine } from './QuoteParts';
+import { TrustBar } from './TrustBar';
+import { track } from '@/lib/estimator/analytics';
+import type { OffPeak } from '@/lib/estimator/energy';
+import { Result } from './ResultsV5';
+import { SolarMap, type RoofHit } from './RoofMap';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
-const gbpRound = (n: number, step = 50) => gbp(Math.round(n / step) * step);
 const num = (n: number) => Math.round(n).toLocaleString('en-GB');
-const yrs = (n: number) => (Math.round(n * 2) / 2).toString().replace(/\.0$/, '');
 const PC = /^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i;
-const MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-type RoofMap = MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null };
-type RoofHit = { address: string; roof: RoofFound; kwhPerKwp: number; monthly: number[] | null; imageryDate: string | null; map: RoofMap | null };
 type Yield = { kwhPerKwp: number; monthly: number[] | null; town: string; source: 'pvgis' | 'fallback' } | null;
 const SHORT_DIR: Record<string, string> = { south: 'South', se_sw: 'SE or SW', east_west: 'East or west', ne_nw: 'NE or NW', north: 'North' };
 const STEPS = ['Where', 'Roof', 'Shade', 'Usage', 'Daytime', 'Extras'] as const;
@@ -71,6 +65,10 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   const [debugText, setDebugText] = useState('');
   const [step, setStep] = useState(0);
   const [done, setDone] = useState(false);
+  // Between the last question and the results: a short "building your estimate" moment.
+  const [building, setBuilding] = useState(false);
+  // Which way the last change of question went, so the next one slides in from the right side.
+  const [dirn, setDirn] = useState<'fwd' | 'back'>('fwd');
   const [who, setWho] = useState<Who>('home');
   const [postcode, setPostcode] = useState('');
   const [dir, setDir] = useState<DirectionKey>('se_sw');
@@ -81,8 +79,16 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   const [kwh, setKwh] = useState(3800);
   const [daytime, setDaytime] = useState<Daytime>('some');
   const [battery, setBattery] = useState(false);
+  const [batteryKwh, setBatteryKwh] = useState(settings.batteries.find((b) => b.active)?.kwh ?? settings.batteryKwh);
+  // Their supply: single phase unless they say three ('unknown' counts as single).
+  const [phase, setPhase] = useState<'unknown' | 'single' | 'three'>('unknown');
   const [sizeMode, setSizeMode] = useState<'usage' | 'roof'>('usage');
+  // The visitor's own panel count from the − and + on the results (0: our suggested size).
+  const [panelsOwn, setPanelsOwn] = useState(0);
   const [ev, setEv] = useState(false);
+  // The advanced tariff option on the results: a cheap overnight rate (null: a single rate) and their standing charge.
+  const [offPeak, setOffPeak] = useState<OffPeak | null>(null);
+  const [standing, setStanding] = useState<number | null>(null);
   const [heatpump, setHeatpump] = useState(false);
   const [house, setHouse] = useState('');
   // The address picker: what they have typed, the suggestions for it, and the property they chose.
@@ -105,6 +111,18 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   const [yieldData, setYieldData] = useState<Yield>(null);
   const [yieldNote, setYieldNote] = useState('');
   const head = useRef<HTMLDivElement>(null);
+
+  // "Add to my quote" further down the page ticks that extra (and the battery's size stays as it was).
+  useEffect(() => {
+    const onAdd = (e: Event) => {
+      const what = (e as CustomEvent<string>).detail;
+      if (what === 'battery') setBattery(true);
+      else if (what === 'ev') setEv(true);
+      else if (what === 'heatpump') setHeatpump(true);
+    };
+    window.addEventListener('hx-est-add', onAdd);
+    return () => window.removeEventListener('hx-est-add', onAdd);
+  }, []);
 
   const pcOk = PC.test(postcode.trim());
   const picker = addressPicker && roofLookup && !skipLookup && !typed;
@@ -146,17 +164,45 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
     usage: kind === 'bill' ? { kind: 'bill', value: bill } : { kind: 'kwh', value: kwh },
     daytime,
     battery,
+    batteryKwh: battery ? batteryKwh : undefined,
     ev,
     heatpump,
+    phase,
+    panels: panelsOwn || undefined,
+    offPeak,
+    standingPence: standing ?? undefined,
   };
   const live: EstimatorSettings = { ...settings, importPence: rates.imp, exportPence: rates.exp };
   const r = estimate(inputs, live);
   const withBattery = battery ? null : estimate({ ...inputs, battery: true }, live);
 
   function go(n: number) {
+    setDirn(n < step ? 'back' : 'fwd');
     setStep(n);
-    setTimeout(() => head.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+    track('est_step', { step: n + 1 });
+    toTop();
   }
+  /** Back to the top of the page, where the question (or the results) now starts: nothing is left hidden under the header. */
+  function toTop() {
+    setTimeout(() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 20);
+  }
+  /** A single-choice answer: show it picked, then move on by itself. */
+  function pickThen(set: () => void) {
+    set();
+    setTimeout(() => go(step + 1), 280);
+  }
+  /** The last question answered: a short build-up, then the results. Quick enough not to feel slow, long enough to land. */
+  function showEstimate() {
+    track('est_step', { step: STEPS.length + 1 });
+    setBuilding(true);
+    const quick = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      setDone(true);
+      setBuilding(false);
+      window.scrollTo({ top: 0 });
+    }, quick ? 600 : 2300);
+  }
+  const view = done ? 'result' : step === 0 ? 'start' : 'quiz';
   const needHouse = roofLookup && !skipLookup;
   const canNext = step === 0 ? (picker ? !!pickedId && !looking : pcOk && !looking && (!needHouse || house.trim().length > 0)) : true;
 
@@ -200,19 +246,32 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   return (
     <>
       {debugText && <textarea readOnly value={debugText} onFocus={(e) => e.currentTarget.select()} aria-label="Roof lookup debug" style={{ position: 'fixed', left: 8, right: 8, bottom: 8, height: 90, zIndex: 9999, fontSize: 11 }} />}
-      <section className="est-hero">
+      {view === 'start' && <section className="est-hero">
         <div className="glow" />
         <div className="wrap">
           <span className="eyebrow">South Wales · Free instant estimate</span>
           <h1>{who === 'business' ? 'See what solar could do for your business.' : 'See what solar could do for your home.'}</h1>
-          <p>Six quick questions. Satellite weather data for your postcode, your roof and your electricity use give you a size, a saving and a payback{who === 'business' ? ', based on when your business is open' : ''}.</p>
+          <p>Answer six quick questions. You’ll get a system size, a price range and your savings, and we’ll send you a full quote as a PDF.</p>
+          {who === 'home' && settings.smartOffPeakHours > 0 && (
+            <button type="button" className="est-hero__ai" onClick={() => document.getElementById('est-ai-h')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+              <i>AI</i> New: see what AI battery technology could save you
+            </button>
+          )}
+          <TrustBar award={settings.award} />
         </div>
-      </section>
+      </section>}
 
-      <div className="wrap est-wrap" ref={head}>
+      <div className={done ? 'est-v5 est-v5--in' : `wrap est-wrap est-wrap--${view}`} id="estimator" ref={head} data-phase={view}>
+        {view === 'quiz' && (
+          <p className="est-quizhead">
+            <b>Your free solar estimate · {STEPS.length - step === 1 ? 'last question' : `${STEPS.length - step} quick questions left`}</b>
+            {knownAddress && <span>{knownAddress}</span>}
+          </p>
+        )}
         {!done ? (
           <div className="est-card est-wiz">
             {looking && <Finding address={picker ? query : [house, postcode].filter(Boolean).join(', ')} done={lookDone} />}
+            {building && <Finding lines={BUILDING} pace={480} address={knownAddress || 'Your estimate is nearly ready.'} done={false} />}
             <div className="est-prog" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-label={`Question ${step + 1} of ${STEPS.length}`}>
               {STEPS.map((s, i) => (
                 <span key={s} className={i < step ? 'done' : i === step ? 'now' : ''}>
@@ -221,8 +280,11 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                 </span>
               ))}
             </div>
+            <p className="est-stepof" aria-hidden="true">
+              Step {step + 1} of {STEPS.length}
+            </p>
 
-            <div className="est-q">
+            <div className={`est-q est-q--${dirn}`} key={`${step}-${roofChoice}`}>
               {step === 0 && (
                 <>
                   <h2>Where is the property?</h2>
@@ -356,9 +418,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                   <h2>Does anything shade the roof?</h2>
                   <p className="est-sub">Trees, a tall building next door, a chimney. Shade cuts how much the panels make.</p>
                   <div className="est-opts three">
-                    <Opt on={shade === 'none'} onClick={() => setShade('none')} title="Hardly any" sub="Open roof, sun most of the day" />
-                    <Opt on={shade === 'some'} onClick={() => setShade('some')} title="Some" sub="Shaded for part of the day" />
-                    <Opt on={shade === 'lots'} onClick={() => setShade('lots')} title="A lot" sub="Shaded for much of the day" />
+                    <Opt on={shade === 'none'} onClick={() => pickThen(() => setShade('none'))} title="Hardly any" sub="Open roof, sun most of the day" />
+                    <Opt on={shade === 'some'} onClick={() => pickThen(() => setShade('some'))} title="Some" sub="Shaded for part of the day" />
+                    <Opt on={shade === 'lots'} onClick={() => pickThen(() => setShade('lots'))} title="A lot" sub="Shaded for much of the day" />
                   </div>
                 </>
               )}
@@ -401,7 +463,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                       <p className="est-sub">Solar makes power in daylight, so the more of your electricity you use while the sun is up, the more you save.</p>
                       <div className="est-opts two">
                         {BUSINESS_HOURS.map((h) => (
-                          <Opt key={h.key} on={daytime === h.key} onClick={() => setDaytime(h.key)} title={h.label} sub={h.sub} />
+                          <Opt key={h.key} on={daytime === h.key} onClick={() => pickThen(() => setDaytime(h.key))} title={h.label} sub={h.sub} />
                         ))}
                       </div>
                     </>
@@ -410,9 +472,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                       <h2>Who is in during the day?</h2>
                       <p className="est-sub">Solar makes power in daylight. The more you use then, the more you save.</p>
                       <div className="est-opts three">
-                        <Opt on={daytime === 'out'} onClick={() => setDaytime('out')} title="Out at work" sub="Mostly empty 9 to 5" />
-                        <Opt on={daytime === 'some'} onClick={() => setDaytime('some')} title="Some of the time" sub="Part-time or shifts" />
-                        <Opt on={daytime === 'home'} onClick={() => setDaytime('home')} title="Home most days" sub="Retired, working from home" />
+                        <Opt on={daytime === 'out'} onClick={() => pickThen(() => setDaytime('out'))} title="Out at work" sub="Mostly empty 9 to 5" />
+                        <Opt on={daytime === 'some'} onClick={() => pickThen(() => setDaytime('some'))} title="Some of the time" sub="Part-time or shifts" />
+                        <Opt on={daytime === 'home'} onClick={() => pickThen(() => setDaytime('home'))} title="Home most days" sub="Retired, working from home" />
                       </div>
                     </>
                   )}
@@ -446,351 +508,31 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
                   {looking ? 'Finding your roof…' : 'Next'}
                 </button>
               ) : (
-                <button type="button" className="btn btn-solar" onClick={() => { setDone(true); go(0); }}>
-                  Show my estimate
+                <button type="button" className="btn btn-solar" disabled={building} onClick={showEstimate}>
+                  {building ? 'Working it out…' : 'Show my estimate'}
                 </button>
               )}
             </div>
+            <TalkLine />
           </div>
         ) : (
-          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); }} />
+          <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ offPeak, setOffPeak, standing: standing ?? settings.standingPence, setStanding, panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
         )}
       </div>
     </>
   );
 }
 
-type Controls = { sizeMode: 'usage' | 'roof'; setSizeMode: (m: 'usage' | 'roof') => void; shade: Shade; setShade: (s: Shade) => void; daytime: Daytime; setDaytime: (d: Daytime) => void; battery: boolean; setBattery: (b: boolean) => void; ev: boolean; setEv: (b: boolean) => void; heatpump: boolean; setHeatpump: (b: boolean) => void };
-
-/** The roof from above, with the building outline and the panels of the suggested system drawn on it. */
-function SolarMap({ map, panels, address, plain = false }: { map: RoofMap; panels: number; address: string; plain?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  const outline = map.outline ? map.outline.map((g) => toPixel(g, map.centre)) : null;
-  const shown = map.panels.slice(0, panels);
-  return (
-    <figure className="est-map">
-      <div className="est-mapbox">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={map.imageUrl} alt={`Satellite picture of ${address}`} onError={() => setFailed(true)} />
-        <svg viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`} aria-hidden="true">
-          {outline && (
-            <>
-              {/* The rest of the picture is dimmed a little, and the property lit with a light wash, so it is clear which building we mean. */}
-              <path d={`M0,0H${MAP_SIZE}V${MAP_SIZE}H0Z M${outline.map((o) => `${o.x.toFixed(1)},${o.y.toFixed(1)}`).join(' L')}Z`} fill="rgba(12,12,10,.28)" fillRule="evenodd" />
-              <polygon points={pointsAttr(outline)} fill="rgba(255,214,90,.2)" stroke="#fff" strokeWidth="2" strokeLinejoin="round" />
-            </>
-          )}
-          {!plain && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug') && map.faces?.map((f, i) => (
-            <polygon key={`f${i}`} points={pointsAttr(f.map((g) => toPixel(g, map.centre)))} fill="none" stroke="rgba(120,230,90,.9)" strokeWidth="1.6" strokeLinejoin="round" />
-          ))}
-          {shown.map((p, i) => (
-            <polygon key={i} points={pointsAttr(panelPolygon({ lat: p.lat, lng: p.lng, orientation: p.o === 'p' ? 'portrait' : 'landscape', azimuth: p.az, pitch: p.pt }, map.panelW, map.panelH, map.centre))} fill="rgba(248,188,30,.82)" stroke="#211f18" strokeWidth="1.2" />
-          ))}
-        </svg>
-      </div>
-      {!plain && <figcaption>
-        {shown.length} panels shown as an indicative layout{outline ? ', with the outline of the building' : ''}. A survey confirms what fits. Includes solar data and imagery from Google{outline ? '; building outline from Ordnance Survey data © Crown copyright and database rights, or © OpenStreetMap contributors' : ''}.
-      </figcaption>}
-    </figure>
-  );
-}
-
-/** − and + for a price in pence, one step at a time. */
-function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
-  return (
-    <div className="est-step">
-      <span>{label}</span>
-      <div>
-        <button type="button" aria-label={`Lower ${label}`} onClick={() => onChange(Math.max(1, Math.round((value - 1) * 10) / 10))}>
-          −
-        </button>
-        <b>{(Math.round(value * 10) / 10).toString()}p</b>
-        <button type="button" aria-label={`Raise ${label}`} onClick={() => onChange(Math.round((value + 1) * 10) / 10)}>
-          +
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function Result({ knownAddress, rates, setRates, roofHit, r, withBattery, inputs, settings, postcode, town, source, note, controls, onRestart }: { rates: { imp: number; exp: number }; setRates: (r: { imp: number; exp: number }) => void; roofHit: RoofHit | null; r: ReturnType<typeof estimate>; withBattery: ReturnType<typeof estimate> | null; inputs: Inputs; settings: EstimatorSettings; postcode: string; town: string; source: 'pvgis' | 'fallback'; note: string; controls: Controls; onRestart: () => void; knownAddress: string }) {
-  const [booking, setBooking] = useState(false);
-  // Once they have sent the survey form, the buttons say so (remembered on this device for a month, per postcode).
-  const [requested, setRequested] = useState(() => {
-    try {
-      const o = JSON.parse(window.localStorage.getItem('hx-est-survey') || 'null') as { postcode?: string; at?: number } | null;
-      return !!o && o.postcode === postcode && Date.now() - (o.at ?? 0) < 30 * 864e5;
-    } catch {
-      return false;
-    }
-  });
-  const sent = () => {
-    setRequested(true);
-    try {
-      window.localStorage.setItem('hx-est-survey', JSON.stringify({ postcode, at: Date.now() }));
-    } catch {
-      // Not remembered: the page still shows it for now.
-    }
-  };
-  const home = inputs.who === 'home';
-  const max = Math.max(...r.monthly, 1);
-  const pot = potentialOf(inputs.yieldKwhPerKwp * SHADE_FACTOR[inputs.shade]);
-  const usedPct = r.generation > 0 ? (r.selfUsed / r.generation) * 100 : 0;
-  const placeLine = roofHit ? roofHit.address : [town, postcode].filter(Boolean).join(' · ');
-  const hasMap = !!roofHit?.map;
-  return (
-    <div className="est-res">
-      <div className="est-reporthead">
-        <div className="est-rh-l">
-          <span className="est-suns" role="img" aria-label={`${pot.suns} out of 5 suns`}>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <svg key={n} viewBox="0 0 24 24" width="22" height="22" className={n <= pot.suns ? 'on' : ''} aria-hidden="true">
-                <circle cx="12" cy="12" r="4.5" fill="currentColor" />
-                {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
-                  <path key={a} d="M12 2.5 V5.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" transform={`rotate(${a} 12 12)`} />
-                ))}
-              </svg>
-            ))}
-          </span>
-          <div>
-            <h2>{pot.label}</h2>
-            <p>
-              {placeLine ? `${placeLine} · ` : ''}about <b>{num(inputs.yieldKwhPerKwp * SHADE_FACTOR[inputs.shade])} kWh</b> a year from each kWp
-            </p>
-          </div>
-        </div>
-        <div className="est-rh-r">
-          <button type="button" className="est-link" onClick={() => window.print()}>
-            Save as PDF
-          </button>
-          <button type="button" className="est-link" onClick={onRestart}>
-            Start again
-          </button>
-        </div>
-      </div>
-
-      <div className={`est-dash${hasMap || roofHit ? '' : ' single'}`}>
-        {roofHit && (
-          <div className="est-card est-roofcard">
-            {roofHit.map && <SolarMap map={roofHit.map} panels={r.panels} address={roofHit.address} />}
-            <div className="est-facts">
-              <span><b>{compassWord(roofHit.roof.bearing)}</b> facing</span>
-              <span><b>{roofHit.roof.angle}°</b> pitch</span>
-              <span><b>{roofHit.roof.areaM2} m²</b> main roof face</span>
-              <span><b>{roofHit.roof.maxPanels}</b> panels fit</span>
-            </div>
-            {r.roofLimited && <p className="est-note">Your roof has room for about {roofHit.roof.maxPanels} panels, so that is the most we have sized for.</p>}
-            {r.roofPanels > r.panelsWanted && (
-              <div className="est-chips" role="group" aria-label="System size">
-                <button type="button" className={controls.sizeMode === 'usage' ? 'on' : ''} aria-pressed={controls.sizeMode === 'usage'} onClick={() => controls.setSizeMode('usage')}>
-                  Match my usage
-                </button>
-                <button type="button" className={controls.sizeMode === 'roof' ? 'on' : ''} aria-pressed={controls.sizeMode === 'roof'} onClick={() => controls.setSizeMode('roof')}>
-                  Fill my roof ({r.roofPanels} panels)
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        <div className="est-col">
-          <div className="est-card est-head">
-            <div className="glow" />
-            <div className="z">
-              <span className="lab">Estimated saving each year</span>
-              <div className="big">
-                {gbpRound(r.savingLow)} – {gbpRound(r.savingHigh)}
-              </div>
-              <div className="sub">
-                {r.kwp.toFixed(2)} kWp system · {r.panels} panels{r.batteryKwh ? ` + ${r.batteryKwh} kWh battery` : ''}{r.packageName ? ` · ${r.packageName}` : ''}
-              </div>
-              {requested ? (
-                <div className="est-headdone" role="status">
-                  <b>✓ Survey request received</b>
-                  <span>We’ll be in touch with you soon!</span>
-                </div>
-              ) : (
-                <button type="button" className="btn btn-solar est-headcta" onClick={() => setBooking(true)}>
-                  Book my free survey
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="est-card est-stats">
-            <div className="tile">
-              <div className="k">Installed cost</div>
-              <div className="v">
-                {gbpRound(r.costLow, 100)} – {gbpRound(r.costHigh, 100)}
-              </div>
-              <small>indicative{home ? ', 0% VAT where it applies' : ', before VAT'}</small>
-            </div>
-            <div className="tile">
-              <div className="k">Pays for itself in</div>
-              <div className="v">
-                {yrs(r.paybackLow)} – {yrs(r.paybackHigh)} <small>years</small>
-              </div>
-            </div>
-            <div className="tile">
-              <div className="k">Makes a year</div>
-              <div className="v">
-                {num(r.generation)} <small>kWh</small>
-              </div>
-              <small>{num(r.selfUsed)} used at home · {num(r.exported)} exported</small>
-            </div>
-            <div className="tile">
-              <div className="k">After 25 years</div>
-              <div className="v">{gbpRound(r.net25, 100)}</div>
-              <small>saved, after paying for it</small>
-            </div>
-          </div>
-          <div className="est-card est-pad est-chartcard">
-            <h3>What it makes, month by month</h3>
-            <svg className="est-chart" viewBox="0 0 320 130" role="img" aria-label="Solar generation by month in kilowatt hours">
-              {[0, 0.5, 1].map((t) => (
-                <g key={t}>
-                  <line x1="28" x2="316" y1={100 - t * 84} y2={100 - t * 84} stroke="currentColor" opacity=".12" />
-                  <text x="24" y={103 - t * 84} textAnchor="end" fontSize="8" fill="currentColor" opacity=".6">
-                    {num(max * t)}
-                  </text>
-                </g>
-              ))}
-              {r.monthly.map((m, i) => {
-                const h = (m / max) * 84;
-                return (
-                  <g key={i}>
-                    <title>{`${MONTH_NAMES[i]}: ${num(m)} kWh`}</title>
-                    <rect x={32 + i * 24} y={100 - h} width="17" height={h} fill="var(--solar)" />
-                    <text x={40.5 + i * 24} y="114" textAnchor="middle" fontSize="9" fill="currentColor" opacity=".7">
-                      {MONTHS[i]}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-            <p className="est-note">{source === 'pvgis' ? `Satellite weather data${town ? ` for ${town}` : ''}, for your roof's direction and pitch.` : 'Typical South Wales sunshine for your roof.'} Summer makes several times more than winter.</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="est-resgrid two">
-        <div className="est-card est-pad">
-          <h3>Your bill, before and after</h3>
-          <div className="bar-row">
-            <div className="lb">
-              <span>Electricity bill now</span>
-              <span className="mono">{gbp(r.billNow)}/yr</span>
-            </div>
-            <div className="bar now">
-              <span style={{ width: '100%' }} />
-            </div>
-          </div>
-          <div className="bar-row">
-            <div className="lb">
-              <span>With solar{r.batteryKwh ? ' and battery' : ''}</span>
-              <span className="mono">{gbp(r.billAfter)}/yr</span>
-            </div>
-            <div className="bar after">
-              <span style={{ width: `${Math.max(4, (r.billAfter / Math.max(r.billNow, 1)) * 100)}%` }} />
-            </div>
-          </div>
-          <div className="est-split">
-            <svg viewBox="0 0 42 42" width="84" height="84" role="img" aria-label={`${Math.round(usedPct)} percent of the solar is used at home`}>
-              <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--paper-2)" strokeWidth="6" />
-              <circle cx="21" cy="21" r="15.9" fill="none" stroke="var(--solar)" strokeWidth="6" strokeDasharray={`${usedPct} ${100 - usedPct}`} transform="rotate(-90 21 21)" />
-            </svg>
-            <div>
-              <b>{Math.round(usedPct)}% used at home</b>
-              <span>{num(r.selfUsed)} kWh, worth {gbp(r.selfUsed * (settings.importPence / 100))} off your bill</span>
-              <b>{100 - Math.round(usedPct)}% exported</b>
-              <span>{num(r.exported)} kWh, earning {gbp(r.exported * (settings.exportPence / 100))}</span>
-            </div>
-          </div>
-          {withBattery && (
-            <div className="est-battery">
-              <b>With a {withBattery.batteryKwh} kWh battery</b>
-              <span>
-                you would use about {Math.round(withBattery.selfPct * 100)}% of your solar (instead of {Math.round(r.selfPct * 100)}%) and save about {gbp(withBattery.saving)} a year, for {gbpRound(withBattery.cost - r.cost, 100)} more.
-              </span>
-              <button type="button" className="est-link" onClick={() => controls.setBattery(true)}>
-                Add a battery to my estimate
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="est-card est-pad est-adjust">
-          <h3>Change something</h3>
-          <div className="est-adj__g">
-            <span className="est-adj__lab">Add to your system</span>
-            <div className="est-tog3" role="group" aria-label="Add to your system">
-              {([['Battery', controls.battery, controls.setBattery], ['Electric car', controls.ev, controls.setEv], ['Heat pump', controls.heatpump, controls.setHeatpump]] as const).map(([label, on, set]) => (
-                <button key={label} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => set(!on)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="est-adj__g">
-            <span className="est-adj__lab">Shade on the roof</span>
-            <div className="est-tog3 seg" role="group" aria-label="Shade">
-              {([['none', 'None'], ['some', 'Some'], ['lots', 'Lots']] as const).map(([sh, label]) => (
-                <button key={sh} type="button" className={controls.shade === sh ? 'on' : ''} aria-pressed={controls.shade === sh} onClick={() => controls.setShade(sh)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="est-adj__g">
-            <span className="est-adj__lab">{home ? 'Who is home in the day' : 'When you are open'}</span>
-            <div className="est-tog3 seg" role="group" aria-label={home ? 'Who is home in the day' : 'When you are open'}>
-              {(home ? ([['out', 'Out all day'], ['some', 'Some days'], ['home', 'Home all day']] as const) : (BUSINESS_HOURS.map((h) => [h.key, h.short]) as [Daytime, string][])).map(([d, label]) => (
-                <button key={d} type="button" className={controls.daytime === d ? 'on' : ''} aria-pressed={controls.daytime === d} onClick={() => controls.setDaytime(d)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="est-adj__g">
-            <span className="est-adj__lab">Electricity prices</span>
-            <div className="est-steppers">
-              <Stepper label="You pay" value={rates.imp} onChange={(n) => setRates({ ...rates, imp: n })} />
-              <Stepper label="You export at" value={rates.exp} onChange={(n) => setRates({ ...rates, exp: n })} />
-            </div>
-          </div>
-          {r.needsG99 && <p className="est-note">A system over 3.68 kW needs approval from your network operator (a G99 application). We handle that for you.</p>}
-          {note && <p className="est-note">{note}</p>}
-        </div>
-      </div>
-
-      <SurveyCard onBook={() => setBooking(true)} postcode={postcode} requested={requested} />
-      <SurveyModal open={booking} onClose={() => setBooking(false)} who={inputs.who} postcode={postcode} address={knownAddress} picks={['Solar panels', ...(inputs.battery ? ['Battery storage'] : []), ...(inputs.heatpump ? ['Heat pump'] : []), ...(inputs.ev ? ['EV charger'] : [])]} message={estimateMessage(r, inputs, roofHit?.address ?? '')} onSent={sent} />
-
-
-      <details className="assumptions">
-        <summary>What’s behind the numbers</summary>
-        <ul>
-          <li>Yield: {num(inputs.yieldKwhPerKwp)} kWh per kWp a year for your postcode, roof direction and pitch ({source === 'pvgis' ? 'EU PVGIS data' : 'typical South Wales figure'}), less shading of {inputs.shade === 'none' ? '0' : inputs.shade === 'some' ? '10' : '22'}%.</li>
-          <li>Electricity price {settings.importPence}p per kWh; export payment {settings.exportPence}p per kWh (Smart Export Guarantee rates vary from about 4p to 15p).</li>
-          <li>You use about {Math.round(r.selfPct * 100)}% of the solar yourself, based on who is home in the day (a bigger system exports more of what it makes){r.batteryKwh ? ', with the battery' : ''}{inputs.ev ? ', and an electric car' : ''}{inputs.heatpump ? ', and a heat pump' : ''}.</li>
-          <li>{r.packageName ? `Priced from our ${r.packageName} package for ${r.panels} panels${r.batteryKwh ? ', with its battery' : ''}.` : `${home ? 'Home' : 'Business'} price £${(home ? settings.homeFixed : settings.businessFixed).toLocaleString('en-GB')} fixed plus £${(home ? settings.homePerKwp : settings.businessPerKwp).toLocaleString('en-GB')} per kWp installed${r.batteryKwh ? `, plus £${(settings.batteryPerKwh * settings.batteryKwh).toLocaleString('en-GB')} for the battery` : ''}.`} Savings are shown ±12% and prices ±8%. The survey sets the real price.</li>
-          <li>25-year figure: panels lose {settings.degradationPct}% a year and electricity prices are assumed {settings.priceRisePct ? `to rise ${settings.priceRisePct}% a year` : 'not to rise (today’s prices, a cautious view)'}.</li>
-          <li>CO₂: about {r.co2Tonnes.toFixed(1)} tonnes a year, at {settings.co2PerKwh} kg per kWh.</li>
-        </ul>
-      </details>
-      <p className="disc est-disc">This is an estimate, not a quote. Your free survey checks your roof, shading, electrics and meter, and gives exact figures. Heliaxis is an MCS-certified installer in South Wales.</p>
-    </div>
-  );
-}
-
 /** The lookup as one big spark: its top arm lights first, then the right, the bottom and the left. */
 const FINDING = ['Finding your property', 'Reading your roof from above', 'Measuring each face and its shade', 'Laying out your panels'];
-function Finding({ address, done }: { address: string; done: boolean }) {
+const BUILDING = ['Sizing your system', 'Pricing three options', 'Working out your savings', 'Putting your results together'];
+function Finding({ address, done, lines = FINDING, pace = 2200 }: { address: string; done: boolean; lines?: string[]; pace?: number }) {
   // The arm that is lighting now. It moves on every couple of seconds while we wait, and runs to the end when the answer is in.
   const [now, setNow] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setNow((n) => (done ? Math.min(n + 1, FINDING.length) : Math.min(n + 1, FINDING.length - 1))), done ? 200 : 2200);
+    const t = setInterval(() => setNow((n) => (done ? Math.min(n + 1, lines.length) : Math.min(n + 1, lines.length - 1))), done ? 200 : pace);
     return () => clearInterval(t);
-  }, [done]);
+  }, [done, lines, pace]);
   return (
     <div className="est-finding" role="status" aria-live="polite">
       <svg className="est-bigspark" viewBox="0 0 24 24" aria-hidden="true">
@@ -800,63 +542,8 @@ function Finding({ address, done }: { address: string; done: boolean }) {
           </g>
         ))}
       </svg>
-      <h2 key={Math.min(now, FINDING.length - 1)}>{FINDING[Math.min(now, FINDING.length - 1)]}…</h2>
+      <h2 key={Math.min(now, lines.length - 1)}>{lines[Math.min(now, lines.length - 1)]}…</h2>
       <p>{address || 'This takes a few seconds.'}</p>
-    </div>
-  );
-}
-
-/** What goes into the CRM with the enquiry: the figures they saw, so the call starts from them. */
-function estimateMessage(r: ReturnType<typeof estimate>, inputs: Inputs, address: string) {
-  return buildEstimateMessage({
-    kwp: r.kwp,
-    panels: r.panels,
-    batteryKwh: r.batteryKwh,
-    generation: num(r.generation),
-    saving: gbp(r.saving),
-    cost: gbpRound(r.cost, 100),
-    payback: yrs(r.paybackYears),
-    uses: inputs.usage.kind === 'bill' ? `£${inputs.usage.value}/month` : `${num(inputs.usage.value)} kWh/year`,
-    shade: inputs.shade,
-    daytime: BUSINESS_HOURS.find((h) => h.key === inputs.daytime)?.label ?? inputs.daytime,
-    ev: !!inputs.ev,
-    heatpump: !!inputs.heatpump,
-    roof: address || 'answered by the visitor',
-    packageName: r.packageName ?? null,
-  });
-}
-
-/** The invitation under the estimate: one clear button that opens the survey form. */
-function SurveyCard({ onBook, postcode, requested }: { onBook: () => void; postcode: string; requested: boolean }) {
-  if (requested) {
-    return (
-      <div className="est-card est-pad est-lead est-lead--done" id="est-survey" role="status">
-        <div>
-          <h3>✓ Survey request received</h3>
-          <p className="est-sub">We’ll be in touch with you soon! We’ve emailed you a receipt. Anything to add? Just reply to it.</p>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="est-card est-pad est-lead" id="est-survey">
-      <div className="est-lead__copy">
-        <h3>Want exact figures? Book your free survey</h3>
-        <ul className="est-ticks">
-          <li>We look at your roof, shading and electrics</li>
-          <li>You get a fixed price, in writing</li>
-          <li>No obligation and no pushy sales</li>
-        </ul>
-      </div>
-      <div className="est-lead__act">
-        <button type="button" className="btn btn-solar est-lead__btn" onClick={onBook}>
-          Book my free survey
-        </button>
-        <Link className="est-link" href={`/book-a-survey?type=solar&postcode=${encodeURIComponent(postcode)}`}>
-          Or pick a survey time yourself
-        </Link>
-        <p className="est-fine">Takes about a minute. We use your details to reply to your enquiry. See our <Link href="/privacy-policy">privacy policy</Link>.</p>
-      </div>
     </div>
   );
 }

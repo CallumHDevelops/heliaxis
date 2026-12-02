@@ -52,6 +52,24 @@ export const GROUPS = ['Customers', 'Suppliers', 'Grid and DNO', 'Partners', 'Fi
 export type Group = (typeof GROUPS)[number];
 export const MARKETING_FOLDER = 'Marketing';
 
+/**
+ * Services whose emails are notices, not conversations (a deploy failed, a build finished, a pull request opened). They are filed out of
+ * the Inbox into Inbox › Software and services › {name} straight away, without waiting to be approved: nothing in them needs a reply.
+ */
+export const SERVICE_DOMAINS: Record<string, string> = {
+  'vercel.com': 'Vercel',
+  'github.com': 'GitHub',
+  'supabase.com': 'Supabase',
+  'supabase.io': 'Supabase',
+  'resend.com': 'Resend',
+};
+/** The name of a notification service for a company domain (its subdomains too: "notifications.vercel.com"), else null. */
+export function serviceFor(domain: string | null | undefined): string | null {
+  const d = String(domain ?? '').toLowerCase();
+  for (const [k, v] of Object.entries(SERVICE_DOMAINS)) if (d === k || d.endsWith(`.${k}`)) return v;
+  return null;
+}
+
 /** Outlook won't take some characters in a folder name, and a / here would make an extra level. */
 export function cleanFolderPart(s: string): string {
   return s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Other';

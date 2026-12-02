@@ -30,8 +30,7 @@ import {
   pickFont,
   pickSignature,
   threadState,
-  type ThreadState,
-} from './shared';
+  type ThreadState, serviceFor } from './shared';
 
 /**
  * My email, the job (every two minutes, /api/cron/mail). For each connected mailbox:
@@ -222,7 +221,15 @@ export class Context {
     const personal = isPersonalDomain(dom);
     if (!personal) {
       const d = this.rules.get(`domain:${dom}`);
-      if (d) return d;
+      if (d) {
+        // A notification service (Vercel, GitHub…) that was only suggested: it is filed out of the Inbox now.
+        const svc = serviceFor(dom);
+        if (svc && d.status === 'suggested' && d.action === 'file') {
+          await this.db.from('mail_rules').update({ status: 'on', named: true, label: svc, folder: this.folderFor(svc, 'Software and services') }).eq('id', d.id);
+          Object.assign(d, { status: 'on', named: true, label: svc, folder: this.folderFor(svc, 'Software and services') });
+        }
+        return d;
+      }
     }
     if (this.crmCache.has(a)) return this.crmCache.get(a) ?? null;
     const made = await this.makeRule(a, dom, personal, name);
@@ -256,6 +263,9 @@ export class Context {
     if (org) return this.insert({ kind: 'domain', match: dom, label: org.name, folder: this.folderFor(org.name, groupForOrgType(org.type)), status: 'on', source: 'crm', named: true, organisation_id: org.id });
     // The team.
     if (dom === this.ownDomain) return this.insert({ kind: 'domain', match: dom, label: 'Heliaxis team', folder: 'Inbox/Team', status: this.box.auto_approve ? 'on' : 'suggested', source: 'scan', named: true });
+    // A notification service (Vercel, GitHub, Supabase…): filed out of the Inbox into Software and services, on straight away.
+    const svc = serviceFor(dom);
+    if (svc) return this.insert({ kind: 'domain', match: dom, label: svc, folder: this.folderFor(svc, 'Software and services'), status: 'on', source: 'scan', named: true });
     // A company we don't know yet: suggested, to be named and approved.
     const label = guessLabel(dom);
     return this.insert({ kind: 'domain', match: dom, label, folder: this.folderFor(label), status: 'suggested', source: 'scan', named: false });

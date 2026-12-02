@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { crmSession, json } from '@/lib/crm/server';
 import { assistantConfigured, runAssistant } from '@/lib/assistant/run';
+import { validateImages } from '@/lib/assistant/images';
 import { currentThread as thread, visibleMessages as visible } from '@/lib/assistant/thread';
 
 export const dynamic = 'force-dynamic';
@@ -16,14 +17,16 @@ export async function GET() {
   return json({ configured: assistantConfigured(), messages: visible(t?.messages ?? []) });
 }
 
-/** { text } — one message to Metis. Returns its reply and what it did. */
+/** { text, images? } — one message to Metis, with pictures she can read (screenshots, notes, plans). Returns her reply and what she did. */
 export async function POST(req: Request) {
   const s = await crmSession();
   if (!s) return json({ error: 'unauthorized' }, 401);
   if (!assistantConfigured()) return json({ error: 'Add ANTHROPIC_API_KEY in Vercel to switch the assistant on.' }, 400);
   const b = await req.json().catch(() => ({}));
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, 8000) : '';
-  if (!text) return json({ error: 'Say something first.' }, 400);
+  const pics = validateImages(b.images);
+  if (!pics.ok) return json({ error: pics.error }, 400);
+  if (!text && !pics.images.length) return json({ error: 'Say something first.' }, 400);
 
   const db = createAdminClient();
   const { error: missing } = await db.from('assistant_threads').select('id').limit(1);
@@ -31,7 +34,7 @@ export async function POST(req: Request) {
   const t = await thread(s.user.id);
   let result;
   try {
-    result = await runAssistant(t?.messages ?? [], text, actor(s));
+    result = await runAssistant(t?.messages ?? [], text, actor(s), { images: pics.images });
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Metis didn’t answer';
     return json({ error: /overloaded|529/i.test(msg) ? 'Metis is busy right now — try again in a minute.' : msg }, 502);

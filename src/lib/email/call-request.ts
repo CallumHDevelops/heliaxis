@@ -201,3 +201,54 @@ function suggestedRaw(first: string, body: string, me: string, channel: 'email' 
   const hi = `Hi ${first || 'there'}`;
   return channel === 'whatsapp' ? `${hi}, ${body} ${me}`.replace(/\s+/g, ' ').trim() : `${hi},\n\n${body.charAt(0).toUpperCase()}${body.slice(1)}\n\nKind regards,\n${me}\nHeliaxis`;
 }
+
+/* ── A call to make, written in a note or call log ───────────────────────────── */
+
+export type FollowUp = {
+  /** The day to ring (UK date). */
+  ymd: string;
+  /** The time to suggest, "18:00": the one written, or a sensible one for the part of the day. */
+  time: string;
+  /** Said back: "this evening", "tomorrow at 10:00", "on Friday afternoon". */
+  label: string;
+  /** The sentence it came from. */
+  snippet: string;
+};
+
+const LOG_CALL = /\b(call|ring|phone|speak|chat|catch up)\b/i;
+const LOG_INTENT = /\b(would (like|love|prefer)|wants?|needs?|asked|asking|requested?|prefers?|to be called|call(ed)? (him|her|them|back|again)|ring(ing)? (him|her|them|back)|phone (him|her|them|back)|call(ing)? back|follow(ing)? up|(i'?ll|i will|to|must|need to|should) (call|ring|phone)|give (him|her|them) a (call|ring)|(a|another) call)\b/i;
+const PART_TIME: Record<string, string> = { morning: '09:30', lunchtime: '12:30', afternoon: '14:00', evening: '18:00' };
+
+/**
+ * What you wrote when you logged a call or a note says there is another call to make ("Peter would like a call this evening",
+ * "ring her back Friday at 5", "call him tomorrow morning"): the day and a time for it. Null when the note names no day or time of
+ * day, or only looks back ("called Peter"). It suggests; a person confirms.
+ */
+export function findLoggedFollowUp(note: string, now: Date): FollowUp | null {
+  const text = plainText(note).slice(0, 2000);
+  if (!text) return null;
+  const today = ukParts(now);
+  for (const s of text.split(/(?<=[.!?])\s+|\n/).map((x) => x.trim()).filter(Boolean)) {
+    if (!LOG_CALL.test(s) || !LOG_INTENT.test(s) || /\b(don'?t|do not|no need|not necessary|doesn'?t want)\b/i.test(s)) continue;
+    const named = dayWord(s, today);
+    const t = timeIn(s);
+    const bit = (['morning', 'afternoon', 'evening', 'lunchtime'] as const).find((b) => new RegExp(`\\b${b === 'lunchtime' ? 'lunch' : b}`, 'i').test(s)) ?? (/\btonight\b/i.test(s) ? 'evening' : null);
+    if (!named && !t && !bit) continue;
+    let ymd = named?.ymd ?? today.ymd;
+    let time = t ? `${String(t.h).padStart(2, '0')}:${String(t.m).padStart(2, '0')}` : bit ? PART_TIME[bit] : '10:00';
+    // Today, but that time has gone: later today if there is a sensible hour left, else tomorrow.
+    if (ymd === today.ymd && ukMoment(ymd, Number(time.slice(0, 2)), Number(time.slice(3))).getTime() <= now.getTime()) {
+      const later = new Date(now.getTime() + 30 * 60_000);
+      const lp = ukParts(later);
+      if (!t && !named?.named && lp.ymd === today.ymd && lp.hour < 21) time = `${String(lp.hour).padStart(2, '0')}:${String(Math.ceil(lp.minute / 15) * 15 % 60).padStart(2, '0')}`;
+      else if (!named?.named) {
+        ymd = addDay(today.ymd, 1);
+        time = t ? time : bit ? PART_TIME[bit] : '10:00';
+      }
+    }
+    const day = ymd === today.ymd ? 'today' : ymd === addDay(today.ymd, 1) ? 'tomorrow' : new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+    const label = partOfDay(s, now) ?? (t ? `${day === 'today' || day === 'tomorrow' ? day : `on ${day}`} at ${time}` : day === 'today' || day === 'tomorrow' ? day : `on ${day}`);
+    return { ymd, time, label, snippet: s.slice(0, 160) };
+  }
+  return null;
+}

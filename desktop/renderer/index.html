@@ -17,7 +17,8 @@
   </header>
 
   <div class="banner" id="banner" hidden></div>
-  <div class="banner info" id="update-banner" hidden><span id="update-text"></span> <button class="primary small" id="update-btn" type="button" hidden>Restart to update</button></div>
+  <div class="banner info" id="update-banner" hidden><span id="update-text"></span> <button class="info-btn" id="update-info" type="button" title="What’s in this update" aria-label="What’s in this update" aria-expanded="false" hidden>i</button> <button class="primary small" id="update-btn" type="button" hidden>Restart to update</button></div>
+  <div class="notes-pop" id="update-notes" role="region" aria-label="What’s in this update" hidden></div>
 
   <!-- Sign in -->
   <main id="view-login" class="view" hidden>
@@ -44,7 +45,10 @@
     <section class="chat">
       <div id="messages" class="messages" aria-live="polite"></div>
       <div id="working" class="working" hidden><span class="spark"></span><span id="working-text">Working…</span></div>
+      <div id="pics" class="pics" hidden></div>
       <form id="composer" class="composer">
+        <button class="ghost attach" id="attach" type="button" title="Attach a picture (or paste or drop one)" aria-label="Attach a picture">+</button>
+        <input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
         <textarea id="input" rows="1" placeholder="Ask Metis…  (Enter to send, Shift+Enter for a new line)" autofocus></textarea>
         <button class="primary" id="send" type="submit">Send</button>
       </form>

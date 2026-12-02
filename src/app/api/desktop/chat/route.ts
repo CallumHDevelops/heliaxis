@@ -1,4 +1,5 @@
 import { assistantConfigured, runAssistant } from '@/lib/assistant/run';
+import { validateImages } from '@/lib/assistant/images';
 import { createThread, currentThread, ownThread, saveThread, threadTitle, visibleMessages } from '@/lib/assistant/thread';
 import { actorOf, desktopSession } from '@/lib/desktop/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -32,7 +33,9 @@ export async function POST(req: Request) {
   if (!assistantConfigured()) return json({ error: 'The assistant is not switched on (ANTHROPIC_API_KEY is missing).' }, 400);
   const b = await req.json().catch(() => ({}));
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, 8000) : '';
-  if (!text) return json({ error: 'Say something first.' }, 400);
+  const pics = validateImages(b.images);
+  if (!pics.ok) return json({ error: pics.error }, 400);
+  if (!text && !pics.images.length) return json({ error: 'Say something first.' }, 400);
   const { error: missing } = await createAdminClient().from('assistant_threads').select('id').limit(1);
   if (missing) return json({ error: 'Run supabase/assistant.sql in Supabase first.' }, 400);
 
@@ -45,7 +48,7 @@ export async function POST(req: Request) {
     async start(ctrl) {
       const send = (event: string, data: unknown) => ctrl.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
       try {
-        const result = await runAssistant(t?.messages ?? [], text, me, { ref: 'desktop', onTool: (name) => send('tool', { name }) });
+        const result = await runAssistant(t?.messages ?? [], text, me, { ref: 'desktop', images: pics.images, onTool: (name) => send('tool', { name }) });
         const savedId = t?.id ?? (await createThread(me.id));
         await saveThread(me.id, savedId, result.messages);
         send('done', { reply: result.reply, actions: result.actions, threadId: savedId });

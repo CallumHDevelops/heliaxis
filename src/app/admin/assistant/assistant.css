@@ -200,3 +200,18 @@
 
 .as-head-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: flex-end; }
 .as-new[aria-pressed='true'] { background: var(--inverse); color: var(--inverse-text); }
+
+.as-more { align-self: center; border: 1px solid var(--border); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 0.35rem 0.9rem; font: inherit; font-size: 0.82rem; cursor: pointer; }
+.as-more:hover { color: var(--text); }
+
+/* Pictures: waiting to be sent (above the box) and in a sent message. */
+.as-attached { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-basis: 100%; }
+.as-attached__pic { position: relative; }
+.as-attached__pic img { height: 56px; width: auto; border-radius: 8px; border: 1px solid var(--border); display: block; }
+.as-attached__pic button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 999px; border: 0; background: var(--inverse); color: var(--inverse-text); font-size: 14px; line-height: 1; cursor: pointer; padding: 0; }
+.as-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.as-pics img { max-height: 160px; max-width: 100%; border-radius: 8px; display: block; }
+
+.as-compose { flex-wrap: wrap; }
+.as-compose textarea { flex: 1 1 8rem; }
+.as-attach { display: inline-flex; align-self: center; background: none; }

@@ -58,3 +58,16 @@ export async function place(id: string): Promise<Place | null> {
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return { lat: num(a.latitude), lng: num(a.longitude), address: tidyAddress([...parts, postcode].join(', ')), postcode };
 }
+
+/** Every address on a postcode with its point, from Ideal Postcodes: used to tell joined houses apart (and in the preview-only ?debug=where). */
+export async function postcodeAddresses(postcode: string): Promise<{ address: string; lat: number; lng: number }[]> {
+  const key = process.env.IDEAL_POSTCODES_API_KEY;
+  const pc = postcode.replace(/\s+/g, '').toUpperCase();
+  if (!key || !UK_POSTCODE.test(pc)) return [];
+  const r = await fetch(`${base}/postcodes/${encodeURIComponent(pc)}?api_key=${encodeURIComponent(key)}`, { headers: { Referer: referer() }, signal: AbortSignal.timeout(5000) }).catch(() => null);
+  if (!r || !r.ok) return [];
+  const d = (await r.json().catch(() => null)) as { result?: Record<string, unknown>[] } | null;
+  return (d?.result ?? [])
+    .map((a) => ({ address: [a.line_1, a.line_2].map((x) => String(x ?? '').trim()).filter(Boolean).join(', '), lat: Number(a.latitude), lng: Number(a.longitude) }))
+    .filter((a) => Number.isFinite(a.lat) && Number.isFinite(a.lng));
+}
