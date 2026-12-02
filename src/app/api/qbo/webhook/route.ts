@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server';
 import { getRealmId } from '@/lib/qbo/store';
-import { contentTypeOk, forRealm, logDelivery, parseCloudEvents, processPendingEvents, storeEvents, verifySignature } from '@/lib/qbo/webhooks';
+import { contentTypeOk, forRealm, logDelivery, logRejection, parseCloudEvents, processPendingEvents, storeEvents, verifySignature } from '@/lib/qbo/webhooks';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -14,14 +14,14 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   const secret = process.env.QBO_WEBHOOK_VERIFIER;
   if (!secret) {
-    await logDelivery('error', 'QBO_WEBHOOK_VERIFIER is not set: webhook refused', 503);
+    await logRejection('QBO_WEBHOOK_VERIFIER is not set: webhook refused', 503);
     return NextResponse.json({ error: 'Not configured' }, { status: 503 });
   }
   if (!contentTypeOk(req.headers.get('content-type'))) return NextResponse.json({ error: 'Unsupported content type' }, { status: 415 });
 
   const raw = await req.text();
   if (!verifySignature(raw, req.headers.get('intuit-signature'), secret)) {
-    await logDelivery('error', 'bad or missing intuit-signature', 401);
+    await logRejection('bad or missing intuit-signature', 401);
     return NextResponse.json({ error: 'Bad signature' }, { status: 401 });
   }
 
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   }
 
   const { keep, ignored } = forRealm(events, await getRealmId());
-  let stored = 0;
+  let stored: number[] = [];
   try {
     stored = await storeEvents(keep);
   } catch {
@@ -42,12 +42,13 @@ export async function POST(req: Request) {
     await logDelivery('error', 'could not store events', 500);
     return NextResponse.json({ error: 'Try again' }, { status: 500 });
   }
-  await logDelivery('ok', `received ${events.length}, new ${stored}, other company ${ignored}`, 200);
+  await logDelivery('ok', `received ${events.length}, new ${stored.length}, other company ${ignored}`, 200);
 
-  if (stored) {
+  if (stored.length) {
     after(async () => {
       try {
-        await processPendingEvents(50);
+        // Only the events just stored: older failed ones are retried by the daily cron, not spent by a burst of deliveries.
+        await processPendingEvents(50, undefined, stored);
       } catch {
         // Left in the queue: the daily cron retries it.
       }
