@@ -8,7 +8,7 @@ import { EnquiriesCrm } from './EnquiriesCrm';
 export const dynamic = 'force-dynamic';
 
 export default async function EnquiriesPage() {
-  const { profile } = await getSessionProfile();
+  const { user, profile } = await getSessionProfile();
   const { rows } = await listEnquiryRows();
 
   const leads = await enrichLeadsWithGeo(await crmLeads(rows));
@@ -20,6 +20,8 @@ export default async function EnquiriesPage() {
         canCrm={canAccess(profile, 'crm')}
         canImport={profile?.role === 'admin'}
         canDelete={profile?.role === 'admin'}
+        me={user?.id ?? ''}
+        canInbox={canAccess(profile, 'enquiries')}
       />
     </AdminShell>
   );

@@ -17,13 +17,15 @@ export function emailBodyFromWhatsApp(text: string): string {
 }
 
 /** Shown under every fallback email: who we are and that replying reaches us (it lands in the customer's CRM log). */
-export function emailFooter(mailbox: string): string {
+export function emailFooter(mailbox: string, whatsapp = true): string {
   return [
     '--',
     'Heliaxis | Solar, battery storage, heat pumps and EV charging | South Wales',
     `${mailbox || 'hello@heliaxis.co.uk'} | https://heliaxis.co.uk`,
     '',
-    'We tried to reach you on WhatsApp, so we are emailing instead. Just reply to this email and it comes straight to us.',
+    whatsapp
+      ? 'We tried to reach you on WhatsApp, so we are emailing instead. Just reply to this email and it comes straight to us.'
+      : 'Just reply to this email and it comes straight to us.',
   ].join('\n');
 }
 

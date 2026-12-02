@@ -10,6 +10,7 @@ import type { CrmLead } from '@/lib/enquiries';
 import { ENQUIRY_STATUS_LABEL, INTEREST_KEYS, shownLeads, statusFromParam } from '@/lib/enquiries';
 import { inSource, SOURCE_GROUPS, sourceCounts, sourceFromParam, type SourceGroup } from '@/lib/lead-source';
 import { osmEmbedUrl } from '@/lib/geocode-postcode';
+import { LeadMessages } from './LeadMessages';
 import { DeleteCustomers, type DeleteDone } from './DeleteCustomers';
 import { MergeSheet, mergedWords } from '../crm/MergeSheet';
 import './enquiries.css';
@@ -88,6 +89,8 @@ export function EnquiriesCrm({
   canCrm = false,
   canImport = false,
   canDelete = false,
+  me = '',
+  canInbox = true,
 }: {
   initialLeads: CrmLead[];
   canCrm?: boolean;
@@ -95,6 +98,10 @@ export function EnquiriesCrm({
   canImport?: boolean;
   /** Admins: Select mode and Delete customer (everything about them goes; see DeleteCustomers). */
   canDelete?: boolean;
+  /** The signed-in user's id (keeps each person's unsent drafts apart in the chat box). */
+  me?: string;
+  /** Enquiries access: the chat's Smart replies switch and templates link. */
+  canInbox?: boolean;
 }) {
   const router = useRouter();
   const [opening, setOpening] = useState(false);
@@ -272,6 +279,9 @@ export function EnquiriesCrm({
           </Link>
           <Link className="enq-refresh" href="/admin/enquiries/smart-replies">
             Smart replies
+          </Link>
+          <Link className="enq-refresh" href="/admin/enquiries/automated-messages">
+            Automated messages
           </Link>
           {canImport && (
             <Link className="enq-refresh" href="/admin/enquiries/import">
@@ -542,6 +552,7 @@ export function EnquiriesCrm({
                 </div>
               );
             })()}
+            <LeadMessages key={active.id} lead={{ id: active.id, name: active.name, phone: active.phone || '', email: active.email || '' }} me={me} canInbox={canInbox} canCrm={canCrm} />
             <div className="enq-actions">
               {canCrm && (
                 <button type="button" className="enq-btn solar" disabled={opening} onClick={() => openInCrm(active)}>
