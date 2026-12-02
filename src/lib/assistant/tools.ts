@@ -23,7 +23,7 @@ import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
 import { SCHEDULE_NAMES, SCHEDULE_TOOLS, runScheduleTool } from './schedule-tools';
 import { PREDICT_NAMES, PREDICT_TOOLS, runPredictTool } from './predict-tools';
 import { CRM_EDIT_NAMES, CRM_EDIT_TOOLS, runCrmEditTool } from './crm-edit-tools';
-import { FINANCE_NAMES, FINANCE_TOOLS, runFinanceTool } from './finance-tools';
+import { FINANCE_NAMES, FINANCE_TOOLS, runFinanceTool, unsentDraftsFor } from './finance-tools';
 import { adPerformanceAnswer, aiSpendAnswer, leadSourcesAnswer } from './insights';
 
 /**
@@ -258,7 +258,7 @@ export async function runTool(name: string, input: Input, me: Actor, actions: As
         db.from('whatsapp_messages').select('direction, body, created_at').eq('enquiry_id', p.enquiry_id).order('created_at', { ascending: false }).limit(10),
         db.from('crm_emails').select('direction, subject, body, at').eq('enquiry_id', p.enquiry_id).order('at', { ascending: false }).limit(4),
         db.from('tasks').select('title, assignee_name, due_date, status').eq('crm_project_id', id).neq('status', 'done'),
-        db.from('assistant_drafts').select('kind, subject, body').eq('project_id', id).eq('status', 'draft'),
+        db.from('assistant_drafts').select('*').eq('project_id', id).eq('status', 'draft'),
       ]);
       // Where they came from in words, with a Meta ad's name now ("source" is the name it had then).
       const shown = c.data ? await sourceNowOf({ id: p.enquiry_id, source: c.data.source }) : null;
@@ -279,7 +279,7 @@ export async function runTool(name: string, input: Input, me: Actor, actions: As
         whatsapp: (wa.data ?? []).map((m) => ({ ...m, body: shownBody(m.body)?.slice(0, 400) })),
         emails: (emails.data ?? []).map((m) => ({ ...m, body: m.body?.slice(0, 600) })),
         open_tasks: tasks.data ?? [],
-        unsent_drafts: drafts.data ?? [],
+        unsent_drafts: await unsentDraftsFor((drafts.data ?? []) as Record<string, unknown>[], me.id),
       });
     }
 
