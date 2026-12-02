@@ -287,6 +287,7 @@ export const SETTING_LABEL: Record<SettingKey, string> = {
   recurring: 'Recurring costs',
   vat_payments: 'VAT payments (estimates)',
   cis_payment_day: 'CIS payment day',
+  weekly_report_email: 'Weekly report email',
 };
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
