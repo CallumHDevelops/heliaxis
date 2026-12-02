@@ -350,6 +350,10 @@ export type ApplyDeps = {
   load: (qboInvoiceIds: string[] | null, qboPaymentIds: string[]) => Promise<Omit<ApplyInput, 'now'>>;
   write: (plan: Plan) => Promise<WriteResult>;
   afterDepositPaid: (d: DepositPaid) => Promise<void>;
+  /** An invoice just became paid: its receipt is made and published to the customer's portal (src/lib/invoices/receipt.ts). */
+  afterInvoicePaid?: (invoiceId: string) => Promise<unknown>;
+  /** An invoice is no longer paid (a payment deleted or moved): its receipt leaves the customer's portal. */
+  afterInvoiceUnpaid?: (invoiceId: string) => Promise<unknown>;
   log: (summary: ApplySummary) => Promise<void>;
   now: () => Date;
 };
@@ -376,6 +380,8 @@ export async function applyQboToInvoices(docs?: DocRow[], deps: ApplyDeps = dbDe
   for (const d of written.depositsMarked) await deps.afterDepositPaid(d).catch(() => null);
   const done = new Set(written.invoicesUpdated);
   const updated = plan.invoiceUpdates.filter((u) => done.has(u.id));
+  for (const u of updated) if (u.status === 'paid' && u.was.status !== 'paid') await deps.afterInvoicePaid?.(u.id).catch(() => null);
+  for (const u of updated) if (u.was.status === 'paid' && u.status !== 'paid') await deps.afterInvoiceUnpaid?.(u.id).catch(() => null);
   const summary: ApplySummary = {
     invoicesChecked: loaded.invoices.length,
     invoicesUpdated: updated.length,
@@ -540,6 +546,9 @@ const dbDeps: ApplyDeps = {
     const text = `invoices ${s.invoicesUpdated}, paid ${s.nowPaid}, part ${s.nowPartPaid}, payments +${s.paymentsInserted} linked ${s.paymentsLinked} changed ${s.paymentsUpdated}, deposits ${s.depositsMarked}, to review ${s.review.length}, writes failed ${s.writesFailed}`;
     await logSync({ direction: 'pull', entity: 'payments-apply', callClass: 'Auth', status: s.review.length || s.writesFailed ? 'error' : 'ok', error: text });
   },
+
+  afterInvoicePaid: (id) => import('@/lib/invoices/receipt').then((m) => m.receiptAfterPaid(id)),
+  afterInvoiceUnpaid: (id) => import('@/lib/invoices/receipt').then((m) => m.withdrawReceipt(id)),
 
   now: () => new Date(),
 };

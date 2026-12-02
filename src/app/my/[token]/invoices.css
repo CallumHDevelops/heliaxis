@@ -1,0 +1,131 @@
+/* The Invoices section of the customer portal (InvoicesSection.tsx). Uses the portal's own colour tokens (portal.css). */
+.pt-invoices {
+  gap: 14px;
+}
+.pt-inv-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.pt-inv-summary div {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.pt-inv-summary small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.pt-inv-summary b {
+  font-size: 1.1rem;
+}
+.pt-inv-summary b.due,
+.pt-inv-facts dd.due {
+  color: var(--accent-text);
+}
+.pt-inv-summary b.ok,
+.pt-inv-facts dd.ok {
+  color: var(--ok);
+}
+.pt-inv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pt-inv {
+  padding: 12px 0;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pt-inv:first-child {
+  border-top: 0;
+}
+.pt-inv-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pt-inv-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.pt-inv-badge.paid {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.pt-inv-badge.overdue {
+  background: transparent;
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+.pt-inv-badge.credit {
+  background: var(--bg);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.pt-inv-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+.pt-inv-facts div {
+  min-width: 0;
+}
+.pt-inv-facts dt {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.pt-inv-facts dd {
+  margin: 0;
+  font-weight: 700;
+}
+.pt-inv-docs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pt-inv-doc {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.pt-inv-doc > span:first-child {
+  font-size: 0.9rem;
+}
+.pt-inv-note {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.pt-inv-history summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.pt-inv-history ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.pt-inv-history li {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-soft);
+}
+.pt-inv-history small {
+  color: var(--muted);
+}
