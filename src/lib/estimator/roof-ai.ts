@@ -10,9 +10,9 @@ import type { RoofPicture, RoofReview } from './layers';
  * The AI check of a roof: Claude looks at the house's patch of the aerial picture (from Google's Solar API, the same picture the
  * analysis reads skylights from) with what the height map found, confirms or corrects each object, adds what was missed, and
  * reads the roof's material and colour. The analysis folds the answer in before the panels are laid (layers.ts applyReview):
- * anything measured standing up is kept whatever the picture seems to show. Off unless ROOF_AI=on (and ANTHROPIC_API_KEY is set), so it is switched on only once tested.
+ * anything measured standing up is kept whatever the picture seems to show. On by default; off without ANTHROPIC_API_KEY, or with ROOF_AI=off.
  */
-export const roofAiOn = () => assistantConfigured() && process.env.ROOF_AI === 'on';
+export const roofAiOn = () => assistantConfigured() && process.env.ROOF_AI !== 'off';
 const MODEL = process.env.ROOF_AI_MODEL || ASSISTANT_MODEL;
 
 const KINDS = ['chimney', 'vent', 'dormer', 'skylight', 'panels', 'aerial', 'tree'] as const;
