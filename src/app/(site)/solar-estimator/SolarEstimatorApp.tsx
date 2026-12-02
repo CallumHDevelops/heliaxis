@@ -61,8 +61,6 @@ const Compass = ({ deg }: { deg: number }) => (
 );
 
 export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker = false }: { settings: EstimatorSettings; roofLookup?: boolean; addressPicker?: boolean }) {
-  // With ?debug on the page address: the roof lookup's raw answer, to copy and send (never shown otherwise).
-  const [debugText, setDebugText] = useState('');
   const [step, setStep] = useState(0);
   const [done, setDone] = useState(false);
   // Between the last question and the results: a short "building your estimate" moment.
@@ -218,10 +216,8 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
     try {
       // A short minimum, so a quick answer is a smooth change of screen and not a flash.
       const wait = new Promise((r) => setTimeout(r, 1600));
-      const debugOn = new URLSearchParams(window.location.search).has('debug');
-      const res = await fetch((picker ? `/api/solar/roof?id=${encodeURIComponent(pickedId)}` : `/api/solar/roof?pc=${encodeURIComponent(postcode.trim())}&line=${encodeURIComponent(house.trim())}`) + (debugOn ? '&debug=1' : ''));
+      const res = await fetch((picker ? `/api/solar/roof?id=${encodeURIComponent(pickedId)}` : `/api/solar/roof?pc=${encodeURIComponent(postcode.trim())}&line=${encodeURIComponent(house.trim())}`));
       const d = await res.json();
-      if (debugOn) setDebugText(JSON.stringify(d));
       await wait;
       const full = String(d?.address ?? '').match(/[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}/i);
       if (full) setPostcode(full[0].toUpperCase());
@@ -230,8 +226,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
         setRoofHit({ address: d.address, roof: d.roof, kwhPerKwp: d.kwhPerKwp, monthly: d.monthly, imageryDate: d.imageryDate, map: d.map ?? null });
         setRoofChoice('ask');
       } else if (d?.reason && d.reason !== 'not_configured') {
-        const dbg = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
-        setLookNote(`We could not match your roof from satellite pictures, so a few quick questions instead.${dbg ? ` [${d.reason}: ${d.detail ?? 'no detail'}]` : ''}`);
+        setLookNote('We could not match your roof from satellite pictures, so a few quick questions instead.');
       }
     } catch {
       // The estimator carries on with the questions.
@@ -495,7 +490,6 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
 
   return (
     <>
-      {debugText && <textarea readOnly value={debugText} onFocus={(e) => e.currentTarget.select()} aria-label="Roof lookup debug" style={{ position: 'fixed', left: 8, right: 8, bottom: 8, height: 90, zIndex: 9999, fontSize: 11 }} />}
       {view === 'start' && (
         <section className="est-hero est-hero--split">
           <div className="glow" />

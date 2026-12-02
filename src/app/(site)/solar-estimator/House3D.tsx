@@ -415,16 +415,56 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: o.kind === 'skylight' ? 0x6f8798 : 0x1b2230, roughness: 0.2, metalness: 0.3, side: THREE.DoubleSide })));
           topH = base + 0.1;
         } else {
-          const tall = Math.max(0.3, o.heightM);
+          const dormer = o.kind === 'dormer';
           const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
+          // A dormer's flat top clears the slope behind it (it meets the roof at the back); a chimney stands its measured height.
+          const top = dormer ? Math.max(base + o.heightM, Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.max(0.3, o.heightM);
+          const tall = top - base;
           const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, q.y)));
-          const geo = new THREE.ExtrudeGeometry(shape, { depth: base + tall - low, bevelEnabled: false });
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false });
           geo.rotateX(-Math.PI / 2);
           const colour = o.kind === 'chimney' ? 0x8a5a44 : o.kind === 'dormer' ? 0xf6f3ec : 0x3b3b3b;
           const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
           mesh.position.y = low;
           mesh.castShadow = mesh.receiveShadow = true;
           scene.add(mesh);
+          if (dormer) {
+            // A dark flat roof, a little over the walls, and a window in its front (the side facing down the slope).
+            const lip = ring.map((q) => new THREE.Vector2(q.x + Math.sign(q.x - c.x) * 0.08, q.y + Math.sign(q.y - c.y) * 0.08));
+            const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(lip), { depth: 0.12, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x3a3c3e, roughness: 0.8 }));
+            cap.geometry.rotateX(-Math.PI / 2);
+            cap.position.y = top;
+            cap.castShadow = true;
+            scene.add(cap);
+            let front: { a: V2; b: V2; h: number } | null = null;
+            for (let k = 0; k < ring.length; k++) {
+              const a = ring[k];
+              const b = ring[(k + 1) % ring.length];
+              const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+              const h = house.heightAt(mid);
+              if (Math.hypot(b.x - a.x, b.y - a.y) > 1 && (!front || h < front.h)) front = { a, b, h };
+            }
+            if (front) {
+              const len = Math.hypot(front.b.x - front.a.x, front.b.y - front.a.y);
+              const face = top - front.h;
+              const w = Math.min(1.4, len - 0.6);
+              const hgt = Math.min(1.1, face - 0.35);
+              if (w > 0.4 && hgt > 0.3) {
+                const mid = { x: (front.a.x + front.b.x) / 2, y: (front.a.y + front.b.y) / 2 };
+                // Outward: away from the dormer's middle.
+                let out = { x: (front.b.y - front.a.y) / len, y: -(front.b.x - front.a.x) / len };
+                if (out.x * (mid.x - c.x) + out.y * (mid.y - c.y) < 0) out = { x: -out.x, y: -out.y };
+                const turn = Math.atan2(out.x, -out.y);
+                const cy = front.h + 0.2 + hgt / 2;
+                for (const [m, sx, sy, sz, by] of [[0xffffff, w + 0.1, hgt + 0.1, 0.05, 0.0], [0x33414c, w - 0.06, hgt - 0.06, 0.06, 0.0]] as const) {
+                  const win = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshStandardMaterial({ color: m, roughness: m === 0xffffff ? 0.5 : 0.15, metalness: m === 0xffffff ? 0 : 0.3 }));
+                  win.position.copy(V(mid.x + out.x * (0.01 + by), mid.y + out.y * (0.01 + by), cy));
+                  win.rotation.y = turn;
+                  scene.add(win);
+                }
+              }
+            }
+          }
           if (o.kind === 'chimney') {
             // A cap on the stack.
             const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x + (q.x - c.x) * 0.15, q.y + (q.y - c.y) * 0.15))), { depth: 0.08, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x6b6762, roughness: 0.9 }));

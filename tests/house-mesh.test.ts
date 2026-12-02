@@ -76,3 +76,17 @@ describe('tidying a traced footprint', () => {
     expect(out.filter((p) => Math.abs(p.x - 6) < 1e-9).length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('a gap cut in a slope (where a dormer was)', () => {
+  it('is filled by the slope it sits in, not by the plane over the ridge carried on upwards', () => {
+    const t = Math.tan((35 * Math.PI) / 180);
+    const ridge = 5 + 3.5 * t;
+    const outline = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: 3.5 }, { x: -5, y: 3.5 }];
+    // The south slope with a 3 m wide notch from 0.6 m above its eaves up to the ridge strip.
+    const south = { outer: [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: -0.3 }, { x: 1.6, y: -0.3 }, { x: 1.6, y: -2.9 }, { x: -1.6, y: -2.9 }, { x: -1.6, y: -0.3 }, { x: -5, y: -0.3 }], plane: { a: 0, b: t, c: ridge } };
+    const north = { outer: [{ x: -5, y: 0.3 }, { x: 5, y: 0.3 }, { x: 5, y: 3.5 }, { x: -5, y: 3.5 }], plane: { a: 0, b: -t, c: ridge } };
+    const h = buildHouse(outline, [south, north]);
+    for (const y of [-2.5, -1.5, -1, -0.5]) expect(h.heightAt({ x: 0, y })).toBeCloseTo(ridge + y * t, 5);
+    expect(h.steps.length).toBe(0);
+  });
+});

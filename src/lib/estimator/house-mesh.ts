@@ -188,6 +188,13 @@ function buildFrame(outline: V2[], planes: RoofIn[], opts: { cell?: number; reac
       // The nearest outline owns the point; where two overlap, the lower plane (the one on top of the other is a separate roof).
       if (d[i] < d[own] - 0.05 || (Math.abs(d[i] - d[own]) <= 0.05 && zOf(P[i].plane, c.x, c.y) < zOf(P[own].plane, c.x, c.y))) own = i;
     }
+    // A point outside every outline (a gap left where something on the roof was cut out, or the strip along a ridge): of the planes
+    // nearly as near, the lowest. A plane carried on past its ridge only ever rises, so the lower one is the roof there.
+    if (d[own] > 0.05) {
+      for (let i = 0; i < P.length; i++) {
+        if (i !== own && d[i] <= Math.min(reach, d[own] + 0.8) && zOf(P[i].plane, c.x, c.y) < zOf(P[own].plane, c.x, c.y)) own = i;
+      }
+    }
     const h0 = zOf(P[own].plane, c.x, c.y);
     const out = [own];
     for (let i = 0; i < P.length; i++) {
