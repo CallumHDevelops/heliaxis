@@ -9,7 +9,7 @@ import { DEFAULT_FILTERS } from './filters';
 import { gbp2, longDay } from './format';
 import { loadFinanceModel } from './read-model';
 import { refreshAll } from './refresh';
-import { loadSettings } from './settings';
+import { DEFAULT_SETTINGS } from './settings';
 import { buildWeeklyReport, isReportHour, reportDay, type MismatchInvoice, type WeeklyReport } from './weekly-report';
 
 /**
@@ -112,14 +112,25 @@ export function weeklyEmailHtml(r: WeeklyReport): string {
   ].join('');
 }
 
+/**
+ * Whether the admin email switch is on. Fails closed: the switch is read on its own (not through loadSettings, which falls
+ * back to the defaults on any error), and if that read fails the email is not sent. No row at all means the default.
+ */
+export async function weeklyEmailSwitch(): Promise<{ on: boolean; error: string | null }> {
+  const { data, error } = await db().from('fin_settings').select('value').eq('key', 'weekly_report_email').maybeSingle();
+  if (error) return { on: false, error: 'The email switch could not be read, so the weekly email was not sent.' };
+  if (!data) return { on: DEFAULT_SETTINGS.weekly_report_email, error: null };
+  return { on: (data as { value: unknown }).value === true, error: null };
+}
+
 /** Notify (and, when the switch is on, email) every finance user. Returns how many emails went. */
-async function deliver(r: WeeklyReport): Promise<{ notified: number; emailed: number }> {
+async function deliver(r: WeeklyReport): Promise<{ notified: number; emailed: number; emailError: string | null }> {
   const people = await financeRecipients();
   const href = '/admin/finance/weekly';
   for (const p of people) await notify({ userId: p.id, kind: 'weekly_report', title: 'Weekly payments report', body: r.summary, href, tag: `weekly-report-${r.week_start}` }).catch(() => null);
-  const settings = await loadSettings();
+  const sw = await weeklyEmailSwitch();
   let emailed = 0;
-  if (settings.weekly_report_email) {
+  if (sw.on) {
     const url = `${siteBaseUrl()}${href}`;
     const subject = `Weekly payments report, week of ${longDay(r.week_start)}`;
     const html = emailShell(subject, weeklyEmailHtml(r), { href: url, label: 'Open the report' }, 'Finance', 'Sent to Heliaxis finance staff only. An admin can turn this email off on the report page.');
@@ -129,7 +140,7 @@ async function deliver(r: WeeklyReport): Promise<{ notified: number; emailed: nu
       if (sent.ok) emailed += 1;
     }
   }
-  return { notified: people.length, emailed };
+  return { notified: people.length, emailed, emailError: sw.error };
 }
 
 export type ScheduledOutcome = { ran: false; reason: 'not_report_hour' | 'already_ran' | 'not_set_up' } | { ran: true; week_start: string; notified: number; emailed: number };
@@ -145,10 +156,10 @@ export async function runScheduledWeeklyReport(now = Date.now()): Promise<Schedu
   if (claim.error || !(claim.data ?? []).length) return { ran: false, reason: 'already_ran' };
   try {
     const { report } = await runWeeklyReport({ actor: null, now });
-    const d = await deliver(report);
+    const { notified, emailed, emailError } = await deliver(report);
     const stamp = new Date().toISOString();
-    await db().from('weekly_reports').update({ notified_at: stamp, ...(d.emailed ? { emailed_at: stamp, email_count: d.emailed } : {}) }).eq('week_start', week_start);
-    return { ran: true, week_start, ...d };
+    await db().from('weekly_reports').update({ notified_at: stamp, ...(emailed ? { emailed_at: stamp, email_count: emailed } : {}), ...(emailError ? { last_error: emailError } : {}) }).eq('week_start', week_start);
+    return { ran: true, week_start, notified, emailed };
   } catch (e) {
     // Give the week back, so a retry inside the hour can run it.
     await db().from('weekly_reports').update({ scheduled_at: null, last_error: e instanceof Error ? e.message.slice(0, 300) : 'failed' }).eq('week_start', week_start);

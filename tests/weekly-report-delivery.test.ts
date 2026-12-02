@@ -20,6 +20,7 @@ function builder(table: string) {
     then: (res: (v: unknown) => unknown) => res(run()),
   };
   function run() {
+    if (table === 'fin_settings' && failSettings.on) return { data: null, error: { message: 'connection reset' } };
     if (st.op === 'upsert') {
       const existing = rows().find((r) => r.week_start === st.values!.week_start);
       if (existing) {
@@ -41,7 +42,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: (t: s
 const notify = vi.fn(async () => undefined);
 const sendEmail = vi.fn(async () => ({ ok: true as const, id: 'e' }));
 const refreshAll = vi.fn(async () => ({}));
-const settings = { weekly_report_email: true };
+const failSettings = { on: false };
 vi.mock('@/lib/notify', () => ({ notify: (...a: unknown[]) => (notify as (...x: unknown[]) => Promise<undefined>)(...a) }));
 vi.mock('@/lib/subcontractors/server', () => ({
   sendEmail: (...a: unknown[]) => (sendEmail as (...x: unknown[]) => Promise<unknown>)(...a),
@@ -51,7 +52,6 @@ vi.mock('@/lib/subcontractors/server', () => ({
 }));
 vi.mock('@/lib/qbo/store', () => ({ logSync: async () => undefined }));
 vi.mock('@/lib/finance/refresh', () => ({ refreshAll: (...a: unknown[]) => (refreshAll as (...x: unknown[]) => Promise<unknown>)(...a) }));
-vi.mock('@/lib/finance/settings', async (orig) => ({ ...(await orig<object>()), loadSettings: async () => settings }));
 vi.mock('@/lib/finance/read-model', async () => {
   const { fixtureModel } = await import('./fixtures/finance-model');
   return { loadFinanceModel: async () => fixtureModel() };
@@ -72,7 +72,7 @@ beforeEach(() => {
   notify.mockClear();
   sendEmail.mockClear();
   refreshAll.mockClear();
-  settings.weekly_report_email = true;
+  failSettings.on = false;
 });
 
 describe('the Monday 07:00 run', () => {
@@ -105,10 +105,24 @@ describe('the Monday 07:00 run', () => {
   });
 
   it('the admin switch turns the email off; the notification still goes', async () => {
-    settings.weekly_report_email = false;
+    tables.fin_settings = [{ key: 'weekly_report_email', value: false }];
     const r = await runScheduledWeeklyReport(MON_0700_GMT);
     expect(r).toMatchObject({ ran: true, emailed: 0, notified: 2 });
     expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('the email switch fails closed: if it cannot be read, no email goes and the error is recorded', async () => {
+    failSettings.on = true;
+    const r = await runScheduledWeeklyReport(MON_0700_GMT);
+    expect(r).toMatchObject({ ran: true, emailed: 0, notified: 2 });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(tables.weekly_reports[0].last_error).toMatch(/email switch could not be read/);
+    expect(tables.weekly_reports[0].emailed_at).toBeFalsy();
+  });
+
+  it('with no saved setting the default (on) applies', async () => {
+    tables.fin_settings = [];
+    expect((await runScheduledWeeklyReport(MON_0700_GMT)).emailed).toBe(2);
   });
 
   it('a failed QuickBooks refresh still builds, marked out of date', async () => {
