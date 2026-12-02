@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
@@ -81,6 +82,20 @@ def post(url, rows):
         return int(r.read() or 0)
 
 
+def send(url, rows, skipped):
+    """Post a batch; if the database refuses it (one outline it cannot make a polygon of), halve it until the bad one is found and left out."""
+    try:
+        return post(url, rows)
+    except urllib.error.HTTPError as e:
+        if e.code < 500:
+            raise
+        if len(rows) == 1:
+            skipped.append(rows[0]['id'])
+            return 0
+        mid = len(rows) // 2
+        return send(url, rows[:mid], skipped) + send(url, rows[mid:], skipped)
+
+
 def main():
     url = os.environ.get('SUPABASE_URL', '').rstrip('/')
     files = sys.argv[1:]
@@ -88,13 +103,12 @@ def main():
         sys.exit(__doc__)
     for path in files:
         council = re.sub(r'[_-]+', ' ', os.path.splitext(os.path.basename(path))[0]).strip()
-        rows, sent, stored = [], 0, 0
+        rows, sent, stored, skipped = [], 0, 0, []
 
         def flush():
             nonlocal rows, sent, stored
             if not rows:
                 return
-            ids = [r[0] for r in rows]
             flat_e = [p[0] for r in rows for p in r[1]]
             flat_n = [p[1] for r in rows for p in r[1]]
             lng, lat = convert_lonlat(flat_e, flat_n)
@@ -103,7 +117,7 @@ def main():
                 pts = [(lat[k + i], lng[k + i]) for i in range(len(ring))]
                 k += len(ring)
                 batch.append({'id': ident, 'c': council, 'p': encode(pts)})
-            stored += post(url, batch)
+            stored += send(url, batch, skipped)
             sent += len(batch)
             print(f'  {council}: {sent} sent, {stored} stored', flush=True)
             rows = []
@@ -114,6 +128,8 @@ def main():
             if len(rows) >= BATCH:
                 flush()
         flush()
+        if skipped:
+            print(f'  {council}: left out {len(skipped)} outline(s) the database could not read: {skipped[:10]}')
     print('Done.')
 
 
