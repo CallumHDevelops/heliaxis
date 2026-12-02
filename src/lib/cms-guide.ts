@@ -32,6 +32,23 @@ const CMS: GuideLink = { label: 'Open Manage CMS', href: '/admin/cms' };
 
 export const GUIDE_CHECKED = 'November 2026';
 
+/** A course is a set of lessons with a name, a place to keep progress, and the words printed on its handout and completion sheet. */
+export type Course = {
+  id: string;
+  /** Short title: "CMS guide". */
+  title: string;
+  /** Shown under the title. */
+  intro: string;
+  /** localStorage key for this course's progress. */
+  storageKey: string;
+  /** Where the interactive version lives, for the handout. */
+  where: string;
+  checked: string;
+  lessons: Lesson[];
+  /** After the last lesson: what to do next. */
+  finishNote: string;
+};
+
 export const LESSONS: Lesson[] = [
   {
     id: 'rules',
@@ -506,17 +523,17 @@ export const emptyProgress = (): Progress => ({ steps: {}, quiz: {}, name: '', l
 export const itemKey = (lessonId: string, i: number) => `${lessonId}:${i}`;
 
 /** Progress as stored, tolerating anything (blank, old, damaged or tampered with). */
-export function parseProgress(raw: string): Progress {
+export function parseProgress(raw: string, lessons: Lesson[] = LESSONS): Progress {
   const p = emptyProgress();
   try {
     const v = JSON.parse(raw || '{}') as Partial<Progress>;
     // Only keys that name a real step or question are kept, so a changed guide never counts ticks that no longer exist.
-    const stepKeys = new Set(LESSONS.flatMap((l) => l.steps.map((_, i) => itemKey(l.id, i))));
-    const quizKeys = new Set(LESSONS.flatMap((l) => l.quiz.map((_, i) => itemKey(l.id, i))));
+    const stepKeys = new Set(lessons.flatMap((l) => l.steps.map((_, i) => itemKey(l.id, i))));
+    const quizKeys = new Set(lessons.flatMap((l) => l.quiz.map((_, i) => itemKey(l.id, i))));
     for (const k of Object.keys(v.steps ?? {})) if (v.steps?.[k] === true && stepKeys.has(k)) p.steps[k] = true;
     for (const k of Object.keys(v.quiz ?? {})) if (v.quiz?.[k] === true && quizKeys.has(k)) p.quiz[k] = true;
     p.name = String(v.name ?? '').slice(0, 80);
-    p.last = LESSONS.some((l) => l.id === v.last) ? String(v.last) : '';
+    p.last = lessons.some((l) => l.id === v.last) ? String(v.last) : '';
     p.finishedAt = /^\d{4}-\d{2}-\d{2}$/.test(String(v.finishedAt ?? '')) ? String(v.finishedAt) : '';
   } catch {
     // Damaged data starts again.
@@ -534,35 +551,35 @@ export function lessonCounts(l: Lesson, p: Progress): LessonCounts {
   return { steps: l.steps.length, stepsDone, quiz: l.quiz.length, quizDone, done: stepsDone === l.steps.length && quizDone === l.quiz.length, started: stepsDone + quizDone > 0 };
 }
 
-export function totals(p: Progress): { done: number; total: number; pct: number; lessonsDone: number; lessons: number } {
+export function totals(p: Progress, lessons: Lesson[] = LESSONS): { done: number; total: number; pct: number; lessonsDone: number; lessons: number } {
   let done = 0;
   let total = 0;
   let lessonsDone = 0;
-  for (const l of LESSONS) {
+  for (const l of lessons) {
     const c = lessonCounts(l, p);
     done += c.stepsDone + c.quizDone;
     total += c.steps + c.quiz;
     if (c.done) lessonsDone++;
   }
-  return { done, total, pct: total ? Math.round((done / total) * 100) : 0, lessonsDone, lessons: LESSONS.length };
+  return { done, total, pct: total ? Math.round((done / total) * 100) : 0, lessonsDone, lessons: lessons.length };
 }
 
 /** Records the day everything was first finished (and forgets it if something is unticked later). */
-function withFinish(p: Progress, today: string): Progress {
-  const all = totals(p).lessonsDone === LESSONS.length;
+function withFinish(p: Progress, today: string, lessons: Lesson[]): Progress {
+  const all = totals(p, lessons).lessonsDone === lessons.length;
   return { ...p, finishedAt: all ? p.finishedAt || today : '' };
 }
 
-export function toggleStep(p: Progress, lessonId: string, i: number, today: string): Progress {
+export function toggleStep(p: Progress, lessonId: string, i: number, today: string, lessons: Lesson[] = LESSONS): Progress {
   const k = itemKey(lessonId, i);
   const steps = { ...p.steps };
   if (steps[k]) delete steps[k];
   else steps[k] = true;
-  return withFinish({ ...p, steps, last: lessonId }, today);
+  return withFinish({ ...p, steps, last: lessonId }, today, lessons);
 }
 
-export function markRight(p: Progress, lessonId: string, i: number, today: string): Progress {
-  return withFinish({ ...p, quiz: { ...p.quiz, [itemKey(lessonId, i)]: true }, last: lessonId }, today);
+export function markRight(p: Progress, lessonId: string, i: number, today: string, lessons: Lesson[] = LESSONS): Progress {
+  return withFinish({ ...p, quiz: { ...p.quiz, [itemKey(lessonId, i)]: true }, last: lessonId }, today, lessons);
 }
 
 /* ── Printing: a handout to give someone, and a completion sheet ──────────────────────────────── */
@@ -591,8 +608,9 @@ function printWindow(title: string, body: string): string {
 }
 
 /** The whole guide as one printable page: empty tick boxes, quiz questions, and the answers on the last page for whoever is training. */
-export function guideHtml(): string {
-  const lessons = LESSONS.map((l, n) => {
+export function guideHtml(course: Course = CMS_COURSE): string {
+  const LESSONS_ = course.lessons;
+  const lessons = LESSONS_.map((l, n) => {
     const table = l.table ? `<table><tr><th>${esc(l.table.head[0])}</th><th>${esc(l.table.head[1])}</th></tr>${l.table.rows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table>` : '';
     return `<section><h2>Lesson ${n + 1}: ${esc(l.title)} <span class="badge">${l.minutes} min</span></h2>
 <p class="goal">${esc(l.goal)}</p>${l.read.map((t) => `<p>${esc(t)}</p>`).join('')}${table}
@@ -601,22 +619,33 @@ ${l.callouts.map((c) => `<div class="note ${c.kind}"><b>${c.kind === 'watch' ? '
 <h3>Check yourself</h3>${l.quiz.map((q, qi) => `<div class="q"><b>${qi + 1}. ${esc(q.q)}</b>${q.options.map((o, oi) => `<div class="opt">${LETTERS[oi]}. ${esc(o)}</div>`).join('')}</div>`).join('')}
 <p class="help">More detail: ${l.help.map((h) => `${esc(h.label)} (${esc(h.href)})`).join('; ')}</p></section>`;
   }).join('');
-  const answers = LESSONS.map((l, n) => `<p><b>Lesson ${n + 1}.</b> ${l.quiz.map((q, qi) => `${qi + 1}: ${LETTERS[q.answer]}`).join(', ')}</p>`).join('');
-  const body = `<h1>Heliaxis CMS guide</h1><p class="sub">How to build, check and publish pages on heliaxis.co.uk. Ten lessons, about ${LESSONS.reduce((a, l) => a + l.minutes, 0)} minutes in all. The interactive version is in HAP under CMS › CMS guide. Last checked ${esc(GUIDE_CHECKED)}.</p>${lessons}<section class="key"><h2>Answers (for whoever is training)</h2>${answers}</section>`;
-  return printWindow('Heliaxis CMS guide', body);
+  const answers = LESSONS_.map((l, n) => `<p><b>Lesson ${n + 1}.</b> ${l.quiz.map((q, qi) => `${qi + 1}: ${LETTERS[q.answer]}`).join(', ')}</p>`).join('');
+  const body = `<h1>Heliaxis ${esc(course.title)}</h1><p class="sub">${esc(course.intro)} ${LESSONS_.length} lessons, about ${LESSONS_.reduce((a, l) => a + l.minutes, 0)} minutes in all. The interactive version is in HAP: ${esc(course.where)}. Last checked ${esc(course.checked)}.</p>${lessons}<section class="key"><h2>Answers (for whoever is training)</h2>${answers}</section>`;
+  return printWindow(`Heliaxis ${course.title}`, body);
 }
 
 /** A one-page record that someone has finished the guide. */
-export function completionHtml(p: Progress): string {
-  const t = totals(p);
+export function completionHtml(p: Progress, course: Course = CMS_COURSE): string {
+  const t = totals(p, course.lessons);
   const when = p.finishedAt ? new Date(`${p.finishedAt}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
-  const body = `<h1>CMS guide completed</h1><p class="sub">Heliaxis, heliaxis.co.uk</p>
-<p><b>${esc(p.name || 'Name not entered')}</b> has worked through the Heliaxis CMS guide${when ? ` (completed ${esc(when)})` : ''}.</p>
+  const body = `<h1>${esc(course.title)} completed</h1><p class="sub">Heliaxis, heliaxis.co.uk</p>
+<p><b>${esc(p.name || 'Name not entered')}</b> has worked through the Heliaxis ${esc(course.title)}${when ? ` (completed ${esc(when)})` : ''}.</p>
 <p>${t.lessonsDone} of ${t.lessons} lessons, ${t.done} of ${t.total} steps and quiz questions.</p>
-<table><tr><th>Lesson</th><th>Steps</th><th>Quiz</th></tr>${LESSONS.map((l) => {
+<table><tr><th>Lesson</th><th>Steps</th><th>Quiz</th></tr>${course.lessons.map((l) => {
     const c = lessonCounts(l, p);
     return `<tr><td>${esc(l.title)}</td><td>${c.stepsDone} of ${c.steps}</td><td>${c.quizDone} of ${c.quiz}</td></tr>`;
   }).join('')}</table>
 <p class="help">Signed off by: ____________________________ &nbsp; Date: ______________</p>`;
-  return printWindow('CMS guide completed', body);
+  return printWindow(`${course.title} completed`, body);
 }
+
+export const CMS_COURSE: Course = {
+  id: 'cms',
+  title: 'CMS guide',
+  intro: 'How to build, check and publish pages on heliaxis.co.uk.',
+  storageKey: 'hx-cms-guide-v1',
+  where: 'CMS › CMS guide',
+  checked: GUIDE_CHECKED,
+  lessons: LESSONS,
+  finishNote: 'Print the completion sheet to hand to whoever is training you, then start with three pages from the weekly routine.',
+};

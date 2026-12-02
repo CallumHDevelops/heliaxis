@@ -45,6 +45,7 @@ type Tab =
   | 'tasks'
   | 'builds'
   | 'cmsguide'
+  | 'academy'
   | 'cmsfacts'
   | 'cmschecks'
   | 'assistant'
@@ -500,6 +501,7 @@ export async function AdminShell({
         { href: '/admin/blog', label: 'Blog', icon: icons.blog, active: active === 'blog', show: can('cms'), section: 'Website' },
         { href: '/admin/cms-facts', label: 'Facts sheet', short: 'Facts', icon: icons.guide, active: active === 'cmsfacts', show: can('cms'), section: 'Website' },
         { href: '/admin/cms-checks', label: 'Page checks', short: 'Checks', icon: icons.guide, active: active === 'cmschecks', show: can('cms'), section: 'Website' },
+        { href: '/admin/academy', label: 'Academy', icon: icons.guide, active: active === 'academy', show: can('cms') || can('search'), section: 'Website' },
         { href: '/admin/cms-guide', label: 'CMS guide', short: 'Guide', icon: icons.guide, active: active === 'cmsguide', show: can('cms'), section: 'Website' },
         { href: '/admin/analytics', label: 'Website analytics', icon: icons.analytics, active: active === 'analytics', show: can('analytics'), section: 'Analytics' },
         { href: '/admin/search', label: 'Search: SEO and AI answers', short: 'Search', icon: icons.analytics, active: active === 'search', show: can('search'), section: 'Analytics' },
