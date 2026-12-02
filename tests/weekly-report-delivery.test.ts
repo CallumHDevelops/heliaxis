@@ -122,7 +122,7 @@ describe('the Monday 07:00 run', () => {
 
   it('with no saved setting the default (on) applies', async () => {
     tables.fin_settings = [];
-    expect((await runScheduledWeeklyReport(MON_0700_GMT)).emailed).toBe(2);
+    expect(await runScheduledWeeklyReport(MON_0700_GMT)).toMatchObject({ ran: true, emailed: 2 });
   });
 
   it('a failed QuickBooks refresh still builds, marked out of date', async () => {
