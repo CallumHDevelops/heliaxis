@@ -285,8 +285,53 @@ const SAMPLE = 6;
 const OFFSETS = 8;
 
 /**
+ * The most panels in rows that need not line up: each row is placed at its own height up the slope, upright or on its side, and
+ * along it every panel goes where it first fits, so a row breaks round a rooflight or a chimney and the panels beside it sit as a
+ * block of their own, apart from the row below, rather than lining up with the rest of the face and losing a column. The rows are
+ * then chosen (weighted interval scheduling up the slope) so the face holds the most panels.
+ */
+function freeRows(
+  tryPanel: (u0: number, v0: number, o: 'p' | 'l') => Placed | null,
+  dims: (o: 'p' | 'l') => { across: number; along: number },
+  r: { umin: number; umax: number; vmin: number; vmax: number; cv: number; gap: number; step: number }
+): Placed[] {
+  type Row = { v0: number; end: number; panels: Placed[]; sun: number };
+  const rows: Row[] = [];
+  for (const o of ['p', 'l'] as const) {
+    const { across, along } = dims(o);
+    for (let v0 = r.vmin; v0 + along + r.cv <= r.vmax + 1e-9; v0 += r.step) {
+      const panels: Placed[] = [];
+      for (let u0 = r.umin; u0 + across <= r.umax + 1e-9; ) {
+        const p = tryPanel(u0, v0, o);
+        if (p) { panels.push(p); u0 += across + r.gap; } else u0 += r.step;
+      }
+      if (panels.length) rows.push({ v0, end: v0 + along + r.gap, panels, sun: panels.reduce((s, p) => s + p.flux, 0) });
+    }
+  }
+  if (!rows.length) return [];
+  rows.sort((p, q) => p.end - q.end);
+  // best[k]: the most panels (then sun) from the first k rows; each row may follow only rows that end at or before it starts.
+  const best: { n: number; sun: number; take: number; prev: number }[] = [{ n: 0, sun: 0, take: -1, prev: -1 }];
+  for (let k = 0; k < rows.length; k++) {
+    const row = rows[k];
+    let lo = 0, hi = k; // rows[0..lo) end at or before row.v0
+    while (lo < hi) { const m = (lo + hi) >> 1; if (rows[m].end <= row.v0 + 1e-9) lo = m + 1; else hi = m; }
+    const withIt = { n: best[lo].n + row.panels.length, sun: best[lo].sun + row.sun, take: k, prev: lo };
+    const without = best[k];
+    best.push(withIt.n > without.n || (withIt.n === without.n && withIt.sun > without.sun) ? withIt : { ...without, take: -1, prev: k });
+  }
+  const out: Placed[] = [];
+  for (let k = rows.length; k > 0; ) {
+    const b = best[k];
+    if (b.take >= 0) out.push(...rows[b.take].panels);
+    k = b.prev;
+  }
+  return out;
+}
+
+/**
  * Panels on every face that looks towards the sun, in rows lined up with the eaves. Each face is tried with panels upright and
- * on their side and at a few starting offsets, and the arrangement that fits most wins. Returned face by face, the sunniest
+ * on their side and at a few starting offsets; then with rows that need not line up (freeRows), which wins when it fits more. Returned face by face, the sunniest
  * faces and panels first.
  */
 export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
@@ -312,57 +357,66 @@ export function packFaces(g: Grid, faces: Face[], opt: PackOptions): Placed[] {
       const v = x * d.x + y * d.y;
       umin = Math.min(umin, u); umax = Math.max(umax, u); vmin = Math.min(vmin, v); vmax = Math.max(vmax, v);
     }
+    // One panel with its top-left corner (across, down the slope) at (u0, v0): it and its clearance all round (measured on the roof,
+    // so less in plan up the slope) must lie on this face, clear of party walls, and in enough sun. Null when it does not fit.
+    const cu = opt.clearance;
+    const cv = opt.clearance * cosP;
+    const dims = (o: 'p' | 'l') => ({ across: o === 'p' ? opt.panelW : opt.panelH, along: (o === 'p' ? opt.panelH : opt.panelW) * cosP });
+    const tryPanel = (u0: number, v0: number, o: 'p' | 'l'): Placed | null => {
+      const { across, along } = dims(o);
+      const nu = Math.ceil((across + 2 * cu) / (cell / 2)) + 1;
+      const nv = Math.ceil((along + 2 * cv) / (cell / 2)) + 1;
+      for (let p = 0; p < nu; p++) for (let q = 0; q < nv; q++) {
+        const u = u0 - cu + ((across + 2 * cu) * p) / (nu - 1);
+        const v = v0 - cv + ((along + 2 * cv) * q) / (nv - 1);
+        const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
+        if (i < 0 || j < 0 || i >= n || j >= n || label[j * n + i] !== f.id) return null;
+      }
+      if (opt.walls?.length) {
+        const at = (u: number, v: number) => ({ x: u * a.x + v * d.x, y: u * a.y + v * d.y });
+        const corners = [at(u0, v0), at(u0 + across, v0), at(u0 + across, v0 + along), at(u0, v0 + along)];
+        if (opt.walls.some((w) => panelToWall(corners, w) < w.gap)) return null;
+      }
+      let fs = 0;
+      let fc = 0;
+      for (let p = 0; p < SAMPLE; p++) for (let q = 0; q < SAMPLE; q++) {
+        const u = u0 + ((p + 0.5) / SAMPLE) * across;
+        const v = v0 + ((q + 0.5) / SAMPLE) * along;
+        const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
+        const fl = g.flux[j * n + i];
+        if (Number.isFinite(fl)) { fs += fl; fc++; }
+      }
+      const flux = fc ? fs / fc : 0;
+      if (flux < minFlux) return null;
+      const uc = u0 + across / 2;
+      const vc = v0 + along / 2;
+      return { x: uc * a.x + vc * d.x, y: uc * a.y + vc * d.y, o, az: f.bearing, pt: f.pitch, flux, face: f.id, u: uc, v: vc };
+    };
+    const sunOf = (ps: Placed[]) => ps.reduce((s2, p) => s2 + p.flux, 0);
+
+    // 1. One grid over the whole face: panels upright or on their side, at a few starting offsets. The tidiest layout.
     let best: Placed[] = [];
     let bestSun = 0;
     for (const o of ['p', 'l'] as const) {
-      const across = o === 'p' ? opt.panelW : opt.panelH;
-      const along = (o === 'p' ? opt.panelH : opt.panelW) * cosP;
+      const { across, along } = dims(o);
       const stepU = across + opt.gap;
       const stepV = along + opt.gap;
-      // The panel and its clearance all round (measured on the roof, so less in plan up the slope) must lie on this face.
-      const cu = opt.clearance;
-      const cv = opt.clearance * cosP;
       for (let su = 0; su < OFFSETS; su++) for (let sv = 0; sv < OFFSETS; sv++) {
         const placed: Placed[] = [];
-        let sun = 0;
         for (let u0 = umin - cell / 2 + cu + (su * stepU) / OFFSETS; u0 + across + cu <= umax + cell / 2; u0 += stepU) {
           for (let v0 = vmin - cell / 2 + cv + (sv * stepV) / OFFSETS; v0 + along + cv <= vmax + cell / 2; v0 += stepV) {
-            const nu = Math.ceil((across + 2 * cu) / (cell / 2)) + 1;
-            const nv = Math.ceil((along + 2 * cv) / (cell / 2)) + 1;
-            let good = true;
-            for (let p = 0; p < nu && good; p++) for (let q = 0; q < nv; q++) {
-              const u = u0 - cu + ((across + 2 * cu) * p) / (nu - 1);
-              const v = v0 - cv + ((along + 2 * cv) * q) / (nv - 1);
-              const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
-              if (i < 0 || j < 0 || i >= n || j >= n || label[j * n + i] !== f.id) { good = false; break; }
-            }
-            if (!good) continue;
-            if (opt.walls?.length) {
-              const at = (u: number, v: number) => ({ x: u * a.x + v * d.x, y: u * a.y + v * d.y });
-              const corners = [at(u0, v0), at(u0 + across, v0), at(u0 + across, v0 + along), at(u0, v0 + along)];
-              if (opt.walls.some((w) => panelToWall(corners, w) < w.gap)) continue;
-            }
-            let fs = 0;
-            let fc = 0;
-            for (let p = 0; p < SAMPLE; p++) for (let q = 0; q < SAMPLE; q++) {
-              const u = u0 + ((p + 0.5) / SAMPLE) * across;
-              const v = v0 + ((q + 0.5) / SAMPLE) * along;
-              const { i, j } = xyCell(g, u * a.x + v * d.x, u * a.y + v * d.y);
-              const fl = g.flux[j * n + i];
-              if (Number.isFinite(fl)) { fs += fl; fc++; }
-            }
-            if (!good) continue;
-            const flux = fc ? fs / fc : 0;
-            if (flux < minFlux) continue;
-            const uc = u0 + across / 2;
-            const vc = v0 + along / 2;
-            placed.push({ x: uc * a.x + vc * d.x, y: uc * a.y + vc * d.y, o, az: f.bearing, pt: f.pitch, flux, face: f.id, u: uc, v: vc });
-            sun += flux;
+            const pl = tryPanel(u0, v0, o);
+            if (pl) placed.push(pl);
           }
         }
+        const sun = sunOf(placed);
         if (placed.length > best.length || (placed.length === best.length && sun > bestSun)) { best = placed; bestSun = sun; }
       }
     }
+
+    // 2. Rows that need not line up (see freeRows): used when it fits more panels than the grid.
+    const free = freeRows(tryPanel, dims, { umin: umin - cell / 2 + cu, umax: umax + cell / 2, vmin: vmin - cell / 2 + cv, vmax: vmax + cell / 2, cv, gap: opt.gap, step: cell / 4 });
+    if (free.length > best.length) { best = free; bestSun = sunOf(free); }
     if (best.length) {
       // Fewer panels than the face holds should still look tidy: the sunniest first (in 10% steps), then whole rows from the eaves up.
       const top = Math.max(...best.map((p) => p.flux)) || 1;
