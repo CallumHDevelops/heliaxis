@@ -5,7 +5,7 @@ import { Eyebrow } from '@/components/home/Eyebrow';
 import type { Faq } from '@/components/home/FaqAccordion';
 import { whatsappHref } from '@/components/site/WhatsAppButton';
 import type { EstimatorSettings, Inputs } from '@/lib/estimator/calc';
-import { recommendedBattery, systemChoices } from '@/lib/estimator/choices';
+import { displayOrder, recommendedBattery, systemChoices } from '@/lib/estimator/choices';
 import { brandAlt, type BrandLogo } from '@/lib/brand-logos';
 import { TIMELINE } from '@/lib/estimator/copy';
 import { homePrice, monthlyPayment } from '@/lib/estimator/pricing';
@@ -141,6 +141,76 @@ function AiBattery({ settings }: { settings: EstimatorSettings }) {
   );
 }
 
+/**
+ * Three example systems with prices, before anyone gives an address: solar on its own and with the batteries on offer, for a typical
+ * home, priced from the admin's own costs and margins by the same model as the estimate. The recommended one sits in the middle.
+ */
+function Packages({ settings }: { settings: EstimatorSettings }) {
+  const typical: Inputs = { who: 'home', yieldKwhPerKwp: 950, shade: 'none', usage: { kind: 'bill', value: 120 }, daytime: 'some', battery: false, ev: false, heatpump: false, maxPanels: 10, sizeMode: 'roof' };
+  const cards = displayOrder(systemChoices(typical, settings));
+  if (cards.length < 2) return null;
+  const f = settings.finance;
+  const gbp = (n: number) => `£${Math.round(n).toLocaleString('en-GB')}`;
+  const round = (n: number) => Math.round(n / 50) * 50;
+  const kit = settings.panelModel ? `${settings.panelWatts} W ${settings.panelModel} panels` : `${settings.panelWatts} W panels`;
+  return (
+    <section className="sec est-pkgs" aria-labelledby="est-pkgs-h">
+      <div className="wrap">
+        <div className="sec-head center reveal">
+          <Eyebrow>Example prices</Eyebrow>
+          <h2 id="est-pkgs-h">What solar costs for a typical home</h2>
+          <p>Fitted prices including VAT for {cards[0].e.panels} panels on a typical South Wales home. Your estimate prices your own roof.</p>
+        </div>
+        <div className="est-pkgs__grid">
+          {cards.map((c, i) => {
+            const pay = f.figuresOn ? monthlyPayment(round(c.e.cost), f.aprPct, f.termYears) : 0;
+            return (
+              <article key={c.key} className={`est-pkg reveal${i ? ` d${i}` : ''}${c.pick ? ' is-pick' : ''}`}>
+                {c.pick && <span className="est-pkg__flag">Our pick</span>}
+                {c.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="est-pkg__img" src={c.imageUrl} alt="" width={160} height={120} loading="lazy" />
+                )}
+                <h3>{c.title}</h3>
+                <p className="est-pkg__sub">{c.battery ? c.batteryName : 'Panels and a battery-ready inverter'}</p>
+                <ul className="est-pkg__kit">
+                  <li>{c.e.panels} × {kit}</li>
+                  {c.e.inverter && <li>{c.e.inverter}</li>}
+                  {c.battery && <li>{c.kwh} kWh of storage</li>}
+                </ul>
+                <div className="est-pkg__price">
+                  <div>
+                    <span>Fitted, from</span>
+                    <b>{gbp(round(c.e.costLow))}</b>
+                  </div>
+                  {pay > 0 ? (
+                    <div>
+                      <span>Or monthly from</span>
+                      <b>{gbp(pay)}</b>
+                    </div>
+                  ) : (
+                    <div>
+                      <span>Saves about</span>
+                      <b>{gbp(Math.round(c.e.saving / 10) * 10)} a year</b>
+                    </div>
+                  )}
+                </div>
+                {pay > 0 && <p className="est-pkg__save">Saves about {gbp(Math.round(c.e.saving / 10) * 10)} a year</p>}
+                <ToEstimator from={`package-${c.key}`}>Price my roof</ToEstimator>
+              </article>
+            );
+          })}
+        </div>
+        {f.figuresOn && (
+          <p className="est-pkgs__fine">
+            Monthly figures are at {f.aprPct}% APR representative over {f.termYears} years, on the lowest price shown. Subject to status. Prices are a guide until your free survey gives a fixed price.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** The rest of the page under the estimator: what we handle, the award, the brands, more than solar, why now, finance, questions, the last call to action. */
 export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettings; logos: BrandLogo[] }) {
   const notices = liveNotices(settings.notices);
@@ -169,6 +239,7 @@ export function EstimatorExtras({ settings, logos }: { settings: EstimatorSettin
           </div>
         </section>
       )}
+      <Packages settings={settings} />
       <section className="sec">
         <div className="wrap">
           <div className="sec-head center reveal">

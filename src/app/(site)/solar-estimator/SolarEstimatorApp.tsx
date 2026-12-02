@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BUSINESS_HOURS,
   DIRECTIONS,
@@ -16,13 +16,13 @@ import {
   type Shade,
   type Who,
 } from '@/lib/estimator/calc';
-import { compassWord } from '@/lib/estimator/roof';
 import { TalkLine } from './QuoteParts';
 import { TrustBar } from './TrustBar';
 import { track } from '@/lib/estimator/analytics';
 import type { OffPeak } from '@/lib/estimator/energy';
 import { Result } from './ResultsV5';
-import { SolarMap, type RoofHit } from './RoofMap';
+import { type RoofHit } from './RoofMap';
+import { RoofScan } from './RoofScan';
 
 const gbp = (n: number) => '£' + Math.round(n).toLocaleString('en-GB');
 const num = (n: number) => Math.round(n).toLocaleString('en-GB');
@@ -99,6 +99,9 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
   const [roofHit, setRoofHit] = useState<RoofHit | null>(null);
   // 'ask': we found a roof, the visitor has not said yet; 'yes': use it; 'no': they will answer the questions.
   const [roofChoice, setRoofChoice] = useState<'ask' | 'yes' | 'no'>('no');
+  // The playback of what we found on the roof has finished, so the "is this your home?" answers can show.
+  const [scanned, setScanned] = useState(false);
+  const scanDone = useCallback(() => setScanned(true), []);
   const [looking, setLooking] = useState(false);
   // The lookup has an answer: the loading sparks finish before the screen changes.
   const [lookDone, setLookDone] = useState(false);
@@ -225,6 +228,7 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
       if (d?.address) setKnownAddress(String(d.address));
       if (d?.found) {
         setRoofHit({ address: d.address, roof: d.roof, kwhPerKwp: d.kwhPerKwp, monthly: d.monthly, imageryDate: d.imageryDate, map: d.map ?? null });
+        setScanned(false);
         setRoofChoice('ask');
       } else if (d?.reason && d.reason !== 'not_configured') {
         setLookNote('We could not match your roof from satellite pictures, so a few quick questions instead.');
@@ -346,26 +350,14 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
           {step === 1 && roofChoice === 'ask' && roofHit && (
             <>
               <h2>Is this your home?</h2>
-              <p className="est-sub">{roofHit.address}. We worked out the roof from this picture: nothing to answer.</p>
-              <div className="est-confirm">
-                {roofHit.map && <div className="est-confirm__map"><SolarMap map={roofHit.map} panels={0} address={roofHit.address} plain /></div>}
-              <div className="est-found">
-                <div>
-                  <b>Main roof face</b>
-                  <span>
-                    Faces {compassWord(roofHit.roof.bearing)} · {roofHit.roof.angle}° pitch · about {roofHit.roof.areaM2} m²
-                  </span>
+              <p className="est-sub">{roofHit.address}. Here is what we found on your roof: nothing for you to measure.</p>
+              <RoofScan hit={roofHit} onDone={scanDone} />
+              {scanned && (
+                <div className="est-opts two est-scan__ask">
+                  <Opt on={false} onClick={() => { const r = roofHit.roof; setDir(r.direction); setShade(r.shade); setRoofChoice('yes'); go(3); }} title="Yes, that's my home" sub="Use this roof" />
+                  <Opt on={false} onClick={() => setRoofChoice('no')} title="No, wrong building" sub="Answer a few roof questions instead" />
                 </div>
-                <div>
-                  <b>Room for about {roofHit.roof.maxPanels} panels</b>
-                  <span>{roofHit.roof.shade === 'none' ? 'Little shading' : roofHit.roof.shade === 'some' ? 'Some shading' : 'Quite a lot of shading'}{roofHit.imageryDate ? ` · satellite picture from ${roofHit.imageryDate}` : ''}</span>
-                </div>
-              </div>
-              <div className="est-opts two">
-                <Opt on={false} onClick={() => { const r = roofHit.roof; setDir(r.direction); setShade(r.shade); setRoofChoice('yes'); go(3); }} title="Yes, that's my home" sub="Use this roof" />
-                <Opt on={false} onClick={() => setRoofChoice('no')} title="No, wrong building" sub="Answer a few roof questions instead" />
-              </div>
-              </div>
+              )}
               <p className="est-hint">Includes solar data from Google. It is a model from aerial pictures, so the survey confirms it.</p>
             </>
           )}
