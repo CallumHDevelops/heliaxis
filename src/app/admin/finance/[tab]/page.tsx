@@ -4,6 +4,7 @@ import { compareRange, currentRange, filtersQuery, parseFilters } from '@/lib/fi
 import { longDay } from '@/lib/finance/format';
 import { loadPipeline } from '@/lib/finance/pipeline-data';
 import { loadFinanceModel } from '@/lib/finance/read-model';
+import { vendorLinks } from '@/lib/suppliers/server';
 import { FINANCE_TABS, FinanceFrame, type FinanceTab } from '../FinanceFrame';
 import { Cash, Customers, Overview, Projects, Reports, Suppliers } from '../views';
 
@@ -31,7 +32,7 @@ export default async function FinanceTabPage({ params, searchParams }: { params:
       {t === 'cash' && <Cash {...p} scenario={{ late }} />}
       {t === 'projects' && <Projects {...p} pipeline={pipeline} />}
       {t === 'customers' && <Customers {...p} />}
-      {t === 'suppliers' && <Suppliers {...p} />}
+      {t === 'suppliers' && <Suppliers {...p} hapLinks={await vendorLinks()} />}
       {t === 'reports' && <Reports {...p} />}
     </FinanceFrame>
   );
