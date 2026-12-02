@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWeeklyReport, cisOf, isReportHour, jobRefOf, reportDay, summaryLine, weeklyReportCsv, type WeeklyInputs } from '@/lib/finance/weekly-report';
-import type { Doc } from '@/lib/vfd/metrics';
+import { dueThisWeek, type Doc } from '@/lib/vfd/metrics';
 
 const doc = (o: Partial<Doc>): Doc => ({ qbo_id: 'x', doc_number: null, txn_date: '2026-11-01', due_date: null, total_pence: 0, balance_pence: 0, party_id: 'p', party_name: 'Party', active: true, ...o });
 
@@ -135,6 +135,52 @@ describe('buildWeeklyReport', () => {
     expect(csv).toContain('"Valley Roofing","SUB-12","HX-0170PV","2026-12-02","0","1000.00","200.00","800.00"');
     expect(csv).toContain('"Cash","Minus payments due this week","","","","","","","5723.45"');
     expect(csv).toContain('Expected end-of-week position (estimate)","","","","","","","55981.60"');
+  });
+});
+
+describe('agrees with the Finance dashboard (shared dueThisWeek)', () => {
+  // Run now on Wednesday 2 Dec 2026: the week is still Mon 30 Nov to Sun 6 Dec, as on the dashboard.
+  const WEDNESDAY = '2026-12-02';
+  const extra: Doc[] = [
+    doc({ qbo_id: 'mon', doc_number: 'M-1', party_name: 'Monday Ltd', total_pence: 7_000, balance_pence: 7_000, due_date: '2026-11-30' }),
+    doc({ qbo_id: 'nodue', doc_number: 'N-1', party_name: 'No Due Ltd', total_pence: 3_000, balance_pence: 3_000, due_date: null, txn_date: '2026-12-01' }),
+  ];
+  const all = [...bills, ...extra];
+  const r = buildWeeklyReport(inputs({ openBills: all, openInvoices: [...invoices, doc({ qbo_id: 'inod', balance_pence: 1_000, total_pence: 1_000, due_date: null })] }), WEDNESDAY);
+  const shared = dueThisWeek(all.filter((b) => (b.balance_pence ?? 0) > 0), WEDNESDAY);
+
+  it('mid-week, the to-pay and overdue totals equal dueThisWeek', () => {
+    expect(r.window).toEqual({ from: shared.from, to: shared.to });
+    expect(r.window).toEqual({ from: '2026-11-30', to: '2026-12-06' });
+    expect(r.to_pay.net_pence).toBe(shared.weekTotal);
+    expect(r.overdue_to_pay.net_pence).toBe(shared.overdueTotal);
+    expect(r.to_pay.groups.flatMap((g) => g.lines).map((l) => l.qbo_id).sort()).toEqual(shared.week.map((b) => b.qbo_id).sort());
+    expect(r.overdue_to_pay.lines.map((l) => l.qbo_id)).toEqual(shared.overdue.map((b) => b.qbo_id));
+  });
+
+  it('a bill due on the Monday stays in this week, not overdue; next Monday is outside', () => {
+    const ids = r.to_pay.groups.flatMap((g) => g.lines).map((l) => l.qbo_id);
+    expect(ids).toContain('mon');
+    expect(ids).not.toContain('b6');
+    expect(r.overdue_to_pay.lines.map((l) => l.qbo_id)).not.toContain('mon');
+  });
+
+  it('records with no due date are in neither list, and a note says so', () => {
+    const ids = [...r.to_pay.groups.flatMap((g) => g.lines), ...r.overdue_to_pay.lines].map((l) => l.qbo_id);
+    expect(ids).not.toContain('nodue');
+    expect(r.notes).toContain('1 open bill (£30.00) has no due date in QuickBooks, so it is not in this week or overdue (as on the Finance dashboard).');
+    expect(r.notes.some((n) => n.startsWith('1 open customer invoice (£10.00) has no due date'))).toBe(true);
+    expect([...r.due_in.this_week, ...r.due_in.overdue].map((l) => l.qbo_id)).not.toContain('inod');
+  });
+
+  it('invoices use the same Monday-to-Sunday window', () => {
+    const inv = dueThisWeek(invoices, WEDNESDAY);
+    expect(r.due_in.this_week_pence).toBe(inv.weekTotal);
+    expect(r.due_in.overdue_pence).toBe(inv.overdueTotal);
+  });
+
+  it('says that HAP-only subcontractor payments and HAP-recorded CIS are not included yet', () => {
+    expect(r.notes.some((n) => /labour purchase orders/.test(n) && /CIS deduction recorded in HAP/.test(n))).toBe(true);
   });
 });
 

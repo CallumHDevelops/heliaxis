@@ -1,7 +1,7 @@
-import { addDays, londonDay, mondayOf } from './filters';
+import { londonDay, mondayOf } from './filters';
 import { gbp2 } from './format';
 import { penceCell, toCsv } from './csv';
-import { daysOverdue, type BankAccount, type Doc } from '@/lib/vfd/metrics';
+import { daysOverdue, dueThisWeek, type BankAccount, type Doc } from '@/lib/vfd/metrics';
 import { toPence } from '@/lib/qbo/money';
 
 /**
@@ -9,7 +9,10 @@ import { toPence } from '@/lib/qbo/money';
  * The delivery module (weekly-delivery.ts) fetches the inputs, calls buildWeeklyReport and stores the result.
  *
  * Money is integer pence. Dates are London days (YYYY-MM-DD), so a window that crosses the BST/GMT change is still
- * exactly seven calendar days. Every total is the sum of the lines it heads, computed here and nowhere else.
+ * exactly seven calendar days. "This week" and "overdue" come from the shared dueThisWeek (src/lib/vfd/metrics.ts), the
+ * same calculation the Finance dashboard uses: Monday to Sunday of the report's week, by due date, and anything due before
+ * that Monday is overdue. So the report, the dashboard and Metis never disagree about a week. Every total is the sum of
+ * the lines it heads, computed here and nowhere else.
  * HAP never pays anything: this is a list for a person to pay from the bank.
  */
 
@@ -83,7 +86,7 @@ export type WeeklyReport = {
   /** The London day the report was built for, and the Monday of its week. */
   day: string;
   week_start: string;
-  /** The seven days covered by "this week": `day` to `day + 6`, inclusive. */
+  /** The seven days covered by "this week": Monday to Sunday of `day`'s week, inclusive (as the dashboard's dueThisWeek). */
   window: { from: string; to: string };
   freshness: { synced_at: string | null; stale: boolean; connected: boolean; refresh_error: string | null };
   to_pay: Totals & { groups: { due_date: string; totals: Totals; lines: PayLine[] }[] };
@@ -168,8 +171,6 @@ const byDueThenSupplier = (a: { due_date: string | null; qbo_id: string }, b: { 
   (a.due_date ?? '') < (b.due_date ?? '') ? -1 : (a.due_date ?? '') > (b.due_date ?? '') ? 1 : a.qbo_id < b.qbo_id ? -1 : a.qbo_id > b.qbo_id ? 1 : 0;
 
 const open = (d: Doc) => d.active && (d.balance_pence ?? 0) > 0;
-/** A record with no due date is due on its own date (as the ageing does). */
-const dueOf = (d: Doc) => d.due_date ?? d.txn_date;
 
 /** The London day a report built at `now` is for, and the Monday of that week. */
 export function reportDay(now: number): { day: string; week_start: string } {
@@ -196,8 +197,6 @@ export function summaryLine(r: Pick<WeeklyReport, 'to_pay' | 'due_in' | 'stale'>
 /* ── The report ───────────────────────────────────────────────────────────────────────── */
 
 export function buildWeeklyReport(input: WeeklyInputs, today: string): WeeklyReport {
-  const from = today;
-  const to = addDays(today, 6);
 
   const payLine = (b: Doc): PayLine => {
     const cis = cisOf(b);
@@ -208,7 +207,7 @@ export function buildWeeklyReport(input: WeeklyInputs, today: string): WeeklyRep
       supplier: b.party_name ?? 'Unknown supplier',
       invoice_number: b.doc_number,
       job_ref: jobRefOf(b),
-      due_date: dueOf(b),
+      due_date: b.due_date,
       days_overdue: Math.max(0, daysOverdue(b, today)),
       gross_pence: total + cis,
       cis_pence: cis,
@@ -218,8 +217,11 @@ export function buildWeeklyReport(input: WeeklyInputs, today: string): WeeklyRep
   };
 
   const bills = input.openBills.filter(open);
-  const weekBills = bills.filter((b) => { const d = dueOf(b); return !!d && d >= from && d <= to; }).map(payLine).sort(byDueThenSupplier);
-  const overdueBills = bills.filter((b) => { const d = dueOf(b); return !!d && d < from; }).map(payLine).sort(byDueThenSupplier);
+  const billWeek = dueThisWeek(bills, today);
+  const { from, to } = billWeek;
+  const weekBills = billWeek.week.map(payLine).sort(byDueThenSupplier);
+  const overdueBills = billWeek.overdue.map(payLine).sort(byDueThenSupplier);
+  const undatedBills = bills.filter((b) => !b.due_date);
 
   const groups: WeeklyReport['to_pay']['groups'] = [];
   for (const l of weekBills) {
@@ -234,14 +236,16 @@ export function buildWeeklyReport(input: WeeklyInputs, today: string): WeeklyRep
     customer: i.party_name ?? 'Unknown customer',
     invoice_number: i.doc_number,
     job_ref: jobRefOf(i),
-    due_date: dueOf(i),
+    due_date: i.due_date,
     days_overdue: Math.max(0, daysOverdue(i, today)),
     balance_pence: i.balance_pence ?? 0,
     last_chaser: input.lastChasers?.[i.qbo_id] ?? null,
   });
   const invoices = input.openInvoices.filter(open);
-  const inWeek = invoices.filter((i) => { const d = dueOf(i); return !!d && d >= from && d <= to; }).map(inLine).sort(byDueThenSupplier);
-  const inOverdue = invoices.filter((i) => { const d = dueOf(i); return !!d && d < from; }).map(inLine).sort(byDueThenSupplier);
+  const invWeek = dueThisWeek(invoices, today);
+  const inWeek = invWeek.week.map(inLine).sort(byDueThenSupplier);
+  const inOverdue = invWeek.overdue.map(inLine).sort(byDueThenSupplier);
+  const undatedInvoices = invoices.filter((i) => !i.due_date);
   const sumIn = (l: InLine[]) => l.reduce((n, x) => n + x.balance_pence, 0);
 
   const toPay = sumTotals(weekBills);
@@ -268,6 +272,9 @@ export function buildWeeklyReport(input: WeeklyInputs, today: string): WeeklyRep
   else if (input.freshness.stale) notes.push('QuickBooks data is older than the freshness setting: figures may be out of date.');
   if ([...weekBills, ...overdueBills].some((l) => l.cis_pence > 0)) notes.push('CIS deducted is read from the bill lines marked CIS in QuickBooks; gross is the bill total plus that deduction.');
   if ([...weekBills, ...overdueBills].some((l) => l.part_paid)) notes.push('Part-paid bills show what is still owed as the amount to pay.');
+  if (undatedBills.length) notes.push(`${plural(undatedBills.length, 'open bill')} (${gbp2(undatedBills.reduce((n, b) => n + (b.balance_pence ?? 0), 0))}) ${undatedBills.length === 1 ? 'has' : 'have'} no due date in QuickBooks, so ${undatedBills.length === 1 ? 'it is' : 'they are'} not in this week or overdue (as on the Finance dashboard).`);
+  if (undatedInvoices.length) notes.push(`${plural(undatedInvoices.length, 'open customer invoice')} (${gbp2(undatedInvoices.reduce((n, i) => n + (i.balance_pence ?? 0), 0))}) ${undatedInvoices.length === 1 ? 'has' : 'have'} no due date in QuickBooks, so ${undatedInvoices.length === 1 ? 'it is' : 'they are'} not in due to come in.`);
+  notes.push('Bills come from QuickBooks only. Subcontractor payments recorded only in HAP (labour purchase orders) and any CIS deduction recorded in HAP rather than on the QuickBooks bill are not included yet.');
   notes.push('The expected end-of-week position is an estimate: it assumes every bill due this week is paid and every invoice due this week is paid on time. Overdue amounts are shown but not counted.');
 
   const report: WeeklyReport = {
