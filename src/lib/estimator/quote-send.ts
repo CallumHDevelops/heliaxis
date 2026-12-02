@@ -11,7 +11,7 @@ import type { QuoteFacts } from './quote-facts';
 import { grantPermission } from '@/lib/whatsapp/permission';
 import { unsubscribeUrl } from './unsubscribe';
 import { sendQuoteOnWhatsApp } from './quote-whatsapp';
-import type { Delivery } from './quote-input';
+import type { Delivery, QuoteLayout } from './quote-input';
 
 export type SendLog = { channel: 'email' | 'whatsapp' | 'team-email'; at: string; ok: boolean; id?: string | null; error?: string | null; note?: string };
 
@@ -49,6 +49,8 @@ export type DeliverArgs = {
   delivery: Delivery;
   facts: QuoteFacts;
   mapPath: string | null;
+  /** The panels to draw on the roof picture. */
+  layout?: QuoteLayout | null;
   origin: string;
   /** What the visitor agreed to beyond the quote: sets the WhatsApp marketing permission only (the quote itself needs no tick box). */
   whatsappMarketing: boolean;
@@ -66,7 +68,7 @@ export async function deliverQuote(a: DeliverArgs): Promise<{ pdfPath: string | 
   let bytes: Uint8Array | null = null;
   let pdfPath: string | null = null;
   try {
-    bytes = await makeEstimatePdf(a.facts, { mapBytes: await fetchMap(a.mapPath, a.origin) });
+    bytes = await makeEstimatePdf(a.facts, { mapBytes: await fetchMap(a.mapPath, a.origin), layout: a.layout ?? null });
     await ensureDocsBucket();
     pdfPath = `estimator/${a.reference}-${randomBytes(12).toString('hex')}.pdf`;
     const up = await db.storage.from(DOCS_BUCKET).upload(pdfPath, bytes, { contentType: 'application/pdf', upsert: false });
