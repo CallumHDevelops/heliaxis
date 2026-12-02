@@ -142,7 +142,8 @@ export async function companyCheck(actor?: string | null): Promise<CompanyCheck>
     companyName: (ci.CompanyName as string) ?? null,
     country: (ci.Country as string) ?? null,
     fiscalYearStartMonth: (ci.FiscalYearStartMonth as string) ?? null,
-    classTrackingOn: bool(acc.ClassTrackingPerTxn) ?? bool(acc.ClassTrackingPerTxnLine),
+    // On if QuickBooks tracks classes per transaction OR per line (either is class tracking being switched on).
+    classTrackingOn: bool(acc.ClassTrackingPerTxn) === null && bool(acc.ClassTrackingPerTxnLine) === null ? null : bool(acc.ClassTrackingPerTxn) === true || bool(acc.ClassTrackingPerTxnLine) === true,
     classTrackingPerLine: bool(acc.ClassTrackingPerTxnLine),
     usingSalesTax: bool(tax.UsingSalesTax),
     vatRegistered: bool(tax.PartnerTaxEnabled) ?? bool(tax.UsingSalesTax),
