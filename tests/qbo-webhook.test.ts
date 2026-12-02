@@ -8,12 +8,23 @@ const logged: Record<string, unknown>[] = [];
 const afterTasks: (() => unknown)[] = [];
 let realm: string | null = '9341458786495285';
 let failStore = false;
+let pendingLoads: { inIds: unknown[] | null }[] = [];
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
     from: (name: string) => {
       if (name !== 'qbo_webhook_events') throw new Error(`unexpected table ${name}`);
+      // Reading pending events: records which ids were asked for, and returns none (so no QuickBooks call follows).
+      const load: { inIds: unknown[] | null } = { inIds: null };
+      const chain = {
+        is: () => chain,
+        lt: () => chain,
+        in: (_col: string, v: unknown[]) => { load.inIds = v; return chain; },
+        order: () => chain,
+        limit: async () => { pendingLoads.push(load); return { data: [], error: null }; },
+      };
       return {
+        select: () => chain,
         upsert: (rows: EventRow[], opts: { onConflict: string; ignoreDuplicates: boolean }) => ({
           select: async () => {
             if (failStore) return { data: null, error: { message: 'down' } };
@@ -38,10 +49,10 @@ vi.mock('@/lib/qbo/client', () => {
   }
   return { QboApiError, qboFetch: vi.fn() };
 });
-vi.mock('@/lib/qbo/payments-apply', () => ({ applyQboToInvoices: vi.fn(async () => null) }));
+vi.mock('@/lib/qbo/payments-apply', async (orig) => ({ ...(await orig<typeof import('@/lib/qbo/payments-apply')>()), applyQboToInvoices: vi.fn(async () => null) }));
 vi.mock('next/server', async (orig) => ({ ...(await orig<typeof import('next/server')>()), after: (fn: () => unknown) => { afterTasks.push(fn); } }));
 
-import { contentTypeOk, forRealm, isNotFound, lastUpdated, parseCloudEvents, processPendingEvents, readEventType, shouldReplace, verifySignature, MAX_ATTEMPTS, type PendingEvent, type ProcessDeps } from '@/lib/qbo/webhooks';
+import { contentTypeOk, forRealm, isNotFound, lastUpdated, parseCloudEvents, paymentInvoiceIds, processPendingEvents, readEventType, shouldLogRejection, shouldReplace, verifySignature, MAX_ATTEMPTS, REJECT_LOG_WINDOW_MS, type PendingEvent, type ProcessDeps } from '@/lib/qbo/webhooks';
 import { QboApiError } from '@/lib/qbo/client';
 import { NotConnectedError } from '@/lib/qbo/token-manager';
 import { POST } from '@/app/api/qbo/webhook/route';
@@ -134,7 +145,34 @@ describe('POST /api/qbo/webhook', () => {
     afterTasks.length = 0;
     realm = '9341458786495285';
     failStore = false;
+    pendingLoads = [];
     process.env.QBO_WEBHOOK_VERIFIER = SECRET;
+  });
+
+  it('the work after the response processes only the events this delivery stored, not older failed ones', async () => {
+    const first = JSON.stringify([event({ id: 'old-1' })]);
+    await post(first, { 'content-type': 'application/cloudevents+json', 'intuit-signature': sign(first) });
+    const raw = JSON.stringify([event({ id: 'n1' }), event({ id: 'n2' })]);
+    await post(raw, { 'content-type': 'application/cloudevents+json', 'intuit-signature': sign(raw) });
+    await afterTasks[1]();
+    expect(pendingLoads).toEqual([{ inIds: [2, 3] }]);
+  });
+
+  it('a flood of unsigned requests writes at most one sync-log row', async () => {
+    const raw = JSON.stringify([event()]);
+    for (let i = 0; i < 20; i++) {
+      const r = await post(raw, { 'content-type': 'application/cloudevents+json', 'intuit-signature': sign(raw, `wrong-${i}`) });
+      expect(r.status).toBe(401);
+    }
+    expect(logged.filter((l) => String(l.error).includes('intuit-signature')).length).toBeLessThanOrEqual(1);
+  });
+
+  it('refusal logging: once per reason per window', () => {
+    const t = 1_000_000_000_000;
+    expect(shouldLogRejection('reason-x', t)).toBe(true);
+    expect(shouldLogRejection('reason-x', t + 1000)).toBe(false);
+    expect(shouldLogRejection('reason-y', t + 1000)).toBe(true);
+    expect(shouldLogRejection('reason-x', t + REJECT_LOG_WINDOW_MS)).toBe(true);
   });
 
   it('a valid signed delivery is stored and answered 200 at once; the work runs after the response', async () => {
@@ -220,15 +258,16 @@ describe('POST /api/qbo/webhook', () => {
 describe('processing stored events', () => {
   const inv = (id: string, updated: string, balance = 0) => ({ Id: id, DocNumber: '1001', TxnDate: '2026-11-01', TotalAmt: 120, Balance: balance, CustomerRef: { value: '1' }, MetaData: { LastUpdatedTime: updated } });
 
-  function fake(pending: PendingEvent[], fetchEntity: ProcessDeps['fetchEntity']) {
+  function fake(pending: PendingEvent[], fetchEntity: ProcessDeps['fetchEntity'], stored: Record<string, Record<string, unknown>> = {}) {
     const marks: { ids: number[]; ok: boolean; error: string | null; attempts: number[] }[] = [];
     const saved: string[] = [];
     const deleted: string[] = [];
     const applied: unknown[][] = [];
     let gaveUp = 0;
     const deps: ProcessDeps = {
-      loadPending: async () => pending,
+      loadPending: async (_limit, ids) => (ids ? pending.filter((p) => ids.includes(p.id)) : pending),
       fetchEntity,
+      storedDoc: async (e, id) => stored[`${e}:${id}`] ?? null,
       saveDoc: async (row) => { saved.push(`${row.entity}:${row.qbo_id}:${row.active}`); return 'saved'; },
       markDeleted: async (e, id) => { deleted.push(`${e}:${id}`); },
       markEvents: async (ids, o) => { marks.push({ ids, ok: o.ok, error: o.error, attempts: ids.map(o.attempts) }); },
@@ -254,6 +293,56 @@ describe('processing stored events', () => {
     ]);
     expect(f.applied).toHaveLength(1);
     expect(r).toMatchObject({ events: 3, records: 2, saved: 2, failed: 0 });
+  });
+
+  const payment = (id: string, invoices: string[]) => ({ Id: id, TxnDate: '2026-11-30', TotalAmt: 120, Line: invoices.map((i) => ({ Amount: 120, LinkedTxn: [{ TxnId: i, TxnType: 'Invoice' }] })), MetaData: { LastUpdatedTime: '2026-11-30T10:00:00Z' } });
+
+  it('a payment change also re-reads the invoices it pays, so their balance is as fresh as the payment', async () => {
+    const calls: string[] = [];
+    const f = fake([ev(1, 'Payment', '77')], async (entity, id) => {
+      calls.push(`${entity}/${id}`);
+      return entity === 'Invoice' ? inv(id, '2026-11-30T10:00:01Z') : payment(id, ['130', '131']);
+    });
+    const r = await processPendingEvents(50, f.deps);
+    expect(calls).toEqual(['Payment/77', 'Invoice/130', 'Invoice/131']);
+    expect((f.applied[0] as { entity: string; qbo_id: string }[]).map((d) => `${d.entity}:${d.qbo_id}`)).toEqual(['Payment:77', 'Invoice:130', 'Invoice:131']);
+    expect(r.records).toBe(3);
+  });
+
+  it('a payment moved to another invoice (or deleted) also re-reads the invoice it used to pay', async () => {
+    const calls: string[] = [];
+    const f = fake([ev(1, 'Payment', '77'), ev(2, 'Payment', '78'), ev(3, 'Invoice', '131')], async (entity, id) => {
+      calls.push(`${entity}/${id}`);
+      if (entity === 'Invoice') return inv(id, '2026-11-30T10:00:01Z');
+      return id === '77' ? payment(id, ['131']) : null;
+    }, { 'Payment:77': payment('77', ['130']), 'Payment:78': payment('78', ['140']) });
+    await processPendingEvents(50, f.deps);
+    // Each record once, even though invoice 131 is both an event and paid by payment 77.
+    expect(calls).toEqual(['Payment/77', 'Invoice/130', 'Invoice/131', 'Payment/78', 'Invoice/140']);
+  });
+
+  it('a failure reading a paid invoice fails the payment event, so it is tried again', async () => {
+    const f = fake([ev(1, 'Payment', '77')], async (entity, id) => {
+      if (entity === 'Invoice') throw new QboApiError('Too many requests', 429, 'tid');
+      return payment(id, ['130']);
+    });
+    const r = await processPendingEvents(50, f.deps);
+    expect(r.failed).toBe(1);
+    expect(f.marks).toEqual([{ ids: [1], ok: false, error: 'QuickBooks 429: Too many requests', attempts: [1] }]);
+  });
+
+  it('with ids: only those events are processed; an empty list does nothing', async () => {
+    const calls: string[] = [];
+    const f = fake([ev(1, 'Invoice', '1', 3), ev(2, 'Invoice', '2')], async (entity, id) => { calls.push(id); return inv(id, '2026-11-30T10:00:00Z'); });
+    await processPendingEvents(50, f.deps, [2]);
+    expect(calls).toEqual(['2']);
+    expect(await processPendingEvents(50, f.deps, [])).toMatchObject({ events: 0 });
+    expect(calls).toEqual(['2']);
+  });
+
+  it('reads the invoices a payment record pays', () => {
+    expect(paymentInvoiceIds(payment('1', ['5', '6']))).toEqual(['5', '6']);
+    expect(paymentInvoiceIds(null)).toEqual([]);
   });
 
   it('a record QuickBooks no longer has is marked inactive', async () => {

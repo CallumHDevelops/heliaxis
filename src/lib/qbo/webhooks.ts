@@ -5,7 +5,7 @@ import { qboFetch, QboApiError } from './client';
 import { toDocRow, type DocEntity, type DocRow } from './docs';
 import { logSync, notifyAdmins } from './store';
 import { NotConnectedError } from './token-manager';
-import { applyQboToInvoices, type ApplySummary } from './payments-apply';
+import { applyQboToInvoices, readPayment, type ApplySummary } from './payments-apply';
 
 /**
  * QuickBooks webhooks (CloudEvents). The route verifies the signature on the raw body, stores each event once
@@ -156,9 +156,9 @@ export function forRealm(events: ParsedEvent[], realmId: string | null): { keep:
   return { keep, ignored: events.length - keep.length };
 }
 
-/** Stores verified events once each: a duplicate event_id is ignored, never re-processed. Returns how many were new. */
-export async function storeEvents(events: ParsedEvent[]): Promise<number> {
-  if (!events.length) return 0;
+/** Stores verified events once each: a duplicate event_id is ignored, never re-processed. Returns the ids of the new rows. */
+export async function storeEvents(events: ParsedEvent[]): Promise<number[]> {
+  if (!events.length) return [];
   // The same id twice in one delivery: keep the first.
   const seen = new Set<string>();
   const rows = events
@@ -166,7 +166,7 @@ export async function storeEvents(events: ParsedEvent[]): Promise<number> {
     .map((e) => ({ event_id: e.event_id, event_type: e.event_type, entity: e.entity, qbo_id: e.qbo_id, realm_id: e.realm_id, occurred_at: e.occurred_at, payload: e.payload }));
   const { data, error } = await createAdminClient().from('qbo_webhook_events').upsert(rows, { onConflict: 'event_id', ignoreDuplicates: true }).select('id');
   if (error) throw new Error('Could not store the QuickBooks events');
-  return (data ?? []).length;
+  return ((data ?? []) as { id: number }[]).map((r) => Number(r.id));
 }
 
 /** QuickBooks' "last updated" time of a record, for not overwriting a newer copy with an older one. */
@@ -189,9 +189,12 @@ export type PendingEvent = { id: number; event_id: string; entity: string | null
 
 /** What processing needs from the database and QuickBooks; passed in so it is tested without either. */
 export type ProcessDeps = {
-  loadPending: (limit: number) => Promise<PendingEvent[]>;
+  /** Unprocessed events with attempts left; with `ids`, only those events. */
+  loadPending: (limit: number, ids?: number[]) => Promise<PendingEvent[]>;
   /** GET <entity>/<id>; returns the record, or null if QuickBooks says it no longer exists. */
   fetchEntity: (entity: DocEntity, id: string) => Promise<Obj | null>;
+  /** The copy of a record already in qbo_docs, or null. */
+  storedDoc: (entity: DocEntity, id: string) => Promise<Obj | null>;
   saveDoc: (row: DocRow) => Promise<'saved' | 'older'>;
   markDeleted: (entity: DocEntity, id: string) => Promise<void>;
   markEvents: (ids: number[], outcome: { ok: boolean; error: string | null; attempts: (id: number) => number }) => Promise<void>;
@@ -204,12 +207,22 @@ export type ProcessResult = { events: number; records: number; saved: number; de
 /** True when QuickBooks says the record is not there (deleted): HTTP 404, or its "object not found" code 610. */
 export const isNotFound = (e: unknown) => e instanceof QboApiError && (e.status === 404 || e.qboCode === '610');
 
+/** The QuickBooks invoices a Payment record is applied to. Pure. */
+export function paymentInvoiceIds(doc: Obj | null): string[] {
+  if (!doc) return [];
+  return readPayment({ qbo_id: s(doc.Id) ?? '', total_pence: null, balance_pence: null, active: true, txn_date: null, doc }).allocations.map((a) => a.invoiceQboId);
+}
+
 /**
- * Processes up to `limit` stored events: each changed record is read once from QuickBooks (whatever order the
- * events came in), saved to qbo_docs (deleted → active false), then payments are applied to HAP's invoices.
+ * Processes up to `limit` stored events (with `ids`, only those: the webhook route passes the events it has just
+ * stored, so a burst of deliveries never spends the retries of older failed events; those are left to the daily cron).
+ * Each changed record is read once from QuickBooks (whatever order the events came in) and saved to qbo_docs
+ * (deleted → active false). For a Payment, every invoice it pays now or paid before is read too, so the invoice's
+ * balance is as fresh as the payment. Then payments are applied to HAP's invoices.
  */
-export async function processPendingEvents(limit = 50, deps: ProcessDeps = dbDeps): Promise<ProcessResult> {
-  const pending = await deps.loadPending(limit);
+export async function processPendingEvents(limit = 50, deps: ProcessDeps = dbDeps, ids?: number[]): Promise<ProcessResult> {
+  if (ids && !ids.length) return { events: 0, records: 0, saved: 0, deleted: 0, ignored: 0, failed: 0, notConnected: false, applied: null };
+  const pending = await deps.loadPending(limit, ids);
   const res: ProcessResult = { events: pending.length, records: 0, saved: 0, deleted: 0, ignored: 0, failed: 0, notConnected: false, applied: null };
   if (!pending.length) return res;
 
@@ -231,7 +244,26 @@ export async function processPendingEvents(limit = 50, deps: ProcessDeps = dbDep
   }
 
   const changed: DocRow[] = [];
+  const fetched = new Set<string>(); // entity:id read in this run
   let gaveUp = 0;
+  // Reads one record from QuickBooks and saves it (once per run).
+  const refresh = async (entity: DocEntity, id: string) => {
+    const key = `${entity}:${id}`;
+    if (fetched.has(key)) return;
+    const raw = await deps.fetchEntity(entity, id);
+    fetched.add(key);
+    res.records++;
+    if (!raw) {
+      await deps.markDeleted(entity, id);
+      res.deleted++;
+      changed.push({ ...emptyRow(entity, id), active: false });
+      return;
+    }
+    const row = toDocRow(entity, raw);
+    if (!row) return;
+    if ((await deps.saveDoc(row)) === 'saved') res.saved++;
+    changed.push(row);
+  };
   for (const [k, evs] of groups) {
     const cut = k.indexOf(':');
     const entity = k.slice(0, cut) as DocEntity;
@@ -239,18 +271,13 @@ export async function processPendingEvents(limit = 50, deps: ProcessDeps = dbDep
     const ids = evs.map((e) => e.id);
     const next = (eid: number) => attemptsOf(pending, eid) + 1;
     try {
-      const raw = await deps.fetchEntity(entity, id);
-      res.records++;
-      if (!raw) {
-        await deps.markDeleted(entity, id);
-        res.deleted++;
-        changed.push({ ...emptyRow(entity, id), active: false });
-      } else {
-        const row = toDocRow(entity, raw);
-        if (row) {
-          if ((await deps.saveDoc(row)) === 'saved') res.saved++;
-          changed.push(row);
-        }
+      // A Payment: the invoices it paid before this change (from the stored copy) as well as those it pays now.
+      const before = entity === 'Payment' ? paymentInvoiceIds(await deps.storedDoc(entity, id)) : [];
+      await refresh(entity, id);
+      if (entity === 'Payment') {
+        const nowRow = changed.find((d) => d.entity === 'Payment' && d.qbo_id === id);
+        const after = nowRow?.active ? paymentInvoiceIds(nowRow.doc as Obj) : [];
+        for (const inv of new Set([...before, ...after])) await refresh('Invoice', inv);
       }
       await deps.markEvents(ids, { ok: true, error: null, attempts: next });
     } catch (e) {
@@ -296,14 +323,14 @@ const emptyRow = (entity: DocEntity, id: string): DocRow => ({
 const db = () => createAdminClient();
 
 const dbDeps: ProcessDeps = {
-  async loadPending(limit) {
-    const { data, error } = await db()
+  async loadPending(limit, ids) {
+    let q = db()
       .from('qbo_webhook_events')
       .select('id, event_id, entity, qbo_id, attempts')
       .is('processed_at', null)
-      .lt('attempts', MAX_ATTEMPTS)
-      .order('received_at', { ascending: true })
-      .limit(limit);
+      .lt('attempts', MAX_ATTEMPTS);
+    if (ids) q = q.in('id', ids);
+    const { data, error } = await q.order('received_at', { ascending: true }).limit(limit);
     if (error) throw new Error('Could not read the QuickBooks events');
     return (data ?? []) as PendingEvent[];
   },
@@ -315,6 +342,11 @@ const dbDeps: ProcessDeps = {
       if (isNotFound(e)) return null;
       throw e;
     }
+  },
+  async storedDoc(entity, id) {
+    const { data, error } = await db().from('qbo_docs').select('doc').eq('entity', entity).eq('qbo_id', id).maybeSingle();
+    if (error) throw new Error(`Reading ${entity} failed`);
+    return (data as { doc?: Obj } | null)?.doc ?? null;
   },
   async saveDoc(row) {
     const { data } = await db().from('qbo_docs').select('doc').eq('entity', row.entity).eq('qbo_id', row.qbo_id).maybeSingle();
@@ -343,7 +375,29 @@ const dbDeps: ProcessDeps = {
   },
 };
 
-/** For the webhook route: one log line per delivery (counts only). */
+/** For the webhook route: one log line per authenticated delivery (counts only). */
 export async function logDelivery(status: 'ok' | 'error', error: string | null, httpStatus: number) {
   await logSync({ direction: 'pull', entity: 'webhook', callClass: 'Auth', status, error, httpStatus });
+}
+
+/** At most one sync-log row per reason in this window (per server instance) for requests that are refused before they are authenticated. */
+export const REJECT_LOG_WINDOW_MS = 60 * 60_000;
+const lastRejectLogged = new Map<string, number>();
+
+/** True if a refusal for `reason` at `now` should be written to the sync log (and records it). Pure apart from the window state. */
+export function shouldLogRejection(reason: string, now: number): boolean {
+  const last = lastRejectLogged.get(reason);
+  if (last !== undefined && now - last < REJECT_LOG_WINDOW_MS) return false;
+  lastRejectLogged.set(reason, now);
+  return true;
+}
+
+/**
+ * A refused, unauthenticated request (bad or missing signature, or no verifier configured). Anyone can send these, so
+ * they go to the server log, and to the sync log at most once an hour per reason, so the admin log cannot be flooded.
+ */
+export async function logRejection(reason: string, httpStatus: number, now = Date.now()) {
+  console.warn(`[qbo webhook] refused (${httpStatus}): ${reason}`);
+  if (!shouldLogRejection(reason, now)) return;
+  await logSync({ direction: 'pull', entity: 'webhook', callClass: 'Auth', status: 'error', error: `${reason} (further refusals within the hour are not logged here)`, httpStatus }).catch(() => null);
 }
