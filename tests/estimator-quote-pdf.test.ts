@@ -85,16 +85,8 @@ describe('the PDF and the email', () => {
 describe('the panel layout in the PDF', () => {
   it('draws the panels and the outline on the roof picture, and says it is for illustration', async () => {
     const f = buildQuoteFacts({ ...args, settings: DEFAULT_SETTINGS });
-    // A plain grey square stands in for the aerial picture.
-    const { PNG } = await import('pngjs').catch(() => ({ PNG: null }));
-    let png: Uint8Array;
-    if (PNG) {
-      const img = new PNG({ width: 64, height: 64 });
-      img.data.fill(160);
-      png = new Uint8Array(PNG.sync.write(img));
-    } else {
-      png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
-    }
+    // A 1-pixel PNG stands in for the aerial picture.
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'));
     const centre = { lat: 51.585, lng: -2.72 };
     const panels = Array.from({ length: f.panels }, (_, k) => ({ lat: centre.lat - 0.00002, lng: centre.lng + (k - f.panels / 2) * 0.000016, o: 'p' as const, az: 180, pt: 35 }));
     const outline = [{ lat: 51.58506, lng: -2.7202 }, { lat: 51.58506, lng: -2.7198 }, { lat: 51.58494, lng: -2.7198 }, { lat: 51.58494, lng: -2.7202 }];

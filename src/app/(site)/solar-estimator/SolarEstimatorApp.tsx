@@ -243,24 +243,288 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
     go(1);
   }
 
+  // The question card: in the banner beside the promise on the first question, on its own after that.
+  const card = (
+      <div className="est-card est-wiz">
+        {looking && <Finding address={picker ? query : [house, postcode].filter(Boolean).join(', ')} done={lookDone} />}
+        {building && <Finding lines={BUILDING} pace={480} address={knownAddress || 'Your estimate is nearly ready.'} done={false} />}
+        <div className="est-prog" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-label={`Question ${step + 1} of ${STEPS.length}`}>
+          {STEPS.map((s, i) => (
+            <span key={s} className={i < step ? 'done' : i === step ? 'now' : ''}>
+              <i />
+              <em>{s}</em>
+            </span>
+          ))}
+        </div>
+        <p className="est-stepof" aria-hidden="true">
+          Step {step + 1} of {STEPS.length}
+        </p>
+
+        <div className={`est-q est-q--${dirn}`} key={`${step}-${roofChoice}`}>
+          {step === 0 && (
+            <>
+              <h2>Where is the property?</h2>
+              <p className="est-sub">Your postcode gives us the sunshine for your area.</p>
+              <div className="est-opts two">
+                <Opt on={who === 'home'} onClick={() => { setWho('home'); setDaytime((d) => (['out', 'some', 'home'].includes(d) ? d : 'some')); }} title="A home" sub="House, bungalow, flat with its own roof" />
+                <Opt on={who === 'business'} onClick={() => { setWho('business'); setDaytime((d) => (['office', 'long', 'always', 'evening'].includes(d) ? d : 'office')); }} title="A business" sub="Shop, farm, warehouse, office" />
+              </div>
+              {picker ? (
+                <div className="est-pick">
+                  <label className="est-lab" htmlFor="est-find">
+                    Your address
+                  </label>
+                  <input
+                    id="est-find"
+                    className="est-input"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setPickedId('');
+                      setSugs([]);
+                    }}
+                    placeholder="Start typing your house number and postcode"
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
+                    role="combobox"
+                    aria-expanded={sugs.length > 0 && !pickedId}
+                    aria-controls="est-sugs"
+                    onKeyDown={(e) => e.key === 'Enter' && canNext && void nextFromWhere()}
+                  />
+                  {query.trim().length >= 6 && sugs.length === 0 && !pickedId && (
+                    <p className="est-hint">
+                      Cannot see it?{' '}
+                      <button type="button" className="est-link" onClick={() => setTyped(true)}>
+                        Enter your postcode and house number instead
+                      </button>
+                    </p>
+                  )}
+                  {sugs.length > 0 && !pickedId && (
+                    <ul id="est-sugs" className="est-sugs" role="listbox">
+                      {sugs.map((sg) => (
+                        <li key={sg.id} role="option" aria-selected="false">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPickedId(sg.id);
+                              setQuery(sg.address);
+                              setSugs([]);
+                              const m = sg.address.match(/[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}/i);
+                              if (m) setPostcode(m[0].toUpperCase());
+                            }}
+                          >
+                            {sg.address}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+              <div className={`est-addr${roofLookup && !skipLookup ? '' : ' one'}`}>
+              <div>
+              <label className="est-lab" htmlFor="est-pc">
+                Postcode
+              </label>
+              <input id="est-pc" className="est-input" value={postcode} onChange={(e) => setPostcode(e.target.value.toUpperCase())} placeholder="e.g. NP15 1DG" autoComplete="postal-code" inputMode="text" onKeyDown={(e) => e.key === 'Enter' && canNext && void nextFromWhere()} />
+              </div>
+              {roofLookup && !skipLookup && (
+                <div>
+                  <label className="est-lab" htmlFor="est-house">
+                    House number or name
+                  </label>
+                  <input id="est-house" className="est-input" value={house} onChange={(e) => setHouse(e.target.value)} placeholder="e.g. 2 Marine Terrace" autoComplete="address-line1" onKeyDown={(e) => e.key === 'Enter' && canNext && void nextFromWhere()} />
+                </div>
+              )}
+              </div>
+              )}
+              {roofLookup && !skipLookup && <p className="est-hint">We find your roof from satellite pictures, so there is nothing to measure or guess.{' '}<button type="button" className="est-link" onClick={() => setSkipLookup(true)}>I would rather answer a few roof questions</button></p>}
+              {!picker && postcode && !pcOk && <p className="est-hint">Enter a full UK postcode, such as CF10 1AA.</p>}
+            </>
+          )}
+          {step === 1 && roofChoice === 'ask' && roofHit && (
+            <>
+              <h2>Is this your home?</h2>
+              <p className="est-sub">{roofHit.address}. We worked out the roof from this picture: nothing to answer.</p>
+              <div className="est-confirm">
+                {roofHit.map && <div className="est-confirm__map"><SolarMap map={roofHit.map} panels={0} address={roofHit.address} plain /></div>}
+              <div className="est-found">
+                <div>
+                  <b>Main roof face</b>
+                  <span>
+                    Faces {compassWord(roofHit.roof.bearing)} · {roofHit.roof.angle}° pitch · about {roofHit.roof.areaM2} m²
+                  </span>
+                </div>
+                <div>
+                  <b>Room for about {roofHit.roof.maxPanels} panels</b>
+                  <span>{roofHit.roof.shade === 'none' ? 'Little shading' : roofHit.roof.shade === 'some' ? 'Some shading' : 'Quite a lot of shading'}{roofHit.imageryDate ? ` · satellite picture from ${roofHit.imageryDate}` : ''}</span>
+                </div>
+              </div>
+              <div className="est-opts two">
+                <Opt on={false} onClick={() => { const r = roofHit.roof; setDir(r.direction); setShade(r.shade); setRoofChoice('yes'); go(3); }} title="Yes, that's my home" sub="Use this roof" />
+                <Opt on={false} onClick={() => setRoofChoice('no')} title="No, wrong building" sub="Answer a few roof questions instead" />
+              </div>
+              </div>
+              <p className="est-hint">Includes solar data from Google. It is a model from aerial pictures, so the survey confirms it.</p>
+            </>
+          )}
+          {step === 1 && roofChoice !== 'ask' && (
+            <>
+              {lookNote && <p className="est-hint">{lookNote}</p>}
+              <h2>Which way does your main roof face?</h2>
+              <p className="est-sub">Look at the roof with the most space. Not sure? Pick “Not sure” and we assume a typical house.</p>
+              <div className="est-opts six">
+                {DIRECTIONS.map((d) => (
+                  <Opt key={d.key} on={dir === d.key} onClick={() => setDir(d.key)} title={SHORT_DIR[d.key]} icon={<Compass deg={d.aspect} />} />
+                ))}
+                <Opt on={false} onClick={() => { setDir('se_sw'); setPitch('typical'); go(2); }} title="Not sure" icon={<span className="est-q-mark">?</span>} />
+              </div>
+              <h2 className="est-h2">How steep is it?</h2>
+              <div className="est-opts four">
+                {PITCHES.map((p) => (
+                  <Opt key={p.key} on={pitch === p.key} onClick={() => setPitch(p.key)} title={p.label} sub={`about ${p.angle}°`} icon={<RoofIcon angle={p.angle} />} />
+                ))}
+              </div>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <h2>Does anything shade the roof?</h2>
+              <p className="est-sub">Trees, a tall building next door, a chimney. Shade cuts how much the panels make.</p>
+              <div className="est-opts three">
+                <Opt on={shade === 'none'} onClick={() => pickThen(() => setShade('none'))} title="Hardly any" sub="Open roof, sun most of the day" />
+                <Opt on={shade === 'some'} onClick={() => pickThen(() => setShade('some'))} title="Some" sub="Shaded for part of the day" />
+                <Opt on={shade === 'lots'} onClick={() => pickThen(() => setShade('lots'))} title="A lot" sub="Shaded for much of the day" />
+              </div>
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <h2>How much electricity do you use?</h2>
+              <p className="est-sub">Check a bill. A typical home spends about £90 to £150 a month; if you have it, your yearly kWh is more exact.</p>
+              <div className="est-seg" role="group" aria-label="How to enter usage">
+                <button type="button" className={kind === 'bill' ? 'on' : ''} aria-pressed={kind === 'bill'} onClick={() => setKind('bill')}>
+                  Monthly bill
+                </button>
+                <button type="button" className={kind === 'kwh' ? 'on' : ''} aria-pressed={kind === 'kwh'} onClick={() => setKind('kwh')}>
+                  Yearly kWh
+                </button>
+              </div>
+              {kind === 'bill' ? (
+                <div className="est-slide">
+                  <div className="est-big">
+                    {gbp(bill)}
+                    <small>/month</small>
+                  </div>
+                  <input type="range" min={30} max={who === 'home' ? 400 : 3000} step={who === 'home' ? 5 : 25} value={bill} onChange={(e) => setBill(Number(e.target.value))} aria-label="Monthly electricity bill in pounds" />
+                </div>
+              ) : (
+                <div className="est-slide">
+                  <div className="est-big">
+                    {num(kwh)}
+                    <small>kWh/year</small>
+                  </div>
+                  <input type="range" min={1000} max={who === 'home' ? 15000 : 150000} step={who === 'home' ? 100 : 1000} value={kwh} onChange={(e) => setKwh(Number(e.target.value))} aria-label="Yearly electricity use in kilowatt hours" />
+                </div>
+              )}
+            </>
+          )}
+          {step === 4 && (
+            <>
+              {who === 'business' ? (
+                <>
+                  <h2>When is your business open?</h2>
+                  <p className="est-sub">Solar makes power in daylight, so the more of your electricity you use while the sun is up, the more you save.</p>
+                  <div className="est-opts two">
+                    {BUSINESS_HOURS.map((h) => (
+                      <Opt key={h.key} on={daytime === h.key} onClick={() => pickThen(() => setDaytime(h.key))} title={h.label} sub={h.sub} />
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2>Who is in during the day?</h2>
+                  <p className="est-sub">Solar makes power in daylight. The more you use then, the more you save.</p>
+                  <div className="est-opts three">
+                    <Opt on={daytime === 'out'} onClick={() => pickThen(() => setDaytime('out'))} title="Out at work" sub="Mostly empty 9 to 5" />
+                    <Opt on={daytime === 'some'} onClick={() => pickThen(() => setDaytime('some'))} title="Some of the time" sub="Part-time or shifts" />
+                    <Opt on={daytime === 'home'} onClick={() => pickThen(() => setDaytime('home'))} title="Home most days" sub="Retired, working from home" />
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {step === 5 && (
+            <>
+              <h2>Any of these, now or soon?</h2>
+              <p className="est-sub">They change the size we suggest and how much of the solar you use. Tick any that apply.</p>
+              <div className="est-opts three">
+                <Opt on={battery} onClick={() => setBattery(!battery)} title="Battery storage" sub="Keep daytime solar for the evening" />
+                <Opt on={ev} onClick={() => setEv(!ev)} title="Electric car" sub="Charge at home" />
+                <Opt on={heatpump} onClick={() => setHeatpump(!heatpump)} title="Heat pump" sub="Or planning one" />
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="est-nav">
+          {step > 0 ? (
+            <button type="button" className="est-back" onClick={() => { if (step === 3 && roofChoice === 'yes') { setRoofChoice('ask'); go(1); } else go(step - 1); }}>
+              ← Back
+            </button>
+          ) : (
+            <span />
+          )}
+          {step === 1 && roofChoice === 'ask' ? (
+            <span />
+          ) : step < STEPS.length - 1 ? (
+            <button type="button" className="btn btn-solar" disabled={!canNext} onClick={() => (step === 0 ? void nextFromWhere() : go(step + 1))}>
+              {looking ? 'Finding your roof…' : 'Next'}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-solar" disabled={building} onClick={showEstimate}>
+              {building ? 'Working it out…' : 'Show my estimate'}
+            </button>
+          )}
+        </div>
+        <TalkLine />
+      </div>
+  );
+
   return (
     <>
       {debugText && <textarea readOnly value={debugText} onFocus={(e) => e.currentTarget.select()} aria-label="Roof lookup debug" style={{ position: 'fixed', left: 8, right: 8, bottom: 8, height: 90, zIndex: 9999, fontSize: 11 }} />}
-      {view === 'start' && <section className="est-hero">
-        <div className="glow" />
-        <div className="wrap">
-          <span className="eyebrow">South Wales · Free instant estimate</span>
-          <h1>{who === 'business' ? 'See what solar could do for your business.' : 'See what solar could do for your home.'}</h1>
-          <p>Answer six quick questions. You’ll get a system size, a price range and your savings, and we’ll send you a full quote as a PDF.</p>
-          {who === 'home' && settings.smartOffPeakHours > 0 && (
-            <button type="button" className="est-hero__ai" onClick={() => document.getElementById('est-ai-h')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
-              <i>AI</i> New: see what AI battery technology could save you
-            </button>
-          )}
-          <TrustBar award={settings.award} />
-        </div>
-      </section>}
+      {view === 'start' && (
+        <section className="est-hero est-hero--split">
+          <div className="glow" />
+          <div className="wrap est-hero__grid">
+            <div className="est-hero__say">
+              <span className="eyebrow">South Wales · Free instant estimate</span>
+              <h1>{who === 'business' ? 'See what solar could do for your business.' : 'See what solar could do for your home.'}</h1>
+              <p>Six quick questions, about a minute. We measure your roof from satellite data and work out your savings hour by hour.</p>
+              <ul className="est-hero__get">
+                <li>Your roof measured, with the panels laid out in 3D</li>
+                <li>A price range, your saving and when it pays for itself</li>
+                <li>The battery that suits you, and what AI control adds</li>
+                <li>A full quote as a PDF, no obligation</li>
+              </ul>
+              {who === 'home' && settings.smartOffPeakHours > 0 && (
+                <button type="button" className="est-hero__ai" onClick={() => document.getElementById('est-ai-h')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+                  <i>AI</i> New: see what AI battery technology could save you
+                </button>
+              )}
+              <TrustBar award={settings.award} />
+            </div>
+            <div className="est-wrap est-wrap--start" id="estimator" ref={head} data-phase="start">
+              {card}
+            </div>
+          </div>
+        </section>
+      )}
 
+      {view !== 'start' && (
       <div className={done ? 'est-v5 est-v5--in' : `wrap est-wrap est-wrap--${view}`} id="estimator" ref={head} data-phase={view}>
         {view === 'quiz' && (
           <p className="est-quizhead">
@@ -269,256 +533,12 @@ export function SolarEstimatorApp({ settings, roofLookup = false, addressPicker 
           </p>
         )}
         {!done ? (
-          <div className="est-card est-wiz">
-            {looking && <Finding address={picker ? query : [house, postcode].filter(Boolean).join(', ')} done={lookDone} />}
-            {building && <Finding lines={BUILDING} pace={480} address={knownAddress || 'Your estimate is nearly ready.'} done={false} />}
-            <div className="est-prog" role="progressbar" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1} aria-label={`Question ${step + 1} of ${STEPS.length}`}>
-              {STEPS.map((s, i) => (
-                <span key={s} className={i < step ? 'done' : i === step ? 'now' : ''}>
-                  <i />
-                  <em>{s}</em>
-                </span>
-              ))}
-            </div>
-            <p className="est-stepof" aria-hidden="true">
-              Step {step + 1} of {STEPS.length}
-            </p>
-
-            <div className={`est-q est-q--${dirn}`} key={`${step}-${roofChoice}`}>
-              {step === 0 && (
-                <>
-                  <h2>Where is the property?</h2>
-                  <p className="est-sub">Your postcode gives us the sunshine for your area.</p>
-                  <div className="est-opts two">
-                    <Opt on={who === 'home'} onClick={() => { setWho('home'); setDaytime((d) => (['out', 'some', 'home'].includes(d) ? d : 'some')); }} title="A home" sub="House, bungalow, flat with its own roof" />
-                    <Opt on={who === 'business'} onClick={() => { setWho('business'); setDaytime((d) => (['office', 'long', 'always', 'evening'].includes(d) ? d : 'office')); }} title="A business" sub="Shop, farm, warehouse, office" />
-                  </div>
-                  {picker ? (
-                    <div className="est-pick">
-                      <label className="est-lab" htmlFor="est-find">
-                        Your address
-                      </label>
-                      <input
-                        id="est-find"
-                        className="est-input"
-                        value={query}
-                        onChange={(e) => {
-                          setQuery(e.target.value);
-                          setPickedId('');
-                          setSugs([]);
-                        }}
-                        placeholder="Start typing your house number and postcode"
-                        autoComplete="off"
-                        data-lpignore="true"
-                        data-1p-ignore="true"
-                        data-form-type="other"
-                        role="combobox"
-                        aria-expanded={sugs.length > 0 && !pickedId}
-                        aria-controls="est-sugs"
-                        onKeyDown={(e) => e.key === 'Enter' && canNext && void nextFromWhere()}
-                      />
-                      {query.trim().length >= 6 && sugs.length === 0 && !pickedId && (
-                        <p className="est-hint">
-                          Cannot see it?{' '}
-                          <button type="button" className="est-link" onClick={() => setTyped(true)}>
-                            Enter your postcode and house number instead
-                          </button>
-                        </p>
-                      )}
-                      {sugs.length > 0 && !pickedId && (
-                        <ul id="est-sugs" className="est-sugs" role="listbox">
-                          {sugs.map((sg) => (
-                            <li key={sg.id} role="option" aria-selected="false">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setPickedId(sg.id);
-                                  setQuery(sg.address);
-                                  setSugs([]);
-                                  const m = sg.address.match(/[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}/i);
-                                  if (m) setPostcode(m[0].toUpperCase());
-                                }}
-                              >
-                                {sg.address}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  ) : (
-                  <div className={`est-addr${roofLookup && !skipLookup ? '' : ' one'}`}>
-                  <div>
-                  <label className="est-lab" htmlFor="est-pc">
-                    Postcode
-                  </label>
-                  <input id="est-pc" className="est-input" value={postcode} onChange={(e) => setPostcode(e.target.value.toUpperCase())} placeholder="e.g. NP15 1DG" autoComplete="postal-code" inputMode="text" onKeyDown={(e) => e.key === 'Enter' && canNext && void nextFromWhere()} />
-                  </div>
-                  {roofLookup && !skipLookup && (
-                    <div>
-                      <label className="est-lab" htmlFor="est-house">
-                        House number or name
-                      </label>
-                      <input id="est-house" className="est-input" value={house} onChange={(e) => setHouse(e.target.value)} placeholder="e.g. 2 Marine Terrace" autoComplete="address-line1" onKeyDown={(e) => e.key === 'Enter' && canNext && void nextFromWhere()} />
-                    </div>
-                  )}
-                  </div>
-                  )}
-                  {roofLookup && !skipLookup && <p className="est-hint">We find your roof from satellite pictures, so there is nothing to measure or guess.{' '}<button type="button" className="est-link" onClick={() => setSkipLookup(true)}>I would rather answer a few roof questions</button></p>}
-                  {!picker && postcode && !pcOk && <p className="est-hint">Enter a full UK postcode, such as CF10 1AA.</p>}
-                </>
-              )}
-              {step === 1 && roofChoice === 'ask' && roofHit && (
-                <>
-                  <h2>Is this your home?</h2>
-                  <p className="est-sub">{roofHit.address}. We worked out the roof from this picture: nothing to answer.</p>
-                  <div className="est-confirm">
-                    {roofHit.map && <div className="est-confirm__map"><SolarMap map={roofHit.map} panels={0} address={roofHit.address} plain /></div>}
-                  <div className="est-found">
-                    <div>
-                      <b>Main roof face</b>
-                      <span>
-                        Faces {compassWord(roofHit.roof.bearing)} · {roofHit.roof.angle}° pitch · about {roofHit.roof.areaM2} m²
-                      </span>
-                    </div>
-                    <div>
-                      <b>Room for about {roofHit.roof.maxPanels} panels</b>
-                      <span>{roofHit.roof.shade === 'none' ? 'Little shading' : roofHit.roof.shade === 'some' ? 'Some shading' : 'Quite a lot of shading'}{roofHit.imageryDate ? ` · satellite picture from ${roofHit.imageryDate}` : ''}</span>
-                    </div>
-                  </div>
-                  <div className="est-opts two">
-                    <Opt on={false} onClick={() => { const r = roofHit.roof; setDir(r.direction); setShade(r.shade); setRoofChoice('yes'); go(3); }} title="Yes, that's my home" sub="Use this roof" />
-                    <Opt on={false} onClick={() => setRoofChoice('no')} title="No, wrong building" sub="Answer a few roof questions instead" />
-                  </div>
-                  </div>
-                  <p className="est-hint">Includes solar data from Google. It is a model from aerial pictures, so the survey confirms it.</p>
-                </>
-              )}
-              {step === 1 && roofChoice !== 'ask' && (
-                <>
-                  {lookNote && <p className="est-hint">{lookNote}</p>}
-                  <h2>Which way does your main roof face?</h2>
-                  <p className="est-sub">Look at the roof with the most space. Not sure? Pick “Not sure” and we assume a typical house.</p>
-                  <div className="est-opts six">
-                    {DIRECTIONS.map((d) => (
-                      <Opt key={d.key} on={dir === d.key} onClick={() => setDir(d.key)} title={SHORT_DIR[d.key]} icon={<Compass deg={d.aspect} />} />
-                    ))}
-                    <Opt on={false} onClick={() => { setDir('se_sw'); setPitch('typical'); go(2); }} title="Not sure" icon={<span className="est-q-mark">?</span>} />
-                  </div>
-                  <h2 className="est-h2">How steep is it?</h2>
-                  <div className="est-opts four">
-                    {PITCHES.map((p) => (
-                      <Opt key={p.key} on={pitch === p.key} onClick={() => setPitch(p.key)} title={p.label} sub={`about ${p.angle}°`} icon={<RoofIcon angle={p.angle} />} />
-                    ))}
-                  </div>
-                </>
-              )}
-              {step === 2 && (
-                <>
-                  <h2>Does anything shade the roof?</h2>
-                  <p className="est-sub">Trees, a tall building next door, a chimney. Shade cuts how much the panels make.</p>
-                  <div className="est-opts three">
-                    <Opt on={shade === 'none'} onClick={() => pickThen(() => setShade('none'))} title="Hardly any" sub="Open roof, sun most of the day" />
-                    <Opt on={shade === 'some'} onClick={() => pickThen(() => setShade('some'))} title="Some" sub="Shaded for part of the day" />
-                    <Opt on={shade === 'lots'} onClick={() => pickThen(() => setShade('lots'))} title="A lot" sub="Shaded for much of the day" />
-                  </div>
-                </>
-              )}
-              {step === 3 && (
-                <>
-                  <h2>How much electricity do you use?</h2>
-                  <p className="est-sub">Check a bill. A typical home spends about £90 to £150 a month; if you have it, your yearly kWh is more exact.</p>
-                  <div className="est-seg" role="group" aria-label="How to enter usage">
-                    <button type="button" className={kind === 'bill' ? 'on' : ''} aria-pressed={kind === 'bill'} onClick={() => setKind('bill')}>
-                      Monthly bill
-                    </button>
-                    <button type="button" className={kind === 'kwh' ? 'on' : ''} aria-pressed={kind === 'kwh'} onClick={() => setKind('kwh')}>
-                      Yearly kWh
-                    </button>
-                  </div>
-                  {kind === 'bill' ? (
-                    <div className="est-slide">
-                      <div className="est-big">
-                        {gbp(bill)}
-                        <small>/month</small>
-                      </div>
-                      <input type="range" min={30} max={who === 'home' ? 400 : 3000} step={who === 'home' ? 5 : 25} value={bill} onChange={(e) => setBill(Number(e.target.value))} aria-label="Monthly electricity bill in pounds" />
-                    </div>
-                  ) : (
-                    <div className="est-slide">
-                      <div className="est-big">
-                        {num(kwh)}
-                        <small>kWh/year</small>
-                      </div>
-                      <input type="range" min={1000} max={who === 'home' ? 15000 : 150000} step={who === 'home' ? 100 : 1000} value={kwh} onChange={(e) => setKwh(Number(e.target.value))} aria-label="Yearly electricity use in kilowatt hours" />
-                    </div>
-                  )}
-                </>
-              )}
-              {step === 4 && (
-                <>
-                  {who === 'business' ? (
-                    <>
-                      <h2>When is your business open?</h2>
-                      <p className="est-sub">Solar makes power in daylight, so the more of your electricity you use while the sun is up, the more you save.</p>
-                      <div className="est-opts two">
-                        {BUSINESS_HOURS.map((h) => (
-                          <Opt key={h.key} on={daytime === h.key} onClick={() => pickThen(() => setDaytime(h.key))} title={h.label} sub={h.sub} />
-                        ))}
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <h2>Who is in during the day?</h2>
-                      <p className="est-sub">Solar makes power in daylight. The more you use then, the more you save.</p>
-                      <div className="est-opts three">
-                        <Opt on={daytime === 'out'} onClick={() => pickThen(() => setDaytime('out'))} title="Out at work" sub="Mostly empty 9 to 5" />
-                        <Opt on={daytime === 'some'} onClick={() => pickThen(() => setDaytime('some'))} title="Some of the time" sub="Part-time or shifts" />
-                        <Opt on={daytime === 'home'} onClick={() => pickThen(() => setDaytime('home'))} title="Home most days" sub="Retired, working from home" />
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-              {step === 5 && (
-                <>
-                  <h2>Any of these, now or soon?</h2>
-                  <p className="est-sub">They change the size we suggest and how much of the solar you use. Tick any that apply.</p>
-                  <div className="est-opts three">
-                    <Opt on={battery} onClick={() => setBattery(!battery)} title="Battery storage" sub="Keep daytime solar for the evening" />
-                    <Opt on={ev} onClick={() => setEv(!ev)} title="Electric car" sub="Charge at home" />
-                    <Opt on={heatpump} onClick={() => setHeatpump(!heatpump)} title="Heat pump" sub="Or planning one" />
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="est-nav">
-              {step > 0 ? (
-                <button type="button" className="est-back" onClick={() => { if (step === 3 && roofChoice === 'yes') { setRoofChoice('ask'); go(1); } else go(step - 1); }}>
-                  ← Back
-                </button>
-              ) : (
-                <span />
-              )}
-              {step === 1 && roofChoice === 'ask' ? (
-                <span />
-              ) : step < STEPS.length - 1 ? (
-                <button type="button" className="btn btn-solar" disabled={!canNext} onClick={() => (step === 0 ? void nextFromWhere() : go(step + 1))}>
-                  {looking ? 'Finding your roof…' : 'Next'}
-                </button>
-              ) : (
-                <button type="button" className="btn btn-solar" disabled={building} onClick={showEstimate}>
-                  {building ? 'Working it out…' : 'Show my estimate'}
-                </button>
-              )}
-            </div>
-            <TalkLine />
-          </div>
+          card
         ) : (
           <Result knownAddress={knownAddress} rates={rates} setRates={setRates} roofHit={roofChoice === 'yes' ? roofHit : null} r={r} withBattery={withBattery} inputs={inputs} settings={live} postcode={postcode} town={roofChoice === 'yes' && roofHit ? (roofHit.address.split(',').at(-2)?.trim() ?? '') : (yieldData?.town ?? '')} source={roofChoice === 'yes' && roofHit ? (roofHit.monthly ? 'pvgis' : 'fallback') : (yieldData?.source ?? 'fallback')} note={yieldNote} controls={{ offPeak, setOffPeak, standing: standing ?? settings.standingPence, setStanding, panelsOwn, setPanelsOwn, sizeMode, setSizeMode, shade, setShade, daytime, setDaytime, battery, setBattery, batteryKwh, setBatteryKwh, phase, setPhase, ev, setEv, heatpump, setHeatpump }} onRestart={() => { setDone(false); setStep(0); setPanelsOwn(0); setDirn('fwd'); toTop(); }} />
         )}
       </div>
+      )}
     </>
   );
 }

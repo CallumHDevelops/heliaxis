@@ -10,7 +10,7 @@
 .est-hero .wrap{position:relative;z-index:2}
 .est-hero .eyebrow{font-family:var(--mono);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--solar);display:flex;gap:.5rem;align-items:center}
 .est-hero h1{font-size:clamp(1.9rem,4vw,2.9rem);font-weight:900;margin-top:14px;max-width:18ch}
-.est-hero p{margin-top:14px;color:#EDE7D8;max-width:52ch}
+.est-hero p:not(.est-wiz p){margin-top:14px;color:#EDE7D8;max-width:52ch}
 
 .est-app{margin-top:-64px;position:relative;z-index:3;display:grid;grid-template-columns:1fr 1.05fr;gap:20px;padding-bottom:60px}
 .est-card{background:var(--card);border:1px solid var(--line);border-radius:3px}
@@ -196,7 +196,7 @@ a.est-link{display:inline-block}
 .est-hero .wrap,.est-wrap{padding-left:24px;padding-right:24px;box-sizing:border-box}
 .est-hero .eyebrow{font-size:.66rem}
 .est-hero h1{font-size:clamp(1.35rem,2.6vw,1.9rem);margin-top:8px;max-width:none;line-height:1.1}
-.est-hero p{margin-top:8px;font-size:.9rem;max-width:68ch}
+.est-hero p:not(.est-wiz p){margin-top:8px;font-size:.9rem;max-width:68ch}
 .est-wrap{margin-top:-40px;padding-bottom:28px}
 .est-prog{padding:14px 22px 0}
 .est-q{padding:14px 22px 2px}
@@ -218,12 +218,12 @@ a.est-link{display:inline-block}
 @media(max-width:840px){
   .est-opts.six{grid-template-columns:repeat(3,minmax(0,1fr))}
   .est-addr{grid-template-columns:minmax(0,1fr)}
-  .est-hero p{display:none}
+  .est-hero p:not(.est-wiz p){display:none}
 }
 @media(max-height:760px) and (min-width:841px){
   .est-opt small{display:none}
   .est-hero{padding-top:12px}
-  .est-hero p{display:none}
+  .est-hero p:not(.est-wiz p){display:none}
 }
 
 /* ── The report: a dashboard that fits one screen on a laptop ───────────────── */
