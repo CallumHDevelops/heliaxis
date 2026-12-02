@@ -6,19 +6,24 @@ import {
   chaserText,
   FINANCE_TOOLS,
   freshnessOf,
+  hapInvoiceLine,
   invoiceCard,
   matchParties,
   mayUseFinance,
   NO_FINANCE,
   overdueInvoices,
+  pagedRead,
   periodOf,
   pickProject,
   receivedIn,
   runFinanceTool,
   safeExtra,
+  unsentDraftsFor,
   type FinanceDeps,
+  type QboInvoiceState,
   type ProjectHit,
 } from '@/lib/assistant/finance-tools';
+import { FINANCE_DRAFT, visibleDrafts } from '@/lib/assistant/finance-drafts';
 import type { AssistantAction } from '@/lib/assistant/tools';
 import type { FinanceModel } from '@/lib/finance/read-model';
 import { DEFAULT_SETTINGS } from '@/lib/finance/settings';
@@ -79,13 +84,14 @@ function deps(over: Partial<FinanceDeps> = {}) {
   const d: FinanceDeps = {
     profile: spy('profile', async () => FINANCE_USER),
     model: spy('model', async () => model()),
+    refresh: spy('refresh', async () => 'refreshed' as const),
     qboPayments: spy('qboPayments', async () => [doc({ qbo_id: 'p1', txn_date: '2026-11-03', total_pence: 120000 }), doc({ qbo_id: 'p2', txn_date: '2026-11-30', total_pence: 5050 }), doc({ qbo_id: 'p3', txn_date: '2026-12-01', total_pence: 999 })]),
     hapPayments: spy('hapPayments', async () => [{ amount_pence: 120000 }]),
     hapInvoicesFor: spy('hapInvoicesFor', async () => []),
     findProjects: spy('findProjects', async () => [project]),
     createDraft: spy('createDraft', async () => ({ ok: true as const, value: row() })),
     findInvoice: spy('findInvoice', async () => row({ status: 'sent', qbo_invoice_id: '130', qbo_doc_number: '1001', due_date: '2026-11-15', gross_pence: 120000, qbo_total_pence: 120000 })),
-    qboOpenBalance: spy('qboOpenBalance', async () => 120000),
+    qboInvoiceStates: spy('qboInvoiceStates', async () => states({ '130': 120000 })),
     contactOf: spy('contactOf', async () => ({ name: 'Henry Price', email: 'henry@example.com', phone: '07700900123', enquiry_id: 'e1' })),
     saveDraft: spy('saveDraft', async () => 'd1'),
     log: spy('log', async () => undefined),
@@ -94,6 +100,8 @@ function deps(over: Partial<FinanceDeps> = {}) {
   };
   return { d, calls };
 }
+/** Synced QuickBooks invoice copies: a number is an open balance, 'void' a voided or deleted copy. */
+const states = (m: Record<string, number | 'void'>) => new Map<string, QboInvoiceState>(Object.entries(m).map(([k, v]) => [k, v === 'void' ? { active: false, balance_pence: 0 } : { active: true, balance_pence: v }]));
 const me = { id: '00000000-0000-0000-0000-000000000001', name: 'Esther Davies' };
 
 describe('who may use the finance tools', () => {
@@ -150,7 +158,7 @@ describe('pure helpers', () => {
     expect(matchParties(parties, ' ')).toEqual([]);
   });
 
-  it('freshness: says the age when older than the setting, never calls QuickBooks', () => {
+  it('freshness: says the age when older than the setting', () => {
     expect(freshnessOf(model(), NOW)).toMatchObject({ as_of: '2026-12-02T08:00:00Z', stale: false });
     const old = freshnessOf(model({ freshness: { syncedAt: '2026-11-29T10:00:00Z', reportsAt: null, stale: true, connected: true } }), NOW);
     expect(old.stale).toBe(true);
@@ -209,6 +217,29 @@ describe('pure helpers', () => {
     expect(w.body).not.toContain('\n');
   });
 
+  it('HAP invoice lines: no QuickBooks read at all gives no figure for any of them', () => {
+    expect(hapInvoiceLine(row({ status: 'sent', qbo_invoice_id: '130', gross_pence: 1000, paid_pence: 0 }), null).left_to_pay).toBeNull();
+    expect(hapInvoiceLine(row({ status: 'part_paid', qbo_invoice_id: '130', gross_pence: 1000 }), states({ '130': 400 })).left_to_pay).toBe('£4.00');
+  });
+
+  it('a failed page read throws instead of returning a short list', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => ({ i }));
+    await expect(pagedRead(async (from) => (from === 0 ? { data: full, error: null } : { data: null, error: { message: 'boom' } }))).rejects.toThrow();
+    await expect(pagedRead(async () => ({ data: null, error: { message: 'boom' } }))).rejects.toThrow();
+    expect(await pagedRead(async (from) => ({ data: from === 0 ? full : [{ i: 1 }], error: null }))).toHaveLength(1001);
+  });
+
+  it('payment chasers (they carry the amount owed) are hidden from people without Finance access', async () => {
+    const rows = [{ kind: 'email', subject: 'Hello', body: 'a', purpose: null }, { kind: 'email', subject: 'Invoice 1001: payment reminder', body: '£1,200.00', purpose: FINANCE_DRAFT }];
+    expect(visibleDrafts(rows, false)).toEqual([rows[0]]);
+    expect(visibleDrafts(rows, true)).toEqual(rows);
+    expect(await unsentDraftsFor(rows, me.id, async () => CRM_ONLY)).toEqual([{ kind: 'email', subject: 'Hello', body: 'a' }]);
+    expect(await unsentDraftsFor(rows, me.id, async () => FINANCE_USER)).toHaveLength(2);
+    const profile = vi.fn(async () => CRM_ONLY);
+    expect(await unsentDraftsFor([rows[0]], me.id, profile)).toHaveLength(1);
+    expect(profile).not.toHaveBeenCalled();
+  });
+
   it('the model’s extra sentence may not carry a figure', () => {
     expect(safeExtra('Hope all is well.')).toBe('Hope all is well.');
     expect(safeExtra('Please pay £500 now')).toBe('');
@@ -257,12 +288,89 @@ describe('finance_lookup', () => {
     expect(out.payments_recorded_in_hap.what).toMatch(/never add/);
   });
 
-  it('stale data: the answer carries its age; still no live call (the tool has no QuickBooks dependency)', async () => {
-    const { d } = deps({ model: async () => model({ freshness: { syncedAt: '2026-11-30T10:00:00Z', reportsAt: null, stale: true, connected: true } }) });
+  const STALE = model({ freshness: { syncedAt: '2026-11-30T10:00:00Z', reportsAt: null, stale: true, connected: true } });
+
+  it('fresh data: answered from the synced copy, no refresh', async () => {
+    const { d, calls } = deps();
+    await runFinanceTool('finance_lookup', { question: 'summary' }, me, [], d);
+    expect(calls.refresh).toBeUndefined();
+    expect(calls.model).toHaveLength(1);
+  });
+
+  it('stale data and QuickBooks connected: refreshes from QuickBooks first, then answers from the new copy', async () => {
+    let n = 0;
+    const { d, calls } = deps({ model: async () => (n++ ? model({ bank: { total: 999, accounts: [] } }) : STALE) });
     const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'summary' }, me, [], d));
+    expect(calls.refresh).toEqual([[me.id]]);
+    expect(out.stale).toBe(false);
+    expect(out.bank).toBe('£9.99');
+    expect(out.refresh_note).toBeUndefined();
+  });
+
+  it('stale data and the refresh did not finish: the last synced figures with their age and a note', async () => {
+    const loads = vi.fn(async () => STALE);
+    const { d } = deps({ model: loads, refresh: async () => 'failed' });
+    const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'summary' }, me, [], d));
+    expect(loads).toHaveBeenCalledTimes(1);
     expect(out.stale).toBe(true);
     expect(out.stale_note).toContain('2 days old');
+    expect(out.refresh_note).toMatch(/did not finish/);
     expect(out).toMatchObject({ bank: '£12,345.67', owed_to_us: '£2,000.50', overdue_from_customers: '£1,500.50', supplier_bills_due_this_week: '£400.00' });
+  });
+
+  it('stale data but QuickBooks not connected: no refresh attempted, the age is given', async () => {
+    const { d, calls } = deps({ model: async () => model({ freshness: { syncedAt: '2026-11-30T10:00:00Z', reportsAt: null, stale: true, connected: false } }) });
+    const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'summary' }, me, [], d));
+    expect(calls.refresh).toBeUndefined();
+    expect(out.stale_note).toContain('2 days old');
+  });
+
+  it('received: a failed read is "not available", never £0.00', async () => {
+    const { d } = deps({ qboPayments: async () => { throw new Error('timeout'); }, hapPayments: async () => { throw new Error('timeout'); } });
+    const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'received', month: '2026-11' }, me, [], d));
+    expect(out.received).toBeNull();
+    expect(out.payments_recorded_in_hap).toBeNull();
+    expect(out.unavailable).toMatch(/received and payments_recorded_in_hap/);
+    expect(out.note).toMatch(/not available/);
+    expect(JSON.stringify({ ...out, unavailable: '' })).not.toContain('£0.00');
+  });
+
+  it('received: only the HAP read failed, the QuickBooks figure still given', async () => {
+    const { d } = deps({ hapPayments: async () => { throw new Error('x'); } });
+    const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'received', month: '2026-11' }, me, [], d));
+    expect(out.received.amount).toBe('£1,250.50');
+    expect(out.payments_recorded_in_hap).toBeNull();
+    expect(out.unavailable).toMatch(/^payments_recorded_in_hap:/);
+  });
+
+  it('customer_balance: HAP invoices only show what is owed from the synced QuickBooks copy', async () => {
+    const invs = [
+      row({ id: 'a', status: 'draft', gross_pence: 50000 }),
+      row({ id: 'b', kind: 'credit_note', status: 'pushed', qbo_invoice_id: '140', qbo_doc_number: 'CN1', gross_pence: 50000 }),
+      row({ id: 'c', status: 'sent', qbo_invoice_id: '130', qbo_doc_number: '1001', gross_pence: 120000 }),
+      row({ id: 'd', status: 'sent', qbo_invoice_id: '131', qbo_doc_number: '1004', gross_pence: 80000 }),
+      row({ id: 'e', status: 'sent', qbo_invoice_id: '132', qbo_doc_number: '1005', gross_pence: 30000 }),
+    ];
+    const read = vi.fn(async () => states({ '130': 70000, '131': 'void' }));
+    const { d } = deps({ hapInvoicesFor: async () => [{ customer: 'Henry Price', project_ref: 'HX-0170PV', invoices: invs }], qboInvoiceStates: read });
+    const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'customer_balance', customer: 'Henry Price' }, me, [], d));
+    expect(read).toHaveBeenCalledWith(['140', '130', '131', '132']);
+    expect(out.hap_invoices.map((i: { number: string; left_to_pay: string | null }) => [i.number, i.left_to_pay])).toEqual([
+      ['(draft, not in QuickBooks yet)', null],
+      ['CN1', null],
+      ['1001', '£700.00'],
+      ['1004', null],
+      ['1005', null],
+    ]);
+    expect(out.hap_invoices[1]).toMatchObject({ credit: '£500.00' });
+    expect(out.hap_invoices[3].what).toMatch(/Voided or deleted/);
+  });
+
+  it('customer_balance: an unreadable HAP list is null with a note, not an empty list', async () => {
+    const { d } = deps({ hapInvoicesFor: async () => { throw new Error('x'); } });
+    const out = JSON.parse(await runFinanceTool('finance_lookup', { question: 'customer_balance', customer: 'Nobody Here' }, me, [], d));
+    expect(out.hap_invoices).toBeNull();
+    expect(out.note).toMatch(/could not be read/);
   });
 
   it('nothing synced: says there are no figures', async () => {
@@ -322,7 +430,7 @@ describe('prepare_invoice', () => {
 
 describe('draft_payment_chaser', () => {
   it('saves a draft email with the QuickBooks balance, the invoice number and due date; nothing sent', async () => {
-    const { d, calls } = deps({ qboOpenBalance: async () => 70000 });
+    const { d, calls } = deps({ qboInvoiceStates: async () => states({ '130': 70000 }) });
     const actions: AssistantAction[] = [];
     const out = JSON.parse(await runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'email', extra: 'Pay £5 extra' }, me, actions, d));
     expect(out).toMatchObject({ saved: true, status: 'draft', invoice: '1001', still_owed: '£700.00' });
@@ -336,8 +444,8 @@ describe('draft_payment_chaser', () => {
   });
 
   it('only overdue, pushed or sent invoices with something left to pay', async () => {
-    const run = (inv: Partial<InvoiceRow>, bal: number | null = 120000) =>
-      runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'email' }, me, [], deps({ findInvoice: async () => row({ status: 'sent', qbo_invoice_id: '130', qbo_doc_number: '1001', due_date: '2026-11-15', ...inv }), qboOpenBalance: async () => bal }).d);
+    const run = (inv: Partial<InvoiceRow>, bal: number = 120000) =>
+      runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'email' }, me, [], deps({ findInvoice: async () => row({ status: 'sent', qbo_invoice_id: '130', qbo_doc_number: '1001', due_date: '2026-11-15', ...inv }), qboInvoiceStates: async () => states({ '130': bal }) }).d);
     expect(await run({ status: 'paid' })).toMatch(/is paid/);
     expect(await run({ status: 'draft' })).toMatch(/still a draft/);
     expect(await run({ due_date: '2026-12-10' })).toMatch(/not overdue/);
@@ -347,8 +455,26 @@ describe('draft_payment_chaser', () => {
   });
 
   it('falls back to HAP’s own figure only when there is no synced QuickBooks copy', async () => {
-    const { d } = deps({ qboOpenBalance: async () => null, findInvoice: async () => row({ status: 'part_paid', qbo_invoice_id: '130', qbo_doc_number: '1001', due_date: '2026-11-15', gross_pence: 120000, paid_pence: 20000 }) });
+    const { d } = deps({ qboInvoiceStates: async () => new Map(), findInvoice: async () => row({ status: 'part_paid', qbo_invoice_id: '130', qbo_doc_number: '1001', due_date: '2026-11-15', gross_pence: 120000, paid_pence: 20000 }) });
     expect(JSON.parse(await runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'whatsapp' }, me, [], d)).still_owed).toBe('£1,000.00');
+  });
+
+  it('voided or deleted in QuickBooks: refuses, never falls back to HAP’s own figure', async () => {
+    const { d, calls } = deps({ qboInvoiceStates: async () => states({ '130': 'void' }) });
+    expect(await runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'email' }, me, [], d)).toMatch(/voided or deleted in QuickBooks/);
+    expect(calls.saveDraft).toBeUndefined();
+  });
+
+  it('a failed read of the QuickBooks copy: refuses instead of guessing', async () => {
+    const { d, calls } = deps({ qboInvoiceStates: async () => { throw new Error('timeout'); } });
+    expect(await runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'email' }, me, [], d)).toMatch(/could not read/);
+    expect(calls.saveDraft).toBeUndefined();
+  });
+
+  it('a WhatsApp needs a number WhatsApp can use, not just any phone field', async () => {
+    const { d, calls } = deps({ contactOf: async () => ({ name: 'Henry', email: 'h@example.com', phone: '12345', enquiry_id: 'e1' }) });
+    expect(await runFinanceTool('draft_payment_chaser', { invoice: '1001', channel: 'whatsapp' }, me, [], d)).toMatch(/no mobile/);
+    expect(calls.saveDraft).toBeUndefined();
   });
 
   it('no email or mobile: says so instead of saving', async () => {

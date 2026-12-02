@@ -6,6 +6,7 @@ import { DEFAULT_FILTERS, londonDay } from '@/lib/finance/filters';
 import { gbp2, longDay, updatedLabel } from '@/lib/finance/format';
 import { loadFinanceModel, type FinanceModel } from '@/lib/finance/read-model';
 import { cleanSearch } from '@/lib/global-search';
+import { refreshAll, manualRefreshWait } from '@/lib/finance/refresh';
 import { createDraftInvoice, getInvoice, invoiceRow, type CreateOpts, type Result } from '@/lib/invoices/server';
 import type { InvoiceKind, InvoiceRow } from '@/lib/invoices/types';
 import { canAccess, type AccessProfile } from '@/lib/portals';
@@ -13,14 +14,18 @@ import { looksLikeRef, refMatches, refPatterns } from '@/lib/projects/refs';
 import { toPence } from '@/lib/qbo/money';
 import { everyWord, hasText } from '@/lib/search-words';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { toWaId } from '@/lib/whatsapp/shared';
 import { daysOverdue, pnlForPeriod, type Doc } from '@/lib/vfd/metrics';
+import { FINANCE_DRAFT, isFinanceDraft, visibleDrafts } from './finance-drafts';
 import type { Actor, AssistantAction } from './tools';
 
 /**
  * Metis's finance tools (brief "Metis tools", M7). Every figure is worked out here, in code, from HAP's synced tables
  * (qbo_docs, qbo_financial_snapshots through the finance read model, crm_invoices, crm_payments) with the shared
- * calculations in src/lib/vfd/metrics.ts; Metis only repeats them. Nothing here calls QuickBooks: when the synced data is
- * older than the freshness setting the answer says how old it is instead.
+ * calculations in src/lib/vfd/metrics.ts; Metis only repeats them. finance_lookup reads the synced data first; when it is
+ * older than the freshness setting and QuickBooks is connected it runs the same read-only refresh as the Finance page's
+ * Refresh button (once per person every 5 minutes), then answers from the refreshed copy. If that refresh cannot run or
+ * does not finish, the answer says how old the figures are. Nothing here writes to QuickBooks.
  *
  * Only people with the Finance portal (admins have it) can use them. Metis can make a DRAFT invoice and a DRAFT chaser;
  * pushing to QuickBooks, sending, recording a payment, credit notes and changing a QuickBooks customer are buttons a
@@ -142,6 +147,23 @@ export function freshnessOf(model: Pick<FinanceModel, 'freshness' | 'settings'>,
   };
 }
 
+export type QboInvoiceState = { active: boolean; balance_pence: number };
+
+/**
+ * One HAP invoice as listed in a customer_balance answer. What is still owed comes from QuickBooks (the synced copy), never
+ * from HAP's own gross minus paid: drafts were never sent, credit notes are credits, and a pushed invoice whose synced copy is
+ * missing or voided has no figure to give.
+ */
+export function hapInvoiceLine(i: InvoiceRow, qbo: Map<string, QboInvoiceState> | null) {
+  const base = { number: i.qbo_doc_number ?? '(draft, not in QuickBooks yet)', kind: i.kind, status: i.status, due: i.due_date ? longDay(i.due_date) : null };
+  if (i.kind === 'credit_note') return { ...base, credit: gbp2(i.gross_pence), left_to_pay: null, what: 'A credit note (a credit to the customer, not money owed).' };
+  if (i.status === 'draft') return { ...base, total: gbp2(i.gross_pence), left_to_pay: null, what: 'A draft in HAP only: not sent to the customer, so nothing is owed on it.' };
+  const state = i.qbo_invoice_id && qbo ? qbo.get(i.qbo_invoice_id) : undefined;
+  if (state && !state.active) return { ...base, total: gbp2(i.gross_pence), left_to_pay: null, what: 'Voided or deleted in QuickBooks: nothing is owed on it.' };
+  if (state) return { ...base, total: gbp2(i.gross_pence), left_to_pay: gbp2(Math.max(0, state.balance_pence)), what: 'Still owed per the synced QuickBooks copy (after any payments and credits applied there).' };
+  return { ...base, total: gbp2(i.gross_pence), left_to_pay: null, what: 'No synced QuickBooks copy of this invoice, so HAP has no figure for what is still owed.' };
+}
+
 export type ProjectHit = { id: string; title: string | null; project_ref: string | null; customer_name: string | null; kind: string | null; stage: string | null };
 
 /** One project, or a short list to ask about, or none. Real jobs (kind 'project') win over leads. */
@@ -214,13 +236,17 @@ type Contact = { name: string | null; email: string | null; phone: string | null
 export type FinanceDeps = {
   profile(id: string): Promise<AccessProfile | null>;
   model(): Promise<FinanceModel>;
+  /** Re-sync QuickBooks (read-only) as the Finance page's Refresh button does. */
+  refresh(actorId: string): Promise<'refreshed' | 'skipped' | 'failed'>;
+  /** Throw when the read fails: a failed read is never a zero. */
   qboPayments(from: string, to: string): Promise<Doc[]>;
   hapPayments(from: string, to: string): Promise<{ amount_pence: number }[]>;
   hapInvoicesFor(query: string): Promise<{ customer: string; project_ref: string | null; invoices: InvoiceRow[] }[]>;
   findProjects(query: string): Promise<ProjectHit[]>;
   createDraft(projectId: string, kind: InvoiceKind, opts: CreateOpts, actorId: string): Promise<Result<InvoiceRow>>;
   findInvoice(ref: string): Promise<InvoiceRow | null>;
-  qboOpenBalance(qboInvoiceId: string): Promise<number | null>;
+  /** The synced QuickBooks copies of these invoices by qbo_id (missing: no synced copy). Throws when the read fails. */
+  qboInvoiceStates(qboInvoiceIds: string[]): Promise<Map<string, QboInvoiceState>>;
   contactOf(projectId: string): Promise<Contact | null>;
   saveDraft(d: { kind: 'email' | 'whatsapp'; project_id: string; enquiry_id: string; subject: string | null; body: string; created_by: string }): Promise<string | null>;
   log(feature: AiFeature, ref: string): Promise<void>;
@@ -263,11 +289,12 @@ async function projectsByQuery(query: string): Promise<ProjectHit[]> {
   return projectHits((data ?? []) as Record<string, unknown>[]);
 }
 
-async function all<T>(read: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+export async function pagedRead<T>(read: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await read(from, from + 999);
-    if (error) return out;
+    // A failed page is an error, never a short (or empty) list that would read as a real total.
+    if (error) throw new Error('finance read failed');
     const rows = (data ?? []) as T[];
     out.push(...rows);
     if (rows.length < 1000) return out;
@@ -281,18 +308,29 @@ export const defaultDeps: FinanceDeps = {
     return (data as AccessProfile | null) ?? null;
   },
   model: () => loadFinanceModel(DEFAULT_FILTERS),
+  async refresh(actorId) {
+    try {
+      if ((await manualRefreshWait(actorId)) > 0) return 'skipped';
+      // Bounded so a slow QuickBooks cannot hold up the chat; the refresh is the Refresh button's, read-only towards QuickBooks.
+      const done = await Promise.race([refreshAll(actorId).then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 90_000))]);
+      return done ? 'refreshed' : 'failed';
+    } catch {
+      return 'failed';
+    }
+  },
   qboPayments: (from, to) =>
-    all<Doc>((a, b) => db().from('qbo_docs').select('qbo_id, doc_number, txn_date, due_date, total_pence, balance_pence, party_id, party_name, active').eq('entity', 'Payment').eq('active', true).gte('txn_date', from).lte('txn_date', to).range(a, b)).then((rows) =>
+    pagedRead<Doc>((a, b) => db().from('qbo_docs').select('qbo_id, doc_number, txn_date, due_date, total_pence, balance_pence, party_id, party_name, active').eq('entity', 'Payment').eq('active', true).gte('txn_date', from).lte('txn_date', to).range(a, b)).then((rows) =>
       rows.map((r) => ({ ...r, total_pence: Number(r.total_pence ?? 0), balance_pence: Number(r.balance_pence ?? 0) })),
     ),
-  hapPayments: (from, to) => all<{ amount_pence: number }>((a, b) => db().from('crm_payments').select('amount_pence').gte('paid_on', from).lte('paid_on', to).range(a, b)).then((rows) => rows.map((r) => ({ amount_pence: Number(r.amount_pence) || 0 }))),
+  hapPayments: (from, to) => pagedRead<{ amount_pence: number }>((a, b) => db().from('crm_payments').select('amount_pence').gte('paid_on', from).lte('paid_on', to).range(a, b)).then((rows) => rows.map((r) => ({ amount_pence: Number(r.amount_pence) || 0 }))),
   async hapInvoicesFor(query) {
     const found = await findCustomers(db(), cleanSearch(query), 5);
     if (!found.customers.length) return [];
     const { data: projects } = await db().from('crm_projects').select('id, enquiry_id, project_ref').in('enquiry_id', found.customers.map((c) => c.id));
     const ps = (projects ?? []) as { id: string; enquiry_id: string; project_ref: string | null }[];
     if (!ps.length) return [];
-    const { data } = await db().from('crm_invoices').select('*').in('project_id', ps.map((p) => p.id)).neq('status', 'void').order('created_at', { ascending: true });
+    const { data, error } = await db().from('crm_invoices').select('*').in('project_id', ps.map((p) => p.id)).neq('status', 'void').order('created_at', { ascending: true });
+    if (error) throw new Error('invoice read failed');
     const rows = ((data ?? []) as Record<string, unknown>[]).map(invoiceRow);
     return ps
       .map((p) => ({ customer: found.customers.find((c) => c.id === p.enquiry_id)?.name ?? '', project_ref: p.project_ref, invoices: rows.filter((r) => r.project_id === p.id) }))
@@ -307,9 +345,13 @@ export const defaultDeps: FinanceDeps = {
     const { data } = await db().from('crm_invoices').select('*').eq('qbo_doc_number', r).neq('status', 'void').order('created_at', { ascending: false }).limit(1);
     return data?.[0] ? invoiceRow(data[0] as Record<string, unknown>) : null;
   },
-  async qboOpenBalance(qboId) {
-    const { data } = await db().from('qbo_docs').select('balance_pence, active').eq('entity', 'Invoice').eq('qbo_id', qboId).maybeSingle();
-    return data && data.active ? Number(data.balance_pence ?? 0) : null;
+  async qboInvoiceStates(ids) {
+    const out = new Map<string, QboInvoiceState>();
+    if (!ids.length) return out;
+    const { data, error } = await db().from('qbo_docs').select('qbo_id, balance_pence, active').eq('entity', 'Invoice').in('qbo_id', ids);
+    if (error) throw new Error('qbo_docs read failed');
+    for (const r of (data ?? []) as { qbo_id: string; balance_pence: number | null; active: boolean }[]) out.set(String(r.qbo_id), { active: !!r.active, balance_pence: Number(r.balance_pence ?? 0) });
+    return out;
   },
   async contactOf(projectId) {
     const { data: p } = await db().from('crm_projects').select('enquiry_id').eq('id', projectId).maybeSingle();
@@ -318,13 +360,23 @@ export const defaultDeps: FinanceDeps = {
     return c ? { ...(c as { name: string | null; email: string | null; phone: string | null }), enquiry_id: String(p.enquiry_id) } : null;
   },
   async saveDraft(d) {
-    const { data, error } = await db().from('assistant_drafts').insert({ ...d, status: 'draft' }).select('id').single();
+    // Marked as a finance draft so it is only listed for people with the Finance portal (supabase/metis-finance-drafts.sql).
+    const { data, error } = await db().from('assistant_drafts').insert({ ...d, status: 'draft', purpose: FINANCE_DRAFT }).select('id').single();
     return error || !data ? null : String(data.id);
   },
   // The tools make no model call of their own: a zero-token row records that Metis used them (the chat's own cost is under 'assistant').
   log: (feature, ref) => recordAi(feature, 'metis-tool', { input_tokens: 0, output_tokens: 0 }, ref),
   now: () => Date.now(),
 };
+
+/**
+ * A project's unsent drafts for Metis's get_customer: payment chasers (they carry the amount owed) only for someone with the
+ * Finance portal. The profile is only read when there is a chaser to hide.
+ */
+export async function unsentDraftsFor(rows: Record<string, unknown>[], actorId: string, profile: FinanceDeps['profile'] = defaultDeps.profile) {
+  const mayFinance = rows.some(isFinanceDraft) ? mayUseFinance(await profile(actorId)) : true;
+  return visibleDrafts(rows, mayFinance).map((d) => ({ kind: d.kind, subject: d.subject ?? null, body: d.body }));
+}
 
 /* ── The tools ────────────────────────────────────────────────────────────────────────── */
 
@@ -334,17 +386,28 @@ export async function runFinanceTool(name: string, input: Input, me: Actor, acti
   if (!FINANCE_NAMES.has(name)) return `Unknown tool ${name}`;
   // Every finance tool, every time: the Finance portal (admins have it) or nothing.
   if (!mayUseFinance(await deps.profile(me.id))) return NO_FINANCE;
-  if (name === 'finance_lookup') return lookup(input, deps);
+  if (name === 'finance_lookup') return lookup(input, me, deps);
   if (name === 'prepare_invoice') return prepare(input, me, actions, deps);
   return chaser(input, me, actions, deps);
 }
 
 const NOTE = 'Quote these figures exactly as written, with the as-of time. Do not calculate anything from them.';
 
-async function lookup(input: Input, deps: FinanceDeps): Promise<string> {
+const UNAVAILABLE = 'HAP could not read this just now, so there is no figure. Say it is not available; never say £0.00 or guess.';
+
+async function lookup(input: Input, me: Actor, deps: FinanceDeps): Promise<string> {
   const question = s(input.question);
-  const model = await deps.model();
-  const fresh = freshnessOf(model, deps.now());
+  let model = await deps.model();
+  let fresh: ReturnType<typeof freshnessOf> & { refresh_note?: string } = freshnessOf(model, deps.now());
+  // Synced data first; only when it is stale (and QuickBooks is connected) refresh from QuickBooks, then answer from the new copy.
+  if (fresh.stale && model.freshness.connected) {
+    const r = await deps.refresh(me.id);
+    if (r === 'refreshed') {
+      model = await deps.model();
+      fresh = freshnessOf(model, deps.now());
+    }
+    if (fresh.stale) fresh = { ...fresh, refresh_note: r === 'skipped' ? 'HAP refreshed from QuickBooks in the last few minutes; these are the latest synced figures.' : 'HAP tried to refresh from QuickBooks just now and it did not finish; these are the last synced figures.' };
+  }
   const source = 'HAP’s copy of QuickBooks (synced), worked out by HAP';
   await deps.log('finance_lookup', question || 'lookup');
   if (!model.hasData) return JSON.stringify({ ...fresh, answer: 'No QuickBooks data has been synced into HAP yet, so there are no figures to give.', note: 'Say so; do not guess.' });
@@ -354,12 +417,13 @@ async function lookup(input: Input, deps: FinanceDeps): Promise<string> {
       const q = s(input.customer);
       if (!q) return 'Say which customer (name or HX reference).';
       const hits = matchParties(model.customers.parties, q);
-      const hap = await deps.hapInvoicesFor(q).catch(() => []);
-      const hapInvoices = hap.flatMap((g) =>
-        g.invoices.map((i) => ({ customer: g.customer, project_ref: g.project_ref, number: i.qbo_doc_number ?? '(draft, not in QuickBooks yet)', kind: i.kind, status: i.status, total: gbp2(i.gross_pence), paid: gbp2(i.paid_pence), left_to_pay: gbp2(Math.max(0, i.gross_pence - i.paid_pence)), due: i.due_date ? longDay(i.due_date) : null })),
-      );
+      const hap = await deps.hapInvoicesFor(q).catch(() => null);
+      const pushedIds = (hap ?? []).flatMap((g) => g.invoices.map((i) => i.qbo_invoice_id).filter((x): x is string => !!x));
+      const states = await deps.qboInvoiceStates(pushedIds).catch(() => null);
+      const hapInvoices = hap ? hap.flatMap((g) => g.invoices.map((i) => ({ customer: g.customer, project_ref: g.project_ref, ...hapInvoiceLine(i, states) }))) : null;
+      const hapNote = hap ? (hapInvoices!.length ? ' The HAP invoices are listed for information: only a left_to_pay figure is owed; null means none to give.' : '') : ` The HAP invoices could not be read: ${UNAVAILABLE}`;
       if (!hits.length)
-        return JSON.stringify({ ...fresh, source, answer: `No customer called "${q}" owes anything in QuickBooks.`, hap_invoices: hapInvoices, note: hapInvoices.length ? `${NOTE} The HAP invoices are listed for information.` : 'Say nothing is owed by that name, or ask for another spelling.' });
+        return JSON.stringify({ ...fresh, source, answer: `No customer called "${q}" owes anything in QuickBooks.`, hap_invoices: hapInvoices, note: hapInvoices?.length || !hap ? `${NOTE}${hapNote}` : 'Say nothing is owed by that name, or ask for another spelling.' });
       return JSON.stringify({
         ...fresh,
         source,
@@ -374,7 +438,7 @@ async function lookup(input: Input, deps: FinanceDeps): Promise<string> {
           last_payment: p.last_payment ? longDay(p.last_payment) : null,
         })),
         hap_invoices: hapInvoices,
-        note: `${NOTE}${hits.length > 1 ? ' More than one customer matched: list them or ask which.' : ''}`,
+        note: `${NOTE}${hapNote}${hits.length > 1 ? ' More than one customer matched: list them or ask which.' : ''}`,
       });
     }
     case 'overdue_invoices': {
@@ -393,17 +457,18 @@ async function lookup(input: Input, deps: FinanceDeps): Promise<string> {
     case 'received': {
       const period = periodOf(input, model.today);
       if (!period) return 'Give the month as YYYY-MM, or from/to as YYYY-MM-DD.';
-      const [payments, hapPays] = await Promise.all([deps.qboPayments(period.from, period.to), deps.hapPayments(period.from, period.to).catch(() => [])]);
-      const got = receivedIn(payments, period.from, period.to);
+      const [payments, hapPays] = await Promise.all([deps.qboPayments(period.from, period.to).catch(() => null), deps.hapPayments(period.from, period.to).catch(() => null)]);
+      const got = payments ? receivedIn(payments, period.from, period.to) : null;
       const pnl = model.pnl.monthly ? pnlForPeriod(model.pnl.monthly, period.from, period.to) : null;
       return JSON.stringify({
         ...fresh,
         source,
         period: period.label,
-        received: { amount: gbp2(got.total), payments: got.count, what: 'Customer payments recorded in QuickBooks with a date in the period (inc VAT).' },
+        received: got ? { amount: gbp2(got.total), payments: got.count, what: 'Customer payments recorded in QuickBooks with a date in the period (inc VAT).' } : null,
         sales_in_pnl: pnl && pnl.months ? { amount: gbp2(pnl.income), months: pnl.months, approximate: pnl.approximate, what: 'Income on the QuickBooks profit and loss report for the period (ex VAT, invoiced, not cash).', as_of: model.pnl.fetchedAt } : null,
-        payments_recorded_in_hap: { amount: gbp2(hapPays.reduce((n, p) => n + p.amount_pence, 0)), count: hapPays.length, what: 'Payments recorded on HAP projects in the period. These overlap with the QuickBooks figure: never add the two.' },
-        note: `${NOTE} "Taken" means money received unless the user says sales.`,
+        payments_recorded_in_hap: hapPays ? { amount: gbp2(hapPays.reduce((n, p) => n + p.amount_pence, 0)), count: hapPays.length, what: 'Payments recorded on HAP projects in the period. These overlap with the QuickBooks figure: never add the two.' } : null,
+        ...(got && hapPays ? {} : { unavailable: `${[!got && 'received', !hapPays && 'payments_recorded_in_hap'].filter(Boolean).join(' and ')}: ${UNAVAILABLE}` }),
+        note: `${NOTE} "Taken" means money received unless the user says sales.${got ? '' : ' The money received could not be read: say it is not available.'}`,
       });
     }
     case 'summary':
@@ -487,14 +552,20 @@ async function chaser(input: Input, me: Actor, actions: AssistantAction[], deps:
   if (!CHASEABLE.has(inv.status)) return inv.status === 'paid' ? `Invoice ${ref} is paid: there is nothing to chase.` : `Invoice ${ref} is ${inv.status === 'draft' ? 'still a draft (not pushed or sent)' : inv.status}: there is nothing to chase.`;
   const today = londonDay(deps.now());
   if (!inv.due_date || inv.due_date >= today) return `Invoice ${ref} is not overdue (due ${longDay(inv.due_date)}). Ask the user if they still want a reminder; this tool only chases overdue invoices.`;
-  // QuickBooks is the source of truth for what is still owed; HAP's own figure only when the synced copy is missing.
-  const qbo = inv.qbo_invoice_id ? await deps.qboOpenBalance(inv.qbo_invoice_id) : null;
-  const owed = qbo ?? Math.max(0, inv.gross_pence - inv.paid_pence);
+  // QuickBooks is the source of truth for what is still owed; HAP's own figure only when there is no synced copy at all.
+  let qbo: QboInvoiceState | undefined;
+  if (inv.qbo_invoice_id) {
+    const states = await deps.qboInvoiceStates([inv.qbo_invoice_id]).catch(() => null);
+    if (!states) return `HAP could not read the QuickBooks copy of invoice ${ref} just now, so no reminder was written. Try again shortly.`;
+    qbo = states.get(inv.qbo_invoice_id);
+    if (qbo && !qbo.active) return `Invoice ${ref} has been voided or deleted in QuickBooks: there is nothing to chase.`;
+  }
+  const owed = qbo ? qbo.balance_pence : Math.max(0, inv.gross_pence - inv.paid_pence);
   if (owed <= 0) return `Invoice ${ref} has nothing left to pay in the synced data.`;
   const contact = await deps.contactOf(inv.project_id);
   if (!contact) return 'The customer for this invoice was not found.';
   if (channel === 'email' && !contact.email) return 'This customer has no email address: offer a WhatsApp instead.';
-  if (channel === 'whatsapp' && !contact.phone) return 'This customer has no mobile number: offer an email instead.';
+  if (channel === 'whatsapp' && !toWaId(contact.phone)) return 'This customer has no mobile number: offer an email instead.';
   const number = inv.qbo_doc_number ?? ref;
   const text = chaserText({
     firstName: (contact.name ?? '').trim().split(/\s+/)[0] || null,
