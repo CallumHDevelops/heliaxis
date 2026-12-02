@@ -58,7 +58,7 @@ export function overdueDaysOf(i: Pick<InvoiceRow, 'status' | 'kind' | 'gross_pen
 export type ProjectFinanceSummary = {
   /** Invoices issued (pushed or later, not void) less credit notes issued. */
   invoiced_pence: number;
-  /** Money received against those invoices. */
+  /** Money received against those invoices (credit notes applied in QuickBooks are not money received). */
   paid_pence: number;
   /** Still owed: invoiced − paid, never below 0. */
   outstanding_pence: number;
@@ -74,15 +74,29 @@ export type ProjectFinanceSummary = {
   mismatches: number;
 };
 
-type SummaryRow = Pick<InvoiceRow, 'kind' | 'status' | 'gross_pence' | 'paid_pence' | 'due_date' | 'totals_mismatch'>;
+type SummaryRow = Pick<InvoiceRow, 'kind' | 'status' | 'gross_pence' | 'paid_pence' | 'due_date' | 'totals_mismatch' | 'qbo_invoice_id'>;
+
+/**
+ * How much of a credit note has been applied to invoices in QuickBooks: its gross less the CreditMemo's open balance (synced in
+ * qbo_docs), never below 0 or above the gross. Unknown balance (not synced yet) counts as nothing applied.
+ */
+export function appliedCredit(i: Pick<InvoiceRow, 'gross_pence' | 'qbo_invoice_id'>, creditBalances?: ReadonlyMap<string, number>): number {
+  const bal = i.qbo_invoice_id ? creditBalances?.get(i.qbo_invoice_id) : undefined;
+  if (bal === undefined || !Number.isFinite(bal)) return 0;
+  return Math.min(Math.max(i.gross_pence - bal, 0), Math.max(i.gross_pence, 0));
+}
 
 /**
  * The panel's headline figures. Only invoices that are in QuickBooks count (pushed, sent, part paid, paid); drafts are shown apart
- * and voids are left out. Credit notes reduce what was invoiced. Payments are what QuickBooks reported against each invoice.
+ * and voids are left out. Credit notes reduce what was invoiced. Payments are what QuickBooks reported against each invoice
+ * (its total − balance), less any credit note applied to it there: applying a CreditMemo lowers the invoice's balance too, so
+ * without this the same credit would be taken off once as a credit note and again as money received.
+ * `creditBalances` maps a credit note's QuickBooks id to the CreditMemo's open (unapplied) balance in pence.
  */
-export function summarise(invoices: SummaryRow[], today: string): ProjectFinanceSummary {
+export function summarise(invoices: SummaryRow[], today: string, creditBalances?: ReadonlyMap<string, number>): ProjectFinanceSummary {
   let charged = 0;
   let credited = 0;
+  let applied = 0;
   let paid = 0;
   let overdueDays = 0;
   let overduePence = 0;
@@ -98,6 +112,7 @@ export function summarise(invoices: SummaryRow[], today: string): ProjectFinance
     if (i.totals_mismatch) mismatches++;
     if (isCredit(i)) {
       credited += i.gross_pence;
+      applied += appliedCredit(i, creditBalances);
       continue;
     }
     charged += i.gross_pence;
@@ -109,10 +124,11 @@ export function summarise(invoices: SummaryRow[], today: string): ProjectFinance
     }
   }
   const invoiced = charged - credited;
-  const balance = invoiced - paid;
+  const received = Math.max(0, paid - applied);
+  const balance = invoiced - received;
   return {
     invoiced_pence: invoiced,
-    paid_pence: paid,
+    paid_pence: received,
     outstanding_pence: Math.max(0, balance),
     in_credit_pence: Math.max(0, -balance),
     overdue_days: overdueDays,
@@ -253,6 +269,7 @@ export type ProjectFinanceData = {
   summary: ProjectFinanceSummary;
   invoices: PanelInvoice[];
   /** Is the customer / project already in QuickBooks (qbo_entity_map)? */
+  /** openPence: QuickBooks' open balance on the project sub-customer, open invoices less unapplied credit notes (may be negative). */
   qbo: PushLink & { connected: boolean; projectUrl: string | null; openPence: number | null };
   /** May this user push and send (admins)? Finance members can view and draft. */
   canPush: boolean;

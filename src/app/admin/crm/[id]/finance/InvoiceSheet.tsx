@@ -105,7 +105,7 @@ export function InvoiceSheet({ inv, data, onClose, onChanged, initialStep = { ki
       const no = r.data.invoice.qbo_doc_number;
       setNotice(
         [
-          `Pushed to QuickBooks${no ? ` as ${what} ${no}` : ''}. It is now in the customer’s portal; it has not been emailed.`,
+          `Pushed to QuickBooks${no ? ` as ${what} ${no}` : ''}. It has not been emailed.`,
           r.data.invoice.totals_mismatch ? 'QuickBooks’ totals differ from HAP’s: check before sending.' : '',
           ...(r.data.warnings ?? []),
         ]
@@ -361,7 +361,7 @@ export function InvoiceSheet({ inv, data, onClose, onChanged, initialStep = { ki
                 <li key={t}>{t}</li>
               ))}
             </ul>
-            <p className="fp-note">QuickBooks numbers it. It then appears in the customer’s portal; nobody is emailed until you press Send.</p>
+            <p className="fp-note">QuickBooks numbers it. Nobody is emailed until you press Send.</p>
             <div className="fp-actions">
               <button type="button" className="crm-btn crm-btn--solar" disabled={!!busy} onClick={() => void push()}>
                 {busy === 'pushing' ? 'Pushing…' : `Push ${what} for ${gbp2(inv.gross_pence)}`}

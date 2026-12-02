@@ -66,6 +66,18 @@ describe('Finance tab on a project', () => {
     expect(html).toContain('Project in QuickBooks');
   });
 
+  it('an unused credit note does not read as a QuickBooks mismatch', async () => {
+    const { FinancePanelView } = await import('@/app/admin/crm/[id]/finance/FinancePanel');
+    const sent = row({ id: 'se', kind: 'final', status: 'sent', qbo_invoice_id: '80', due_date: '2026-12-20', lines: [iline('x', 100000, 20)] });
+    const cn = row({ id: 'cn', kind: 'credit_note', status: 'pushed', credit_for: 'se', qbo_invoice_id: 'CM1', lines: [iline('k', 20000, 20)] });
+    // QuickBooks: invoice open £1,200 less credit memo open £240 = £960, the same as HAP's outstanding.
+    const qbo = { connected: true, customerLinked: true, projectLinked: true, projectUrl: 'https://q/p', openPence: 96000 };
+    expect(renderToStaticMarkup(<FinancePanelView data={data([sent, cn], { qbo })} onNew={() => undefined} onOpen={() => undefined} />)).not.toContain('QuickBooks shows');
+    // Fully paid with the credit unused: HAP is in credit by £240, QuickBooks nets to −£240. Still no warning.
+    const paidAll = { ...sent, status: 'paid' as const, paid_pence: 120000 };
+    expect(renderToStaticMarkup(<FinancePanelView data={data([paidAll, cn], { qbo: { ...qbo, openPence: -24000 } })} onNew={() => undefined} onOpen={() => undefined} />)).not.toContain('QuickBooks shows');
+  });
+
   it('the stage and credit note forms', async () => {
     const { NewInvoiceSheet } = await import('@/app/admin/crm/[id]/finance/FinancePanel');
     const stage = renderToStaticMarkup(<NewInvoiceSheet kind="stage" invoices={[]} busy={false} error={null} onClose={() => undefined} onCreate={async () => true} />);
@@ -121,7 +133,8 @@ describe('the review sheet', () => {
     expect(html).toContain('HX-0198PVBS · Henry Price under that customer');
     expect(html).toContain('One invoice against the project with the 2 lines below, total £4,200.00 including VAT.');
     expect(html).toContain('Push invoice for £4,200.00');
-    expect(html).toContain('nobody is emailed until you press Send');
+    expect(html).toContain('Nobody is emailed until you press Send');
+    expect(html).not.toContain('portal'); // portal publishing does not exist yet: never claim it
   });
 
   it('choosing the QuickBooks customer: the candidates, one already linked elsewhere, and Create new', async () => {

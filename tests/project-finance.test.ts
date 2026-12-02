@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byRate, childCustomerIds, customerCard, daysBetween, overdueDaysOf, owedOn, parsePoundsInput, pushPlan, qboDocUrl, summarise, toPanelInvoice, type CardDoc } from '@/lib/finance/project-finance';
+import { appliedCredit, byRate, childCustomerIds, customerCard, daysBetween, overdueDaysOf, owedOn, parsePoundsInput, pushPlan, qboDocUrl, summarise, toPanelInvoice, type CardDoc } from '@/lib/finance/project-finance';
 import { qboLink } from '@/lib/finance/format';
 import { iline, row } from './invoices-fixtures';
 
@@ -27,13 +27,30 @@ describe('summarise: the project panel headline', () => {
     expect(s.in_credit_pence).toBe(0);
   });
 
-  it('a credit note reduces what was invoiced; overpaid shows as in credit, never a negative balance', () => {
+  it('an unapplied credit note reduces what was invoiced; overpaid shows as in credit, never a negative balance', () => {
     const credit = row({ id: 'cn', kind: 'credit_note', status: 'pushed', credit_for: 'd', lines: [iline('k', 50000, 20)] });
     const s = summarise([deposit, credit], TODAY);
     expect(s.invoiced_pence).toBe(120000 - 60000);
     expect(s.outstanding_pence).toBe(0);
     expect(s.in_credit_pence).toBe(60000);
     expect(s.overdue_days).toBe(0);
+  });
+
+  it('a credit note applied in QuickBooks to an unpaid invoice is not also counted as money received', () => {
+    // £1,000 final (£1,200 gross), unpaid; a £200 (£240 gross) credit note applied in QuickBooks. The sync sets paid_pence to
+    // total − balance = 24000 on the invoice; the CreditMemo's open balance is 0.
+    const inv = row({ id: 'f2', kind: 'final', status: 'part_paid', paid_pence: 24000, qbo_invoice_id: 'I1', due_date: '2026-12-20', lines: [iline('c', 100000, 20)] });
+    const cn = row({ id: 'cn2', kind: 'credit_note', status: 'pushed', credit_for: 'f2', qbo_invoice_id: 'CM1', lines: [iline('k', 20000, 20)] });
+    const applied = new Map([['CM1', 0]]);
+    expect(summarise([inv, cn], TODAY, applied)).toMatchObject({ invoiced_pence: 96000, paid_pence: 0, outstanding_pence: 96000, in_credit_pence: 0 });
+    // The customer then pays the rest (£960): the invoice's balance is 0 and paid_pence is its whole total. Square, not in credit.
+    expect(summarise([{ ...inv, status: 'paid', paid_pence: 120000 }, cn], TODAY, applied)).toMatchObject({ invoiced_pence: 96000, paid_pence: 96000, outstanding_pence: 0, in_credit_pence: 0 });
+    // Half applied (CreditMemo balance £120): only the applied half comes off what was received.
+    expect(summarise([{ ...inv, paid_pence: 12000 }, cn], TODAY, new Map([['CM1', 12000]]))).toMatchObject({ paid_pence: 0, outstanding_pence: 96000, in_credit_pence: 0 });
+    // Not synced yet: nothing applied.
+    expect(summarise([{ ...inv, paid_pence: 0, status: 'sent' }, cn], TODAY)).toMatchObject({ paid_pence: 0, outstanding_pence: 96000 });
+    expect(appliedCredit(cn, new Map([['CM1', 99999999]]))).toBe(0);
+    expect(appliedCredit(cn, new Map([['CM1', -5]]))).toBe(24000);
   });
 
   it('counts totals mismatches, and nothing at all for an empty project', () => {

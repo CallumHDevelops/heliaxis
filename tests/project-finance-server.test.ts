@@ -9,7 +9,7 @@ import { iline, row } from './invoices-fixtures';
 
 type Row = Record<string, unknown>;
 /** The few query-builder calls these reads make, over in-memory tables. `a->b->>c` keys read into jsonb. Records every filter. */
-function fakeDb(tables: Record<string, Row[]>) {
+function fakeDb(tables: Record<string, Row[]>, failOn: string[] = []) {
   const seen: { table: string; filters: string[] }[] = [];
   const get = (r: Row, k: string): unknown => {
     if (!k.includes('->')) return r[k];
@@ -28,8 +28,9 @@ function fakeDb(tables: Record<string, Row[]>) {
       gt: (k: string, v: number) => (filters.push((r) => Number(get(r, k)) > v), q),
       order: () => q,
       limit: () => q,
-      maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
-      then: (res: (v: { data: Row[]; error: null }) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve({ data: run(), error: null }).then(res, rej),
+      maybeSingle: async () => (failOn.includes(table) ? { data: null, error: { message: 'boom' } } : { data: run()[0] ?? null, error: null }),
+      then: (res: (v: { data: Row[] | null; error: { message: string } | null }) => unknown, rej?: (e: unknown) => unknown) =>
+        Promise.resolve(failOn.includes(table) ? { data: null, error: { message: 'boom' } } : { data: run(), error: null }).then(res, rej),
     };
     return q;
   };
@@ -94,6 +95,38 @@ describe('loadProjectFinance', () => {
   });
 });
 
+describe('loadProjectFinance with credit notes', () => {
+  it('an applied credit note is not counted as paid, and an unused one is taken off QuickBooks’ open figure', async () => {
+    const inv = row({ id: 'a', project_id: 'p1', kind: 'final', status: 'part_paid', paid_pence: 24000, qbo_invoice_id: 'I1', due_date: '2026-12-20', lines: [iline('x', 100000, 20)] });
+    const cn = row({ id: 'c', project_id: 'p1', kind: 'credit_note', status: 'pushed', credit_for: 'a', qbo_invoice_id: 'CM1', lines: [iline('k', 20000, 20)] });
+    const maps = [{ local_type: 'project' as const, local_id: 'p1', qbo_type: 'Customer', qbo_id: 'QP1', sync_token: null }];
+    // Applied: the invoice's balance fell by the credit; the CreditMemo has nothing left.
+    const applied = fakeDb({
+      crm_invoices: [inv, cn] as unknown as Row[],
+      qbo_docs: [
+        { entity: 'Invoice', qbo_id: 'I1', active: true, party_id: 'QP1', balance_pence: '96000' },
+        { entity: 'CreditMemo', qbo_id: 'CM1', active: true, party_id: 'QP1', balance_pence: '0' },
+      ],
+    });
+    const r = await loadProjectFinance('p1', true, { db: applied.db, store: store(PROJECT, maps), now, connected, env: 'sandbox' });
+    if (!r || 'lead' in r) throw new Error('expected data');
+    expect(r.summary).toMatchObject({ invoiced_pence: 96000, paid_pence: 0, outstanding_pence: 96000 });
+    expect(r.qbo.openPence).toBe(96000);
+    // Pushed, not applied: QuickBooks shows the invoice open in full and the credit memo open; the net matches HAP.
+    const unused = fakeDb({
+      crm_invoices: [{ ...inv, status: 'sent', paid_pence: 0 }, cn] as unknown as Row[],
+      qbo_docs: [
+        { entity: 'Invoice', qbo_id: 'I1', active: true, party_id: 'QP1', balance_pence: '120000' },
+        { entity: 'CreditMemo', qbo_id: 'CM1', active: true, party_id: 'QP1', balance_pence: '24000' },
+      ],
+    });
+    const u = await loadProjectFinance('p1', true, { db: unused.db, store: store(PROJECT, maps), now, connected, env: 'sandbox' });
+    if (!u || 'lead' in u) throw new Error('expected data');
+    expect(u.summary).toMatchObject({ invoiced_pence: 96000, paid_pence: 0, outstanding_pence: 96000 });
+    expect(u.qbo.openPence).toBe(96000);
+  });
+});
+
 describe('loadCustomerCard', () => {
   const tables = () => ({
     crm_contacts: [{ id: 'c1' }],
@@ -122,6 +155,13 @@ describe('loadCustomerCard', () => {
     expect(c?.open.map((i) => i.number)).toEqual(['1042', '1050']);
     expect(c?.open[0]).toMatchObject({ overdue_days: 2, balance_pence: 100000 });
     expect(c?.overdue_pence).toBe(100000);
+  });
+
+  it('a failed read is an error, never an empty or partial card', async () => {
+    for (const t of ['crm_contacts', 'crm_projects', 'qbo_entity_map', 'qbo_docs']) {
+      const { db } = fakeDb(tables(), [t]);
+      await expect(loadCustomerCard('contact', 'c1', { db, now, env: 'sandbox' })).rejects.toThrow('Could not read');
+    }
   });
 
   it('an organisation with nothing in QuickBooks; an unknown id is null', async () => {

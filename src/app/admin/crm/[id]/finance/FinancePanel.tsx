@@ -104,7 +104,9 @@ export function FinancePanel({ projectId, initial = null }: { projectId: string;
 export function FinancePanelView({ data, busy = null, error = null, onNew, onOpen }: { data: ProjectFinanceData; busy?: InvoiceKind | null; error?: string | null; onNew: (k: InvoiceKind) => void; onOpen: (i: PanelInvoice) => void }) {
   const s = data.summary;
   const creditable = data.invoices.some((i) => i.can_credit);
-  const qboDiffers = data.qbo.openPence !== null && data.qbo.openPence !== s.outstanding_pence;
+  // Both net of unapplied credit notes: QuickBooks' open invoices less open credit memos, HAP's outstanding less what is in credit.
+  const hapNet = s.outstanding_pence - s.in_credit_pence;
+  const qboDiffers = data.qbo.openPence !== null && data.qbo.openPence !== hapNet;
   return (
     <div className="fp">
       {error && (
@@ -140,7 +142,7 @@ export function FinancePanelView({ data, busy = null, error = null, onNew, onOpe
           {s.drafts.count} draft{s.drafts.count === 1 ? '' : 's'} ({gbp2(s.drafts.gross_pence)}) not yet in QuickBooks, so not counted above.
         </p>
       )}
-      {qboDiffers && <p className="fp-warn">QuickBooks shows {gbp2(data.qbo.openPence)} open on this project, against {gbp2(s.outstanding_pence)} here. The next sync usually settles it; if not, check the invoices in QuickBooks.</p>}
+      {qboDiffers && <p className="fp-warn">QuickBooks shows {gbp2(data.qbo.openPence)} open on this project (after unused credit notes), against {gbp2(hapNet)} here. The next sync usually settles it; if not, check the invoices in QuickBooks.</p>}
 
       <div className="fp-actions">
         <button type="button" className="crm-btn crm-btn--solar crm-btn--small" disabled={!!busy} onClick={() => onNew('deposit')}>
