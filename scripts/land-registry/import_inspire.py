@@ -15,9 +15,9 @@ load_parcels() database function as an encoded polyline. Run again with a newer 
 The service role key is not read here: the request goes out without one and the environment's network secret for the host
 adds it (set SUPABASE_SERVICE_KEY to send it yourself when running elsewhere).
 
-Attribution, shown wherever the polygons are drawn: "This information is subject to Crown copyright and database rights
-[year] and is reproduced with the permission of HM Land Registry. The polygons (including the associated geometry, namely
-x, y co-ordinates) are subject to Crown copyright and database rights [year] Ordnance Survey AC0000851063."
+Licence: the Open Government Licence (see the conditions PDF in each zip). Wherever the polygons are shown, both attribution
+statements (PLOT_ATTRIBUTION in src/lib/estimator/roof.ts, with the year of supply in PLOT_DATA_YEAR) and a link to
+https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions.
 """
 import json
 import os

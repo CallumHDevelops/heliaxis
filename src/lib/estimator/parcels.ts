@@ -3,9 +3,6 @@ import { createAdminClient } from '@/lib/supabase/admin';
 
 export type LngLat = { lat: number; lng: number };
 
-/** HM Land Registry's attribution, shown wherever a plot is drawn (INSPIRE Index Polygons). */
-export const PLOT_ATTRIBUTION = `Plot from HM Land Registry INSPIRE Index Polygons: Crown copyright and database rights ${new Date().getFullYear()}, reproduced with the permission of HM Land Registry; polygons Crown copyright and database rights Ordnance Survey AC0000851063`;
-
 /**
  * The registered plot (title extent) that the point stands in, from the INSPIRE polygons loaded into land_parcels (see
  * scripts/land-registry). Its outer boundary as lat/lng, or null where none is loaded, the point is on unregistered land, or the

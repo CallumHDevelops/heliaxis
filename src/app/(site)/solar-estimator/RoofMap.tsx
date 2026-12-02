@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { MapData, RoofFound } from '@/lib/estimator/roof';
+import { PLOT_ATTRIBUTION, PLOT_CONDITIONS_URL, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { panelPolygon, pointsAttr, toPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 
 export type RoofMap = MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null };
@@ -88,7 +88,15 @@ export function SolarMap({ map, panels, address, plain = false, planes = false }
         </svg>
       </div>
       {!plain && <figcaption>
-        {shown.length} panels shown as an indicative layout{outline ? ', with the outline of the building' : ''}. A survey confirms what fits. Includes solar data and imagery from Google{outline ? '; building outline from Ordnance Survey data © Crown copyright and database rights, or © OpenStreetMap contributors' : ''}{map.plot ? `. Plot boundary (dashed) from HM Land Registry INSPIRE Index Polygons: Crown copyright and database rights ${new Date().getFullYear()}, reproduced with the permission of HM Land Registry; polygons Crown copyright and database rights Ordnance Survey AC0000851063` : ''}.
+        {shown.length} panels shown as an indicative layout{outline ? ', with the outline of the building' : ''}. A survey confirms what fits. Includes solar data and imagery from Google{outline ? '; building outline from Ordnance Survey data © Crown copyright and database rights, or © OpenStreetMap contributors' : ''}.{map.plot ? (
+          <>
+            {' '}Plot boundary (dashed): {PLOT_ATTRIBUTION.join(' ')}{' '}
+            <a href={PLOT_CONDITIONS_URL} target="_blank" rel="noopener noreferrer">
+              Conditions of use
+            </a>
+            .
+          </>
+        ) : null}
       </figcaption>}
     </figure>
   );

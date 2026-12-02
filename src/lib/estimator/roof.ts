@@ -206,3 +206,13 @@ export function tidyPanels(panels: MapPanel[], outline: { lat: number; lng: numb
   const out = kept.filter((_, i) => size[group[i]] >= min);
   return out.length ? out : kept.length ? kept : panels;
 }
+
+/** The year of supply of the Land Registry INSPIRE polygons loaded (change it when the data is refreshed). */
+export const PLOT_DATA_YEAR = 2026;
+/** The two attribution statements the INSPIRE conditions of use require wherever the polygons are shown, word for word. */
+export const PLOT_ATTRIBUTION = [
+  `This information is subject to Crown copyright and database rights ${PLOT_DATA_YEAR} and is reproduced with the permission of HM Land Registry.`,
+  `The polygons (including the associated geometry, namely x, y co-ordinates) are subject to Crown copyright and database rights ${PLOT_DATA_YEAR} Ordnance Survey 100026316.`,
+];
+/** The conditions of use, linked where the polygons are shown. */
+export const PLOT_CONDITIONS_URL = 'https://use-land-property-data.service.gov.uk/datasets/inspire/#conditions';
