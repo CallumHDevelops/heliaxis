@@ -128,7 +128,7 @@ export type MapPlane = {
   plane?: { a: number; b: number; c: number };
 };
 /** Something on the roof that panels are kept clear of. */
-export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels'; outline: LL[]; areaM2: number; heightM: number };
+export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree'; outline: LL[]; areaM2: number; heightM: number; /** Found or confirmed by the AI check of the picture. */ ai?: 'found' | 'confirmed' };
 export type MapData = {
   centre: LL;
   panels: MapPanel[];
@@ -144,6 +144,8 @@ export type MapData = {
   storeys?: number | null;
   /** The houses joined on (semi-detached and terraced), for the 3D view: each one's footprint and roof planes, heights from the ground. */
   neighbours?: MapNeighbour[];
+  /** What the AI check of the aerial picture found: the roof's material and colour, how sure it is, and what it changed. */
+  review?: { material: 'slate' | 'concrete_tile' | 'clay_tile' | 'metal' | 'felt' | 'other' | null; colour: string | null; confidence: 'low' | 'medium' | 'high'; notes: string; confirmed: number; added: number; removed: number } | null;
 };
 export type MapNeighbour = { outline: LL[]; planes: { outer: LL[]; plane: { a: number; b: number; c: number } }[] };
 

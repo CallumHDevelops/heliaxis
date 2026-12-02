@@ -5,7 +5,8 @@ import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid, type WallLine 
 import { inside, type LngLat } from './overlay';
 import { usableAspect, type MapNeighbour, type MapObject, type MapPanel, type MapPlane } from './roof';
 import { closeSeams, outlineOf } from './outline';
-import { buildRoofModel } from './roof-model';
+import { buildRoofModel, keepOutOf, type RoofObject, type RoofObjectKind, type RoofPlane } from './roof-model';
+import { encodePng } from './png';
 
 /**
  * The roof from Google's height maps (Solar API "data layers"): a height map of the area at 25 cm, a mask of buildings and the
@@ -151,6 +152,30 @@ const heightAt = (l: Layer, e: number, n: number): number => {
   return a[0] * (1 - tc) * (1 - tr) + a[1] * tc * (1 - tr) + a[2] * (1 - tc) * tr + a[3] * tc * tr;
 };
 
+/**
+ * The house's own patch of the aerial picture, for the AI check: north up, `metresPerPixel` across, with what the analysis found
+ * on it in the picture's pixels (each object's box, each plane's middle) so the check can confirm or correct them.
+ */
+export type RoofPicture = {
+  png: Uint8Array;
+  width: number;
+  height: number;
+  metresPerPixel: number;
+  objects: { id: number; kind: RoofObjectKind; box: [number, number, number, number]; heightM: number }[];
+  planes: { letter: string; bearing: number; pitch: number; at: [number, number] }[];
+};
+/** What the AI check of the picture said. Boxes are in the picture's pixels: [left, top, right, bottom]. */
+export type RoofReview = {
+  material: 'slate' | 'concrete_tile' | 'clay_tile' | 'metal' | 'felt' | 'other' | null;
+  colour: string | null;
+  checked: { id: number; verdict: 'confirmed' | 'not_there' | 'different'; kind?: RoofObjectKind | null }[];
+  found: { kind: RoofObjectKind; box: [number, number, number, number] }[];
+  confidence: 'low' | 'medium' | 'high';
+  notes: string;
+};
+/** What the AI check changed, for the page and the 3D view. */
+export type ReviewSummary = { material: RoofReview['material']; colour: string | null; confidence: RoofReview['confidence']; notes: string; confirmed: number; added: number; removed: number };
+
 export type RoofAnalysis = {
   panels: MapPanel[];
   faces: LngLat[][];
@@ -168,6 +193,8 @@ export type RoofAnalysis = {
   panelH: number;
   /** Yearly sun per kW (shade included) averaged over the panels laid. */
   fluxMean: number | null;
+  /** What the AI check of the picture found and changed (null when it did not run). */
+  review: ReviewSummary | null;
 };
 
 /**
@@ -235,7 +262,7 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
   }).filter((nb) => nb.outline.length >= 3);
 }
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number; review?: (pic: RoofPicture) => Promise<RoofReview | null> } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -385,7 +412,21 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
     // The party walls: edges of our outline with next door's building straight the other side of them.
     const walls: WallLine[] = poly ? partyWalls(poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), g, built, opts.partyGap ?? PARTY_GAP_M) : [];
-    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !model.keepOut[k]) })), { panelW, panelH, clearance: EDGE_CLEARANCE_M, gap: 0.02, walls });
+    // The AI check of the picture: it confirms, corrects or adds to what is on the roof before the panels are laid.
+    let found = model.objects;
+    let keepOut = model.keepOut;
+    let review: ReviewSummary | null = null;
+    if (opts.review && rgb) {
+      const pic = housePicture(g, rgb, (x, y) => ({ e: c.e + x * Math.cos(gam) - y * Math.sin(gam), n: c.n + x * Math.sin(gam) + y * Math.cos(gam) }), model.objects, model.planes);
+      const rv = pic ? await opts.review(pic.picture).catch(() => null) : null;
+      if (pic && rv) {
+        const merged = applyReview(g, model.objects, rv, pic.toLocal);
+        found = merged.objects;
+        keepOut = keepOutOf(found, n, CELL_M, 0.3);
+        review = { material: rv.material, colour: rv.colour && /^#[0-9a-f]{6}$/i.test(rv.colour) ? rv.colour : null, confidence: rv.confidence, notes: rv.notes.slice(0, 300), confirmed: merged.confirmed, added: merged.added, removed: merged.removed };
+      }
+    }
+    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !keepOut[k]) })), { panelW, panelH, clearance: EDGE_CLEARANCE_M, gap: 0.02, walls });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
     const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
     // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
@@ -401,7 +442,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         return { outer: ring(p.outer), holes: p.holes.map(ring), pitch: p.pitch, bearing: p.bearing, areaM2: p.areaM2, panels: placed.filter((x) => x.face === p.id).length, usable: isUsable(f), plane: { a: r3(p.plane.a), b: r3(p.plane.b), c: r3(p.plane.c - ground) } };
       })
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
-    const objects: MapObject[] = model.objects.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM }));
+    const objects: MapObject[] = found.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM, ...((o as AiMarked).ai ? { ai: (o as AiMarked).ai } : {}) }));
     const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, built, ground).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
     const usable = faces.filter(isUsable);
     const mainFace = (usable.length ? usable : faces).reduce((a, b) => (b.areaM2 > a.areaM2 ? b : a));
@@ -422,9 +463,107 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         panelW,
         panelH,
         fluxMean: flat.length ? flat.reduce((a, p) => a + p.flux, 0) / flat.length : null,
+        review,
       },
     };
   } catch (e) {
     return { ok: false, why: `roof analysis failed: ${String(e).slice(0, 120)}` };
   }
+}
+
+type AiMarked = RoofObject & { ai?: 'found' | 'confirmed' };
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/**
+ * The house cut out of the aerial picture: its building cells' extent and 3 m round it, at 10 cm a pixel (coarser for a big
+ * building, at most 560 pixels across), north up. With the objects and planes placed on it, and the way back to the grid's metres.
+ */
+export function housePicture(g: Grid, rgb: { w: number; h: number; e0: number; n0: number; sx: number; sy: number; bands: ArrayLike<number>[] }, toUtm: (x: number, y: number) => { e: number; n: number }, objects: RoofObject[], planes: RoofPlane[]): { picture: RoofPicture; toLocal: (px: number, py: number) => { x: number; y: number } } | null {
+  const { n } = g;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let k = 0; k < n * n; k++) {
+    if (!g.ok[k]) continue;
+    const p = cellXY(g, k % n, (k - (k % n)) / n);
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  if (!Number.isFinite(x0)) return null;
+  x0 -= 3; x1 += 3; y0 -= 3; y1 += 3;
+  const s = Math.max(0.1, Math.max(x1 - x0, y1 - y0) / 560);
+  const w = Math.ceil((x1 - x0) / s);
+  const h = Math.ceil((y1 - y0) / s);
+  const px = new Uint8Array(w * h * 3);
+  for (let j = 0; j < h; j++) {
+    for (let i = 0; i < w; i++) {
+      const u = toUtm(x0 + (i + 0.5) * s, y1 - (j + 0.5) * s);
+      const col = Math.floor((u.e - rgb.e0) / rgb.sx);
+      const row = Math.floor((rgb.n0 - u.n) / rgb.sy);
+      if (col < 0 || row < 0 || col >= rgb.w || row >= rgb.h) continue;
+      const k = row * rgb.w + col;
+      const o = (j * w + i) * 3;
+      px[o] = rgb.bands[0][k];
+      px[o + 1] = rgb.bands[1][k];
+      px[o + 2] = rgb.bands[2][k];
+    }
+  }
+  const toPx = (p: { x: number; y: number }): [number, number] => [Math.round((p.x - x0) / s), Math.round((y1 - p.y) / s)];
+  const box = (pts: { x: number; y: number }[]): [number, number, number, number] => {
+    const a = pts.map(toPx);
+    return [Math.min(...a.map((q) => q[0])), Math.min(...a.map((q) => q[1])), Math.max(...a.map((q) => q[0])), Math.max(...a.map((q) => q[1]))];
+  };
+  const mid = (r: { x: number; y: number }[]) => toPx(r.reduce((a, q) => ({ x: a.x + q.x / r.length, y: a.y + q.y / r.length }), { x: 0, y: 0 }));
+  return {
+    picture: {
+      png: encodePng(px, w, h),
+      width: w,
+      height: h,
+      metresPerPixel: Math.round(s * 1000) / 1000,
+      objects: objects.map((o, id) => ({ id, kind: o.kind, box: box(o.outline), heightM: o.heightM })),
+      planes: planes.map((p, i) => ({ letter: LETTERS[i] ?? String(i), bearing: p.bearing, pitch: p.pitch, at: mid(p.outer) })),
+    },
+    toLocal: (pX, pY) => ({ x: x0 + pX * s, y: y1 - pY * s }),
+  };
+}
+
+/**
+ * The AI check folded into the objects. Something the height map measured standing up is kept whatever the picture seems to
+ * show (the heights are measured; a picture can mislead); only flat things found from the picture can be taken away. A new
+ * object is the building cells inside its box, unless it is mostly an object we already have.
+ */
+export function applyReview(g: Grid, objects: RoofObject[], rv: RoofReview, toLocal: (px: number, py: number) => { x: number; y: number }): { objects: AiMarked[]; confirmed: number; added: number; removed: number } {
+  const { n, cell } = g;
+  let confirmed = 0;
+  let removed = 0;
+  const out: AiMarked[] = [];
+  objects.forEach((o, id) => {
+    const c = rv.checked.find((x) => x.id === id);
+    if (c?.verdict === 'not_there' && o.heightM === 0) { removed++; return; }
+    if (c?.verdict === 'different' && c.kind) { out.push({ ...o, kind: c.kind, ai: 'confirmed' }); confirmed++; return; }
+    if (c?.verdict === 'confirmed') { out.push({ ...o, ai: 'confirmed' }); confirmed++; return; }
+    out.push(o);
+  });
+  const taken = new Set(out.flatMap((o) => o.cells));
+  let added = 0;
+  for (const f of rv.found.slice(0, 12)) {
+    const [l, t, r, b] = f.box;
+    if (!(r > l && b > t)) continue;
+    const a = toLocal(l, t);
+    const z = toLocal(r, b);
+    const lo = { x: Math.min(a.x, z.x), y: Math.min(a.y, z.y) };
+    const hi = { x: Math.max(a.x, z.x), y: Math.max(a.y, z.y) };
+    // Nothing bigger than a large dormer, and no specks.
+    const area = (hi.x - lo.x) * (hi.y - lo.y);
+    if (area > 25 || area < 0.04) continue;
+    const cells: number[] = [];
+    for (let k = 0; k < n * n; k++) {
+      if (!g.ok[k]) continue;
+      const p = cellXY(g, k % n, (k - (k % n)) / n);
+      if (p.x >= lo.x - cell / 2 && p.x <= hi.x + cell / 2 && p.y >= lo.y - cell / 2 && p.y <= hi.y + cell / 2) cells.push(k);
+    }
+    if (!cells.length) continue;
+    if (cells.filter((k) => taken.has(k)).length > cells.length * 0.3) continue;
+    cells.forEach((k) => taken.add(k));
+    out.push({ kind: f.kind, outline: [{ x: lo.x, y: lo.y }, { x: hi.x, y: lo.y }, { x: hi.x, y: hi.y }, { x: lo.x, y: hi.y }], areaM2: Math.round(cells.length * cell * cell * 100) / 100, heightM: 0, plane: null, cells, ai: 'found' });
+    added++;
+  }
+  return { objects: out, confirmed, added, removed };
 }

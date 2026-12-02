@@ -5,13 +5,14 @@ import { buildingOutline } from '@/lib/estimator/osm';
 import { osBuildingBlock } from '@/lib/estimator/os-buildings';
 import { place, postcodeAddresses } from '@/lib/estimator/address-lookup';
 import { matchHouse } from '@/lib/estimator/house-match';
-import { analyseRoof } from '@/lib/estimator/layers';
+import { analyseRoof, type RoofPicture } from '@/lib/estimator/layers';
+import { reviewRoof, roofAiOn } from '@/lib/estimator/roof-ai';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
 import { readEstimatorSettings } from '@/lib/estimator/settings';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const json = (b: unknown, status = 200) => NextResponse.json(b, { status, headers: { 'Cache-Control': (b as { found?: boolean }).found ? 'private, max-age=600' : 'no-store' } });
 
@@ -144,7 +145,7 @@ export async function GET(req: Request) {
   const est = await readEstimatorSettings();
   const panel = { w: est.panelWidthM, h: est.panelHeightM };
   const partyGap = est.partyWallGapM;
-  const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}`;
+  const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}|ai${roofAiOn() ? 1 : 0}`;
   const hit = cache.get(ck);
   if (hit && Date.now() - hit.at < 86400_000) return json(hit.value);
 
@@ -174,11 +175,11 @@ export async function GET(req: Request) {
         const os = await osBuildingBlock(at);
         const outline = os?.outline ?? (await buildingOutline(at));
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap });
+        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap, ...(roofAiOn() ? { review: (pic: RoofPicture) => reviewRoof(pic, geo.address) } : {}) });
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;
-          m = { centre, panels: mine.roof.panels, panelW: mine.roof.panelW, panelH: mine.roof.panelH, faces: mine.roof.faces, planes: mine.roof.planes, objects: mine.roof.objects, eaveM: mine.roof.eaveM, storeys: mine.roof.storeys, neighbours: mine.roof.neighbours };
+          m = { centre, panels: mine.roof.panels, panelW: mine.roof.panelW, panelH: mine.roof.panelH, faces: mine.roof.faces, planes: mine.roof.planes, objects: mine.roof.objects, eaveM: mine.roof.eaveM, storeys: mine.roof.storeys, neighbours: mine.roof.neighbours, review: mine.roof.review };
           const aspect = aspectFromBearing(mf.bearing);
           roof = { ...first, bearing: mf.bearing, aspect, angle: Math.max(0, Math.min(60, mf.pitch)), areaM2: mf.areaM2, direction: directionFor(aspect), maxPanels: mine.roof.panels.length, segments: mine.roof.planes.length || first.segments };
         } else if (m) {

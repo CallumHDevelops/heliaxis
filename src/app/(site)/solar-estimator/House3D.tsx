@@ -14,15 +14,16 @@ const TILE_M = 2.4;
 type RGB = [number, number, number];
 
 /** Roof tiles drawn on a canvas: courses with a shadow under each, staggered joints and a little variation from tile to tile. */
-function tileCanvas(base: RGB, seed: number): HTMLCanvasElement {
+function tileCanvas(base: RGB, seed: number, slate = false): HTMLCanvasElement {
   const S = 512;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
   const g = cv.getContext('2d')!;
   let r = seed;
   const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
-  const rows = 8;
-  const cols = 8;
+  // Slates are thinner and wider, in more courses; tiles are chunkier.
+  const rows = slate ? 11 : 8;
+  const cols = slate ? 6 : 8;
   const ch = S / rows;
   const cw = S / cols;
   for (let row = 0; row < rows; row++) {
@@ -43,7 +44,7 @@ function tileCanvas(base: RGB, seed: number): HTMLCanvasElement {
       g.fillRect(x, y, 2, ch);
     }
     // The shadow where the course above overlaps this one.
-    g.fillStyle = 'rgba(0,0,0,.35)';
+    g.fillStyle = slate ? 'rgba(0,0,0,.25)' : 'rgba(0,0,0,.35)';
     g.fillRect(0, row * ch + ch - 4, S, 4);
   }
   // A fine grain, so it does not look printed.
@@ -231,8 +232,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       ground.receiveShadow = true;
       scene.add(ground);
 
-      const tileTex = (c: RGB, seed: number) => {
-        const t = new THREE.CanvasTexture(tileCanvas(c, seed));
+      const tileTex = (c: RGB, seed: number, slate = false) => {
+        const t = new THREE.CanvasTexture(tileCanvas(c, seed, slate));
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.colorSpace = THREE.SRGBColorSpace;
         t.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -244,7 +245,10 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         t.colorSpace = THREE.SRGBColorSpace;
         return t;
       };
-      const ourTiles = tileTex(roofColour(avgOver(P.map((p) => p.outer)), 0), 7);
+      // Our roof's colour and covering: from the AI check of the picture when it ran, otherwise the picture's average.
+      const hex = map.review?.colour;
+      const aiColour: RGB | null = hex && /^#[0-9a-f]{6}$/i.test(hex) ? [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)) as RGB : null;
+      const ourTiles = tileTex(roofColour(aiColour ?? avgOver(P.map((p) => p.outer)), 0), 7, map.review?.material === 'slate');
       const theirTiles = tileTex(roofColour(avgOver(others.flatMap((o) => o.planes.map((p) => p.outer))), 0.6), 11);
       const ourFelt = feltTex([74, 74, 76]);
       const theirFelt = feltTex([128, 126, 122]);

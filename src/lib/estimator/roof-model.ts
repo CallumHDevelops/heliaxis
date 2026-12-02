@@ -7,7 +7,8 @@
 import { cellXY, type Face, type Grid } from './planes';
 import { outlineOf, type Pt } from './outline';
 
-export type RoofObjectKind = 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels';
+/** What can sit on a roof. The height map finds chimneys, vents and dormers; the picture skylights and old panels; the AI check can add aerials and overhanging trees. */
+export type RoofObjectKind = 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree';
 export type RoofObject = {
   kind: RoofObjectKind;
   /** Outline from above, metres east and north of the grid centre. */
@@ -220,19 +221,7 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
   }
 
   // 3. Keep panels clear of every object by the clearance (30 cm unless told otherwise).
-  const keepOut = new Uint8Array(N);
-  const c = Math.max(0, Math.round((opts.clearance ?? 0.3) / cell));
-  for (const o of objects) {
-    for (const k of o.cells) {
-      const i = k % n;
-      const j = (k - i) / n;
-      for (let dj = -c; dj <= c; dj++) for (let di = -c; di <= c; di++) {
-        const ni = i + di;
-        const nj = j + dj;
-        if (ni >= 0 && nj >= 0 && ni < n && nj < n) keepOut[nj * n + ni] = 1;
-      }
-    }
-  }
+  const keepOut = keepOutOf(objects, n, cell, opts.clearance ?? 0.3);
 
   // 4. The ground: the lower part of the heights just outside the building (2 to 8 m off it).
   const outside: number[] = [];
@@ -277,4 +266,22 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
   const eaveM = sloped.length ? Math.max(...sloped.map((p) => p.eaveM)) : planes.length && Number.isFinite(planes[0].eaveM) ? planes[0].eaveM : null;
   const storeys = eaveM !== null && eaveM > 1.5 ? Math.max(1, Math.min(4, Math.round(eaveM / STOREY_M))) : null;
   return { planes, objects: objects.map((o) => ({ ...o })), groundZ, eaveM, storeys, keepOut };
+}
+
+/** The cells panels must keep off: every object's cells and `clearance` metres round them. */
+export function keepOutOf(objects: { cells: number[] }[], n: number, cell: number, clearance: number): Uint8Array {
+  const keepOut = new Uint8Array(n * n);
+  const c = Math.max(0, Math.round(clearance / cell));
+  for (const o of objects) {
+    for (const k of o.cells) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (let dj = -c; dj <= c; dj++) for (let di = -c; di <= c; di++) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni >= 0 && nj >= 0 && ni < n && nj < n) keepOut[nj * n + ni] = 1;
+      }
+    }
+  }
+  return keepOut;
 }

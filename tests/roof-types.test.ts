@@ -168,3 +168,57 @@ describe('a roof that already has panels', () => {
     }
   });
 });
+
+describe('the AI check of the picture', () => {
+  // The plain gable roof with a chimney on the north slope (measured) and a skylight on the south one (from the picture).
+  const on = (x: number, y: number) => Math.abs(x) <= 5 && Math.abs(y) <= 3.5;
+  const chim = (x: number, y: number) => Math.abs(x - 2.5) <= 0.45 && Math.abs(y - 1.5) <= 0.45;
+  const roof = (x: number, y: number) => 5 + (3.5 - Math.abs(y)) * t35 + (chim(x, y) ? 1.3 : 0);
+  const sky = (x: number, y: number) => Math.abs(x + 3) <= 0.5 && Math.abs(y + 2) <= 0.4;
+  const colour = (x: number, y: number): [number, number, number] => (sky(x, y) ? [230, 235, 245] : [110, 108, 112]);
+
+  it('gets a picture of the house with what was found on it, and folds the answer in before the panels are laid', async () => {
+    house('ai', on, roof, colour);
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const plain = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
+    if (!plain.ok) throw new Error(plain.why);
+    let seen: import('@/lib/estimator/layers').RoofPicture | null = null;
+    const out = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk', {
+      review: async (pic) => {
+        seen = pic;
+        const chimney = pic.objects.find((o) => o.kind === 'chimney')!;
+        const skylight = pic.objects.find((o) => o.kind === 'skylight')!;
+        // A vent the height map missed, in the middle of the south slope (x 0, y -2), about 40 cm square.
+        const px = (x: number, y: number) => [Math.round((x - (-8)) / pic.metresPerPixel), Math.round((6.5 - y) / pic.metresPerPixel)];
+        const [vx, vy] = px(0, -2);
+        const r = Math.round(0.2 / pic.metresPerPixel);
+        return {
+          material: 'slate',
+          colour: '#5a5c60',
+          // It wrongly says the measured chimney is not there (kept: it was measured), and the skylight is really a roof window (a skylight).
+          checked: [{ id: chimney.id, verdict: 'not_there', kind: null }, { id: skylight.id, verdict: 'confirmed', kind: null }],
+          found: [{ kind: 'vent', box: [vx - r, vy - r, vx + r, vy + r] }],
+          confidence: 'high',
+          notes: 'A vent on the south slope.',
+        };
+      },
+    });
+    if (!out.ok) throw new Error(out.why);
+    const pic = seen as unknown as import('@/lib/estimator/layers').RoofPicture;
+    expect(pic).not.toBeNull();
+    // The picture is a real PNG of the house and 3 m round it (16 m × 13 m at 10 cm a pixel).
+    expect(Buffer.from(pic.png.slice(1, 4)).toString()).toBe('PNG');
+    expect(pic.width).toBeGreaterThan(150);
+    expect(pic.planes.length).toBe(2);
+    const r = out.roof;
+    expect(r.objects.map((o) => o.kind).sort()).toEqual(['chimney', 'skylight', 'vent']);
+    expect(r.objects.find((o) => o.kind === 'vent')!.ai).toBe('found');
+    expect(r.review).toMatchObject({ material: 'slate', colour: '#5a5c60', confidence: 'high', added: 1, removed: 0, confirmed: 1 });
+    // The vent costs panels on the south slope, and none sits on it.
+    expect(r.panels.length).toBeLessThan(plain.roof.panels.length);
+    for (const p of r.panels) {
+      const q = local(p);
+      expect(Math.abs(q.x) < 0.2 + 0.55 && Math.abs(q.y + 2) < 0.2 + 0.4).toBe(false);
+    }
+  });
+});

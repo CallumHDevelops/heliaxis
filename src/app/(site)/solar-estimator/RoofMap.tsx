@@ -10,7 +10,7 @@ export type RoofHit = { address: string; roof: RoofFound; kwhPerKwp: number; mon
 /** The fill of each roof plane in the "Roof planes" view: golds for the planes with panels, grey for planes we leave empty. */
 const PLANE_FILLS = ['rgba(248,188,30,.45)', 'rgba(227,154,12,.42)', 'rgba(199,127,4,.38)', 'rgba(240,200,110,.4)'];
 const UNUSED_FILL = 'rgba(166,159,142,.42)';
-export const OBJECT_NAMES: Record<string, string> = { chimney: 'Chimney', vent: 'Vent', dormer: 'Dormer', skylight: 'Skylight', panels: 'Existing panels' };
+export const OBJECT_NAMES: Record<string, string> = { chimney: 'Chimney', vent: 'Vent or flue', dormer: 'Dormer', skylight: 'Skylight', panels: 'Existing panels', aerial: 'Aerial or dish', tree: 'Overhanging tree' };
 /** A, B, C… for the planes, in the order the page lists them. */
 export const planeLetter = (i: number) => String.fromCharCode(65 + i);
 

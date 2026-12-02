@@ -40,6 +40,7 @@ const Spark = ({ size = 14 }: { size?: number }) => (
 );
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const MATERIAL_NAMES: Record<string, string> = { slate: 'slate roof', concrete_tile: 'concrete tiles', clay_tile: 'clay tiles', metal: 'metal roof', felt: 'felt or membrane', other: 'roof covering checked' };
 const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** Sections fade up as they scroll into view (once each). Re-checked after every render, so parts that appear later are caught too. */
@@ -704,9 +705,16 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                 {roofObjects.map((o, i) => (
                   <span key={i}>
                     <b>{OBJECT_NAMES[o.kind] ?? o.kind}</b>
+                    {o.ai === 'found' ? ' · found by AI' : ''}
                     {o.heightM > 0 ? ` · stands ${o.heightM.toFixed(1)} m proud` : ''} · kept clear
                   </span>
                 ))}
+                {map?.review ? (
+                  <span className="v5-objs__ai">
+                    <i className="v5-ai">AI</i> <b>Checked by AI</b>
+                    {[map.review.material ? MATERIAL_NAMES[map.review.material] : null, map.review.confirmed ? `${map.review.confirmed} confirmed` : null, map.review.added ? `${map.review.added} more found` : null].filter(Boolean).map((t) => ` · ${t}`).join('')}
+                  </span>
+                ) : null}
                 {map?.storeys ? (
                   <span className="v5-objs__h">
                     <b>{map.storeys === 1 ? 'Single storey' : `${map.storeys} storeys`}</b>

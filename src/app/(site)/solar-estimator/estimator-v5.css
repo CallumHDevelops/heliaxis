@@ -378,3 +378,4 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
   .est-hero--split h1{margin-top:-8px}
   .est-hero__ai{font-size:.84rem;margin:0}
 }
+.v5-objs__ai{display:inline-flex;align-items:center;gap:4px}
