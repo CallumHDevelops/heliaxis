@@ -44,7 +44,8 @@ vi.mock('@/lib/suppliers/server', () => server);
 vi.mock('@/lib/suppliers/qbo-vendor', () => ({ VendorSyncError, syncVendor: (...a: unknown[]) => syncVendor(...a) }));
 vi.mock('@/lib/qbo/client', () => ({ QboApiError }));
 vi.mock('@/lib/qbo/token-manager', () => ({ NotConnectedError: class extends Error {} }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({}) }));
+let adminDb: unknown = {};
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => adminDb }));
 
 const bank = await import('@/app/api/admin/suppliers/[party]/bank/route');
 const qbo = await import('@/app/api/admin/suppliers/[party]/qbo/route');
@@ -168,6 +169,24 @@ describe('account, contacts, terms and credit-check routes', () => {
   it('the terms list is changed by admins only', async () => {
     finance = F;
     expect((await terms.POST(post({ name: 'x', kind: 'proforma' }))).status).toBe(403);
+  });
+
+  it('hiding or showing terms: a failed write is a 500, not ok', async () => {
+    admin = A;
+    const TID = '66666666-6666-6666-6666-666666666666';
+    let updateError: unknown = { code: '42501' };
+    const q: Record<string, unknown> = {};
+    q.select = () => q;
+    q.eq = () => q;
+    q.maybeSingle = async () => ({ data: { id: TID, kind: 'days_from_invoice', days: 30, basis: null, eom_rule: 'days_after_month_end', qbo_term_id: null } });
+    q.update = () => ({ eq: async () => ({ error: updateError }) });
+    adminDb = { from: () => q };
+    const r = await terms.PATCH(post({ id: TID, active: false }, 'PATCH'));
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ error: 'Could not save the terms.' });
+    updateError = null;
+    expect((await terms.PATCH(post({ id: TID, active: true }, 'PATCH'))).status).toBe(200);
+    adminDb = {};
   });
 
   it('credit check: a whole number of pence', async () => {

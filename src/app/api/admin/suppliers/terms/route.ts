@@ -41,7 +41,8 @@ export async function PATCH(req: Request) {
   if (!cur) return json({ error: 'Terms not found.' }, 404);
   const now = new Date().toISOString();
   if (Object.keys(b).every((k) => k === 'id' || k === 'active')) {
-    await db.from('supplier_terms').update({ active: b.active === true, updated_at: now }).eq('id', id);
+    const { error: e } = await db.from('supplier_terms').update({ active: b.active === true, updated_at: now }).eq('id', id);
+    if (e) return json({ error: 'Could not save the terms.' }, 500);
     return json({ ok: true, terms: await listTerms() });
   }
   const c = cleanTerms(b);
