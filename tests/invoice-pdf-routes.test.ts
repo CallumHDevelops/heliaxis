@@ -53,7 +53,12 @@ describe('publish route and the push hook', () => {
     publishAfterPush.mockResolvedValueOnce(['attachment failed']);
     const r = await push.POST(post(), ctx());
     expect(await r.json()).toMatchObject({ ok: true, warnings: ['note', 'attachment failed'] });
-    expect(publishAfterPush).toHaveBeenCalledWith(ID, 'admin-1');
+    const before = Date.now();
+    expect(publishAfterPush).toHaveBeenCalledWith(ID, 'admin-1', undefined, { deadline: expect.any(Number) });
+    // Publishing must answer well inside the route's own time limit, so the push's answer always reaches staff.
+    const { deadline } = publishAfterPush.mock.calls[0][3] as { deadline: number };
+    expect(deadline - before).toBeLessThanOrEqual((push.maxDuration - 10) * 1000);
+    expect(deadline - before).toBeGreaterThan(20000);
   });
 
   it('a push that did not happen publishes nothing', async () => {

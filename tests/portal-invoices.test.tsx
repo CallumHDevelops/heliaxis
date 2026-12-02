@@ -42,7 +42,6 @@ describe('portal invoices: the rules', () => {
     const v = portalInvoiceView({
       rows: [inv(), inv({ id: 'draft', status: 'draft', qbo_invoice_id: null, qbo_doc_number: null }), inv({ id: 'v', status: 'void', qbo_doc_number: '1041', voided_at: '2026-11-19T10:00:00Z' })],
       docs: [doc('d1', 'INVOICE-i1')],
-      payments: [],
       contract_pence: null,
       today: TODAY,
     });
@@ -51,7 +50,7 @@ describe('portal invoices: the rules', () => {
   });
 
   it('uses QuickBooks’ total, the paid amount and the balance; part payments show what is left', () => {
-    const v = portalInvoiceView({ rows: [inv({ status: 'part_paid', paid_pence: 40000, gross_pence: 104999 })], docs: [doc('d1', 'INVOICE-i1')], payments: [], contract_pence: null, today: TODAY });
+    const v = portalInvoiceView({ rows: [inv({ status: 'part_paid', paid_pence: 40000, gross_pence: 104999 })], docs: [doc('d1', 'INVOICE-i1')], contract_pence: null, today: TODAY });
     expect(v.invoices[0]).toMatchObject({ amount_pence: 105000, paid_pence: 40000, balance_pence: 65000, badge: 'Part paid', docId: 'd1' });
   });
 
@@ -59,7 +58,6 @@ describe('portal invoices: the rules', () => {
     const v = portalInvoiceView({
       rows: [inv({ document_id: 'd2', version: 2 })],
       docs: [doc('d1', 'INVOICE-i1', { visible: false, archived_at: '2026-11-22T10:00:00Z' }), doc('d2', 'INVOICE-i1', { version: 2, created_at: '2026-11-22T10:00:00Z' })],
-      payments: [],
       contract_pence: null,
       today: TODAY,
     });
@@ -68,7 +66,7 @@ describe('portal invoices: the rules', () => {
   });
 
   it('a PDF that is hidden or archived is never linked', () => {
-    const v = portalInvoiceView({ rows: [inv()], docs: [doc('d1', 'INVOICE-i1', { visible: false })], payments: [], contract_pence: null, today: TODAY });
+    const v = portalInvoiceView({ rows: [inv()], docs: [doc('d1', 'INVOICE-i1', { visible: false })], contract_pence: null, today: TODAY });
     expect(v.invoices[0].docId).toBeNull();
   });
 
@@ -79,7 +77,8 @@ describe('portal invoices: the rules', () => {
         inv({ id: 'c1', kind: 'credit_note', qbo_doc_number: '1043', credit_for: 'i1', qbo_total_pence: 20000, gross_pence: 20000, document_id: 'dc', issue_date: '2026-11-26' }),
       ],
       docs: [doc('d1', 'INVOICE-i1'), doc('dc', 'INVOICE-c1'), doc('r1', 'RECEIPT-i1')],
-      payments: [{ invoice_id: 'i1', amount_pence: 105000 }],
+      // QuickBooks still holds all £200 of the credit: not applied to the invoice, which was paid in money.
+      creditRemaining: { c1: 20000 },
       contract_pence: 500000,
       today: TODAY,
     });
@@ -93,15 +92,48 @@ describe('portal invoices: the rules', () => {
     expect(v.summary).toEqual({ contract_pence: 500000, invoiced_pence: 85000, paid_pence: 105000, balance_pence: 375000 });
   });
 
-  it('with no contract value, the balance is what is invoiced and not yet paid; payments on voided invoices do not count', () => {
+  it('with no contract value, the balance is what is invoiced and not yet paid; voided invoices do not count', () => {
     const v = portalInvoiceView({
-      rows: [inv({ status: 'part_paid', paid_pence: 40000 }), inv({ id: 'v', status: 'void', qbo_doc_number: '1041' })],
+      rows: [inv({ status: 'part_paid', paid_pence: 40000 }), inv({ id: 'v', status: 'void', qbo_doc_number: '1041', paid_pence: 9999 })],
       docs: [],
-      payments: [{ invoice_id: 'i1', amount_pence: 40000 }, { invoice_id: 'v', amount_pence: 9999 }, { invoice_id: 'other-project-invoice', amount_pence: 5 }],
       contract_pence: null,
       today: TODAY,
     });
     expect(v.summary).toEqual({ contract_pence: null, invoiced_pence: 105000, paid_pence: 40000, balance_pence: 65000 });
+  });
+
+  it('the summary agrees with the rows: an invoice paid in QuickBooks with no HAP payment row still counts as paid', () => {
+    // e.g. one QuickBooks payment split across two invoices, sent to review, so no crm_payments row was written.
+    const v = portalInvoiceView({ rows: [inv({ qbo_total_pence: 500000, gross_pence: 500000, status: 'paid', paid_pence: 500000 })], docs: [], contract_pence: null, today: TODAY });
+    expect(v.invoices[0]).toMatchObject({ paid_pence: 500000, balance_pence: 0, badge: 'Paid' });
+    expect(v.summary).toMatchObject({ paid_pence: 500000, balance_pence: 0 });
+    // The summary's paid is the rows' paid, capped at each invoice's amount.
+    const over = portalInvoiceView({ rows: [inv({ paid_pence: 200000 })], docs: [], contract_pence: null, today: TODAY });
+    expect(over.summary.paid_pence).toBe(105000);
+  });
+
+  it('a credit note applied to an invoice is counted once, as a credit, not also as paid', () => {
+    const rows = [
+      inv({ status: 'paid', paid_pence: 105000 }), // QuickBooks: cleared by £850 paid plus the £200 credit applied
+      inv({ id: 'c1', kind: 'credit_note', qbo_doc_number: '1043', credit_for: 'i1', qbo_invoice_id: '77', qbo_total_pence: 20000, gross_pence: 20000 }),
+    ];
+    const applied = portalInvoiceView({ rows, docs: [], creditRemaining: { c1: 0 }, contract_pence: null, today: TODAY });
+    expect(applied.summary).toEqual({ contract_pence: null, invoiced_pence: 85000, paid_pence: 85000, balance_pence: 0 });
+    const withContract = portalInvoiceView({ rows, docs: [], creditRemaining: { c1: 0 }, contract_pence: 105000, today: TODAY });
+    expect(withContract.summary).toMatchObject({ paid_pence: 85000, balance_pence: 0 });
+    // Not known how much was applied: treated as applied, so paid is never overstated.
+    expect(portalInvoiceView({ rows, docs: [], contract_pence: null, today: TODAY }).summary.paid_pence).toBe(85000);
+    // Half applied: £100 still held as credit.
+    const half = portalInvoiceView({ rows: [inv({ status: 'part_paid', paid_pence: 10000 }), rows[1]], docs: [], creditRemaining: { c1: 10000 }, contract_pence: null, today: TODAY });
+    expect(half.summary).toEqual({ contract_pence: null, invoiced_pence: 85000, paid_pence: 0, balance_pence: 85000 });
+  });
+
+  it('a receipt shows only while the invoice is paid', () => {
+    const docs = [doc('d1', 'INVOICE-i1'), doc('r1', 'RECEIPT-i1')];
+    expect(portalInvoiceView({ rows: [inv({ status: 'paid', paid_pence: 105000 })], docs, contract_pence: null, today: TODAY }).invoices[0].receiptId).toBe('r1');
+    // A QuickBooks payment was deleted: the invoice is part paid or due again, and its "paid in full" receipt is not shown.
+    expect(portalInvoiceView({ rows: [inv({ status: 'part_paid', paid_pence: 40000 })], docs, contract_pence: null, today: TODAY }).invoices[0].receiptId).toBeNull();
+    expect(portalInvoiceView({ rows: [inv({ status: 'sent', due_date: '2026-11-01' })], docs, contract_pence: null, today: TODAY }).invoices[0]).toMatchObject({ badge: 'Overdue', receiptId: null });
   });
 });
 
@@ -116,7 +148,6 @@ describe('portal invoices: the section renders', () => {
         inv({ id: 'v', qbo_doc_number: '1039', status: 'void', voided_at: '2026-09-30T12:00:00Z' }),
       ],
       docs: [doc('da', 'INVOICE-a'), doc('db', 'INVOICE-b'), doc('dc', 'INVOICE-c'), doc('ra', 'RECEIPT-a')],
-      payments: [{ invoice_id: 'a', amount_pence: 105000 }, { invoice_id: 'b', amount_pence: 5000 }],
       contract_pence: 1000000,
       today: TODAY,
     });
@@ -139,7 +170,7 @@ describe('portal invoices: the section renders', () => {
   });
 
   it('a credit note shows as a negative amount with no balance', () => {
-    const v = portalInvoiceView({ rows: [inv({ id: 'c1', kind: 'credit_note', qbo_doc_number: 'CN-7', qbo_total_pence: 20000, document_id: 'x' })], docs: [doc('x', 'INVOICE-c1')], payments: [], contract_pence: null, today: TODAY });
+    const v = portalInvoiceView({ rows: [inv({ id: 'c1', kind: 'credit_note', qbo_doc_number: 'CN-7', qbo_total_pence: 20000, document_id: 'x' })], docs: [doc('x', 'INVOICE-c1')], contract_pence: null, today: TODAY });
     const html = renderToStaticMarkup(<InvoicesSection token="tok123" view={v} />);
     expect(html).toContain('Credit note CN-7');
     expect(html).toContain('−£200.00');
@@ -148,7 +179,7 @@ describe('portal invoices: the section renders', () => {
   });
 
   it('no invoices yet', () => {
-    const html = renderToStaticMarkup(<InvoicesSection token="tok123" view={portalInvoiceView({ rows: [], docs: [], payments: [], contract_pence: null, today: TODAY })} />);
+    const html = renderToStaticMarkup(<InvoicesSection token="tok123" view={portalInvoiceView({ rows: [], docs: [], contract_pence: null, today: TODAY })} />);
     expect(html).toContain('Your invoices will appear here.');
     expect(html).not.toContain('History');
   });
@@ -177,16 +208,33 @@ describe('portal invoices: the loader', () => {
     const { loadPortalInvoices } = await import('@/app/my/[token]/invoices-data');
     TABLES.crm_invoices = [{ ...inv(), gross_pence: '105000', paid_pence: '0', qbo_total_pence: '105000', version: '1' }];
     TABLES.crm_documents = [doc('d1', 'INVOICE-i1')];
-    TABLES.crm_payments = [];
     TABLES.crm_projects = [{ value: '12345.67' }];
     const v = await loadPortalInvoices('proj-1', new Date('2026-12-21T10:00:00Z'));
-    for (const t of ['crm_invoices', 'crm_documents', 'crm_payments']) {
+    for (const t of ['crm_invoices', 'crm_documents']) {
       const c = calls.find((x) => x.table === t)!;
       expect(c.ops).toContainEqual(['eq', ['project_id', 'proj-1']]);
     }
     expect(calls.find((x) => x.table === 'crm_invoices')!.ops).toContainEqual(['neq', ['status', 'draft']]);
     expect(v?.summary.contract_pence).toBe(1234567);
     expect(v?.invoices[0]).toMatchObject({ amount_pence: 105000, badge: 'Overdue', docId: 'd1' }); // due 20 Dec, today 21 Dec
+  });
+
+  it('reads the credit QuickBooks still holds on each credit note, so applied credit is not counted as paid', async () => {
+    const { loadPortalInvoices } = await import('@/app/my/[token]/invoices-data');
+    calls.length = 0;
+    TABLES.crm_invoices = [
+      { ...inv({ status: 'paid', paid_pence: 105000 }) },
+      { ...inv({ id: 'c1', kind: 'credit_note', qbo_invoice_id: '77', qbo_doc_number: '1043', qbo_total_pence: 20000, gross_pence: 20000, document_id: null }) },
+    ];
+    TABLES.crm_documents = [];
+    TABLES.qbo_docs = [{ qbo_id: '77', balance_pence: '5000' }];
+    TABLES.crm_projects = [{ value: null }];
+    const v = await loadPortalInvoices('proj-1', new Date('2026-12-02T10:00:00Z'));
+    const q = calls.find((x) => x.table === 'qbo_docs')!;
+    expect(q.ops).toContainEqual(['eq', ['entity', 'CreditMemo']]);
+    expect(q.ops).toContainEqual(['in', ['qbo_id', ['77']]]);
+    // £150 of the credit applied: paid is £1,050 − £150.
+    expect(v?.summary).toMatchObject({ invoiced_pence: 85000, paid_pence: 90000 });
   });
 
   it('nothing in QuickBooks yet: no section', async () => {
