@@ -610,8 +610,9 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
     // Built once per roof; the panel count and the planes view change in place below.
   }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => api.current?.setPlanes(planesView), [planesView]);
-  useEffect(() => api.current?.setPanels(panels), [panels]);
+  // Braces: an effect may only return a clean-up, and setPanels returns how many it drew.
+  useEffect(() => { api.current?.setPlanes(planesView); }, [planesView]);
+  useEffect(() => { api.current?.setPanels(panels); }, [panels]);
 
   if (!planes.length || failed) return null;
   return (
