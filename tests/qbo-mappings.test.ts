@@ -87,6 +87,11 @@ describe('loadMappings', () => {
     expect((await loadMappings()).tax['5']).toEqual({ id: '3', name: '5.0% R' });
   });
 
+  it('rows with a missing or malformed VAT rate are ignored, not read as 0%', () => {
+    const m = rowsToMappings({ tax: [{ vat_rate: null, qbo_tax_code_id: '9' }, { vat_rate: '', qbo_tax_code_id: '9' }, { vat_rate: '0x14', qbo_tax_code_id: '9' }], item: [], cls: [] });
+    expect(m.tax).toEqual({});
+  });
+
   it('rows with an empty or non-string id are ignored', () => {
     const m = rowsToMappings({ tax: [{ vat_rate: 20, qbo_tax_code_id: '' }, { vat_rate: 5, qbo_tax_code_id: 3 }], item: [], cls: [] });
     expect(m.tax).toEqual({});
@@ -122,6 +127,15 @@ describe('parseMappingRequest', () => {
     expect(parseMappingRequest({ kind: 'tax', key: '20', qboId: 7 })).toMatchObject({ ok: false });
     expect(parseMappingRequest({ kind: 'tax', key: '20' })).toMatchObject({ ok: false });
   });
+
+  it('refuses a malformed VAT rate instead of guessing a real rate from it', () => {
+    for (const key of ['', ' ', '0x14', '2e1', '-0', '-5', '20%', 'Infinity', null, true, [], NaN, -0.0001, Infinity]) {
+      expect(parseMappingRequest({ kind: 'tax', key, qboId: '7' })).toMatchObject({ ok: false, error: expect.stringMatching(/VAT rate/) });
+      expect(parseMappingRequest({ kind: 'tax', key, qboId: null })).toMatchObject({ ok: false });
+    }
+    expect(parseMappingRequest({ kind: 'tax', key: ' 20.00 ', qboId: '7' })).toEqual({ ok: true, req: { kind: 'tax', key: '20', qboId: '7' } });
+    expect(parseMappingRequest({ kind: 'tax', key: 0, qboId: '7' })).toEqual({ ok: true, req: { kind: 'tax', key: '0', qboId: '7' } });
+  });
 });
 
 describe('saving a mapping', () => {
@@ -147,6 +161,8 @@ describe('saving a mapping', () => {
 
   it('refuses keys outside the lists and reports a failed write', async () => {
     await expect(saveTaxMapping(17.5, { id: '1', name: null }, 'a')).rejects.toThrow();
+    for (const bad of ['', ' ', '0x14', '2e1']) await expect(saveTaxMapping(bad, null, 'a')).rejects.toThrow(/Unknown mapping key/);
+    expect(db.calls).toHaveLength(0); // nothing written, so the 0% and 20% mappings are untouched
     await expect(saveItemMapping('nope', { id: '1', name: null }, 'a')).rejects.toThrow();
     await expect(saveClassMapping('ZZ', { id: '1', name: null }, 'a')).rejects.toThrow();
     db.writeError = true;

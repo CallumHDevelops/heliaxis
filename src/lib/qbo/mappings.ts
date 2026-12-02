@@ -56,8 +56,16 @@ const TABLES = {
 
 export const emptyMappings = (): QboMappings => ({ tax: {}, item: {}, cls: {} });
 
-/** A numeric VAT rate as the map key: 20, '20', '20.0' and 20.00 all become '20'. */
-export const rateKey = (v: unknown): string => String(Number(v));
+/**
+ * A VAT rate as the map key: 20, '20', '20.0' and ' 20.00 ' all become '20'. Anything that is not plainly a
+ * non-negative decimal (blank, '0x14', '2e1', '-5', NaN, null, …) is null, never guessed onto a real rate. Pure.
+ */
+export function rateKey(v: unknown): string | null {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? String(v === 0 ? 0 : v) : null;
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return /^\d+(\.\d+)?$/.test(t) ? String(Number(t)) : null;
+}
 
 /** Rows from the three tables → QboMappings. Rows with a key outside the known list are ignored. Pure. */
 export function rowsToMappings(rows: Record<MapKind, Record<string, unknown>[]>): QboMappings {
@@ -67,7 +75,7 @@ export function rowsToMappings(rows: Record<MapKind, Record<string, unknown>[]>)
     for (const r of rows[kind] ?? []) {
       const key = kind === 'tax' ? rateKey(r[t.key]) : String(r[t.key] ?? '');
       const id = r[t.id];
-      if (!MAP_KEYS[kind].includes(key) || typeof id !== 'string' || !id) continue;
+      if (key === null || !MAP_KEYS[kind].includes(key) || typeof id !== 'string' || !id) continue;
       out[kind][key] = { id, name: typeof r[t.name] === 'string' ? (r[t.name] as string) : null };
     }
   }
@@ -111,8 +119,9 @@ export function parseMappingRequest(body: unknown): { ok: true; req: MappingRequ
   const b = body as Record<string, unknown>;
   const kind = b.kind;
   if (kind !== 'tax' && kind !== 'item' && kind !== 'cls') return { ok: false, error: 'Unknown mapping.' };
-  const key = kind === 'tax' && typeof b.key === 'number' ? rateKey(b.key) : typeof b.key === 'string' ? (kind === 'tax' ? rateKey(b.key) : b.key) : '';
-  if (!MAP_KEYS[kind].includes(key)) {
+  // A malformed VAT rate ('', ' ', '0x14', '2e1') is refused, never read as a real rate.
+  const key = kind === 'tax' ? rateKey(b.key) : typeof b.key === 'string' ? b.key : null;
+  if (key === null || !MAP_KEYS[kind].includes(key)) {
     const what = kind === 'tax' ? 'VAT rate' : kind === 'item' ? 'line category' : 'technology code';
     return { ok: false, error: `That ${what} is not one HAP uses.` };
   }
@@ -132,11 +141,11 @@ async function save(kind: MapKind, key: string, ref: QboRef | null, by: string) 
   if (error) throw new Error('Could not save that mapping. Has supabase/invoices.sql been run?');
 }
 
-function check(kind: MapKind, key: string) {
-  if (!MAP_KEYS[kind].includes(key)) throw new Error('Unknown mapping key');
+function check(kind: MapKind, key: string | null): asserts key is string {
+  if (key === null || !MAP_KEYS[kind].includes(key)) throw new Error('Unknown mapping key');
 }
 
-/** VAT rate → TaxCode (null clears it, which blocks pushes at that rate). `by` is the admin's user id. */
+/** VAT rate → TaxCode (null clears it, which blocks pushes at that rate). A malformed rate is refused. `by` is the admin's user id. */
 export async function saveTaxMapping(rate: number | string, ref: QboRef | null, by: string) {
   const key = rateKey(rate);
   check('tax', key);
