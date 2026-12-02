@@ -25,8 +25,12 @@ export function FinancePanel({ projectId, initial = null }: { projectId: string;
 
   const url = `/api/admin/finance/projects/${projectId}/finance`;
   const apply = useCallback((r: ApiResult<ProjectFinanceData>) => {
-    if (r.status === 403 || r.data.code === 'lead') {
+    if (r.status === 403) {
       setHidden(true);
+      return;
+    }
+    if (r.data.code === 'lead') {
+      setError(r.data.error ?? 'This is a lead: invoices start once the job is won.');
       return;
     }
     if (!r.ok) {
