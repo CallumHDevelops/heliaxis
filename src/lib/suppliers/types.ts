@@ -218,9 +218,9 @@ export function cleanAccount(b: Record<string, unknown>): { ok: true; fields: Ac
     } else {
       const pct = Number(pctRaw);
       const days = Number(daysRaw);
-      if (!Number.isFinite(pct) || pct <= 0 || pct >= 100 || Math.round(pct * 100) !== pct * 100) return { ok: false, error: 'The early-payment discount is a percent above 0 and below 100, at most 2 decimal places.' };
+      if (!Number.isFinite(pct) || pct <= 0 || pct >= 100 || Math.abs(Math.round(pct * 100) - pct * 100) > 1e-6) return { ok: false, error: 'The early-payment discount is a percent above 0 and below 100, at most 2 decimal places.' };
       if (!Number.isInteger(days) || days < 0 || days > 120) return { ok: false, error: 'The early-payment discount needs the number of days it applies for (0 to 120).' };
-      f.early_payment_discount_pct = pct;
+      f.early_payment_discount_pct = Math.round(pct * 100) / 100;
       f.early_payment_days = days;
     }
   }

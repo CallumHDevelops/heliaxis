@@ -62,6 +62,13 @@ describe('account fields', () => {
     expect(cleanAccount({ early_payment_discount_pct: 100, early_payment_days: 10 }).ok).toBe(false);
     expect(cleanAccount({ early_payment_discount_pct: 2.555, early_payment_days: 10 }).ok).toBe(false);
   });
+  it('a discount with 2 decimal places is accepted even where the float times 100 is not whole', () => {
+    for (const pct of [1.1, 1.15, 2.55, 0.57]) {
+      expect(cleanAccount({ early_payment_discount_pct: pct, early_payment_days: 10 })).toMatchObject({ ok: true, fields: { early_payment_discount_pct: pct } });
+      expect(cleanAccount({ early_payment_discount_pct: String(pct), early_payment_days: '10' }).ok).toBe(true);
+    }
+    expect(cleanAccount({ early_payment_discount_pct: 1.101, early_payment_days: 10 }).ok).toBe(false);
+  });
   it('refuses bad values', () => {
     expect(cleanAccount({ account_status: 'frozen' }).ok).toBe(false);
     expect(cleanAccount({ statement_day: 32 }).ok).toBe(false);
