@@ -5,7 +5,7 @@ vi.mock('@/lib/crm/server', () => ({ logActivity: async () => undefined }));
 vi.mock('@/lib/notify', () => ({ notify: async () => undefined }));
 vi.mock('@/lib/qbo/store', () => ({ logSync: async () => undefined }));
 
-import { applyQboToInvoices, invoiceScope, manualCandidates, methodFrom, planApplication, readPayment, type ApplyDeps, type ApplyInput, type HapInvoice, type HapPayment, type QboDoc } from '@/lib/qbo/payments-apply';
+import { applyQboToInvoices, invoiceScope, manualCandidates, methodFrom, planApplication, readPayment, type ApplyDeps, type ApplyInput, type ApplySummary, type HapInvoice, type HapPayment, type Plan, type QboDoc, type WriteResult } from '@/lib/qbo/payments-apply';
 import type { DocRow } from '@/lib/qbo/docs';
 
 // ---- fixtures: money in pence in HAP, decimal pounds in QuickBooks' own JSON ----
@@ -39,8 +39,11 @@ describe('reading a QuickBooks payment', () => {
     expect(methodFrom('Cash')).toBe('other');
     expect(methodFrom('Cheque')).toBe('other');
   });
-  it('a payment that also applies a credit note is held for a person', () => {
-    expect(readPayment(pay('77', '2026-11-30', [{ inv: '130', amount: 100 }, { inv: '9', amount: 20, type: 'CreditMemo' }])).blocked).toBe('credit_applied');
+  it('a payment that also applies a credit note is held for a person, and the credit amount is read', () => {
+    const r = readPayment(pay('77', '2026-11-30', [{ inv: '130', amount: 100 }, { inv: '9', amount: 20, type: 'CreditMemo' }]));
+    expect(r.blocked).toBe('credit_applied');
+    expect(r.credit).toBe(2000);
+    expect(readPayment(pay('77', '2026-11-30', [{ inv: '130', amount: 100 }])).credit).toBe(0);
   });
 });
 
@@ -166,6 +169,32 @@ describe('applying QuickBooks to HAP invoices', () => {
     expect(p.review).toEqual([expect.objectContaining({ code: 'payment_deleted_in_quickbooks', qbo_payment_id: '77' })]);
   });
 
+  it('a payment moved in QuickBooks to another invoice: the new row is made and the old row is reported, not counted silently', () => {
+    const p = planApplication(input({
+      invoices: [hapInv({ id: 'A', qbo_invoice_id: '1', status: 'paid', paid_pence: 100000, paid_at: '2026-11-30T12:00:00.000Z', gross_pence: 100000 }), hapInv({ id: 'B', qbo_invoice_id: '2', gross_pence: 100000 })],
+      qboInvoices: { '1': qboInv('1', 100000, 100000), '2': qboInv('2', 100000, 0) },
+      payments: [pay('77', '2026-11-30', [{ inv: '2', amount: 1000 }])],
+      hapPayments: [manual({ id: 'q1', invoice_id: 'A', qbo_payment_id: '77', amount_pence: 100000, source: 'quickbooks' })],
+    }));
+    expect(p.inserts.map((i) => `${i.invoice_id}:${i.amount_pence}`)).toEqual(['B:100000']);
+    expect(p.review).toEqual([expect.objectContaining({ code: 'allocation_removed', qbo_payment_id: '77', invoice_id: 'A', candidates: ['q1'] })]);
+    expect(p.invoiceUpdates.find((u) => u.id === 'A')).toMatchObject({ status: 'sent', paid_pence: 0 });
+  });
+  it('a payment left unapplied in QuickBooks: its old HAP row is reported', () => {
+    const p = planApplication(input({
+      invoices: [hapInv({ status: 'paid', paid_pence: 120000, paid_at: '2026-11-30T12:00:00.000Z' })],
+      qboInvoices: { '130': qboInv('130', 120000, 120000) },
+      payments: [pay('77', '2026-11-30', [], { UnappliedAmt: 1200 })],
+      hapPayments: [manual({ id: 'q1', invoice_id: 'inv-1', qbo_payment_id: '77', source: 'quickbooks' })],
+    }));
+    expect(p.review).toEqual([expect.objectContaining({ code: 'allocation_removed', invoice_id: 'inv-1', candidates: ['q1'] })]);
+    expect(p.inserts).toEqual([]);
+  });
+  it('a payment still on the same invoice raises no allocation report', () => {
+    const p = planApplication(input({ hapPayments: [manual({ id: 'q1', invoice_id: 'inv-1', qbo_payment_id: '77', source: 'quickbooks' })] }));
+    expect(p.review).toEqual([]);
+  });
+
   it('drafts and voids are never touched, and get no payment rows', () => {
     for (const status of ['draft', 'void'] as const) {
       const p = planApplication(input({ invoices: [hapInv({ status })] }));
@@ -215,6 +244,26 @@ describe('deposit paid', () => {
   it('a part-paid deposit does not mark the deposit paid', () => {
     expect(deposit({ deposit_paid_at: null, deposit_ref: null }, 10000).deposits).toEqual([]);
   });
+  it('a deposit cleared by a credit note (zero-amount payment: one line to the invoice, one to the credit note) is not marked paid', () => {
+    const p = planApplication(input({
+      invoices: [hapInv({ kind: 'deposit', gross_pence: 30000 })],
+      qboInvoices: { '130': qboInv('130', 30000, 0) },
+      payments: [pay('90', '2026-11-30', [{ inv: '130', amount: 300 }, { inv: 'CM5', amount: 300, type: 'CreditMemo' }], { TotalAmt: 0 })],
+    }));
+    expect(p.deposits).toEqual([]);
+    expect(p.inserts).toEqual([]);
+    expect(p.review.map((r) => r.code).sort()).toEqual(['credit_applied', 'deposit_settled_by_credit']);
+    expect(p.review.find((r) => r.code === 'deposit_settled_by_credit')).toMatchObject({ invoice_id: 'inv-1', qbo_payment_id: '90' });
+  });
+  it('a deposit paid in cash after a separate credit-note payment is still held for a person', () => {
+    const p = planApplication(input({
+      invoices: [hapInv({ kind: 'deposit', gross_pence: 30000 })],
+      qboInvoices: { '130': qboInv('130', 30000, 0) },
+      payments: [pay('90', '2026-11-29', [{ inv: '130', amount: 100 }, { inv: 'CM5', amount: 100, type: 'CreditMemo' }]), pay('91', '2026-11-30', [{ inv: '130', amount: 200 }])],
+    }));
+    expect(p.deposits).toEqual([]);
+    expect(p.review.some((r) => r.code === 'deposit_settled_by_credit')).toBe(true);
+  });
   it('a stage invoice paid does not touch the deposit', () => {
     const p = planApplication(input({ invoices: [hapInv({ kind: 'stage' })] }));
     expect(p.deposits).toEqual([]);
@@ -230,18 +279,23 @@ describe('manual candidates', () => {
 describe('applyQboToInvoices', () => {
   const docRow = (entity: 'Invoice' | 'Payment' | 'Customer', d: QboDoc): DocRow => ({ entity, doc_number: null, due_date: null, tax_pence: null, party_id: null, party_name: null, sync_token: null, ...d });
 
-  function deps(loaded: Omit<ApplyInput, 'now'>) {
+  function deps(loaded: Omit<ApplyInput, 'now'>, writeResult?: (plan: Plan) => WriteResult) {
     const scopes: (string[] | null)[] = [];
+    const paymentScopes: string[][] = [];
+    const logs: ApplySummary[] = [];
     const plans: unknown[] = [];
     const after: string[] = [];
     const d: ApplyDeps = {
-      load: async (scope) => { scopes.push(scope); return loaded; },
-      write: async (plan) => { plans.push(plan); return { inserted: plan.inserts.length, depositsMarked: plan.deposits }; },
+      load: async (scope, pays) => { scopes.push(scope); paymentScopes.push(pays); return loaded; },
+      write: async (plan) => {
+        plans.push(plan);
+        return writeResult ? writeResult(plan) : { invoicesUpdated: plan.invoiceUpdates.map((u) => u.id), inserted: plan.inserts.length, linked: plan.links.length, updated: plan.updates.length, depositsMarked: plan.deposits, failed: 0 };
+      },
       afterDepositPaid: async (x) => { after.push(x.project_id); },
-      log: async () => undefined,
+      log: async (s) => { logs.push(s); },
       now: () => new Date('2026-12-01T09:00:00Z'),
     };
-    return { d, scopes, plans, after };
+    return { d, scopes, paymentScopes, plans, after, logs };
   }
 
   it('with changed records: looks only at the invoices they touch, and uses the fresh copies', async () => {
@@ -252,6 +306,31 @@ describe('applyQboToInvoices', () => {
     const s = await applyQboToInvoices(fresh, f.d);
     expect(f.scopes).toEqual([['130']]);
     expect(s).toMatchObject({ invoicesUpdated: 1, nowPaid: 1, paymentsInserted: 1, review: [] });
+  });
+
+  it('the summary counts what was actually written: failed writes are counted, not reported as done', async () => {
+    const { now: _now, ...base } = input({ hapPayments: [manual()] });
+    void _now;
+    const f = deps(base, () => ({ invoicesUpdated: [], inserted: 0, linked: 0, updated: 0, depositsMarked: [], failed: 2 }));
+    const s = await applyQboToInvoices(undefined, f.d);
+    expect((f.plans[0] as Plan).links).toHaveLength(1);
+    expect(s).toMatchObject({ invoicesUpdated: 0, nowPaid: 0, paymentsLinked: 0, paymentsInserted: 0, writesFailed: 2 });
+    expect(f.logs[0].writesFailed).toBe(2);
+  });
+
+  it('a changed payment that now pays no HAP invoice is still looked at (its old rows are found by payment id)', async () => {
+    const { now: _now, ...base } = input({
+      invoices: [hapInv({ status: 'paid', paid_pence: 120000, paid_at: '2026-11-30T12:00:00.000Z' })],
+      qboInvoices: { '130': qboInv('130', 120000, 120000) },
+      payments: [],
+      hapPayments: [manual({ id: 'q1', invoice_id: 'inv-1', qbo_payment_id: '77', source: 'quickbooks' })],
+    });
+    void _now;
+    const f = deps(base);
+    const s = await applyQboToInvoices([docRow('Payment', pay('77', '2026-11-30', [{ inv: '999', amount: 1200 }]))], f.d);
+    expect(f.scopes).toEqual([['999']]);
+    expect(f.paymentScopes).toEqual([['77']]);
+    expect(s.review).toEqual([expect.objectContaining({ code: 'allocation_removed', candidates: ['q1'] })]);
   });
 
   it('only customers changed: nothing is loaded', async () => {

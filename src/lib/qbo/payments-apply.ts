@@ -47,7 +47,15 @@ export type ApplyInput = {
 };
 
 export type ReviewItem = {
-  code: 'ambiguous_manual_match' | 'manual_covers_several' | 'credit_applied' | 'split_line' | 'voided_in_quickbooks' | 'payment_deleted_in_quickbooks';
+  code:
+    | 'ambiguous_manual_match'
+    | 'manual_covers_several'
+    | 'credit_applied'
+    | 'split_line'
+    | 'voided_in_quickbooks'
+    | 'payment_deleted_in_quickbooks'
+    | 'allocation_removed'
+    | 'deposit_settled_by_credit';
   message: string;
   qbo_payment_id?: string;
   invoice_id?: string;
@@ -103,6 +111,8 @@ export type PaymentReading = {
   method: PaymentMethod;
   unapplied: number;
   allocations: Allocation[];
+  /** Credit-note money applied with this payment (Line[].Amount with LinkedTxn TxnType CreditMemo). */
+  credit: number;
   /** Why this payment cannot be turned into HAP payment rows automatically (a credit applied with it, or a line split across invoices). */
   blocked: ReviewItem['code'] | null;
 };
@@ -113,10 +123,14 @@ export function readPayment(p: QboDoc): PaymentReading {
   const lines = Array.isArray(d.Line) ? (d.Line as Obj[]) : [];
   const by = new Map<string, number>();
   let blocked: PaymentReading['blocked'] = null;
+  let credit = 0;
   for (const line of lines) {
     const linked = Array.isArray(line?.LinkedTxn) ? (line.LinkedTxn as Obj[]) : [];
     const inv = linked.filter((t) => t?.TxnType === 'Invoice' && str(t.TxnId));
-    if (linked.some((t) => t?.TxnType === 'CreditMemo')) blocked = 'credit_applied';
+    if (linked.some((t) => t?.TxnType === 'CreditMemo')) {
+      blocked = 'credit_applied';
+      if (!inv.length) credit += Math.abs(toPence(line.Amount));
+    }
     if (inv.length > 1) blocked = blocked ?? 'split_line';
     if (inv.length !== 1) continue;
     const id = str(inv[0].TxnId)!;
@@ -130,6 +144,7 @@ export function readPayment(p: QboDoc): PaymentReading {
     method: methodFrom(str(ref?.name)),
     unapplied: Math.max(0, toPence(d.UnappliedAmt)),
     allocations: [...by].map(([invoiceQboId, pence]) => ({ invoiceQboId, pence })),
+    credit,
     blocked,
   };
 }
@@ -180,6 +195,18 @@ export function planApplication(input: ApplyInput): Plan {
     }
     const project = input.projects[inv.project_id];
     if (inv.kind === 'deposit' && status === 'paid' && project && !project.deposit_paid_at) {
+      // QuickBooks' balance also falls when a credit note is applied, so a deposit cleared with a credit is not
+      // necessarily money received: it is never marked paid automatically (no deposit date, no "Deposit paid" notice).
+      const credited = linkedTo(inv.qbo_invoice_id!).filter((r) => r.blocked === 'credit_applied');
+      if (credited.length) {
+        plan.review.push({
+          code: 'deposit_settled_by_credit',
+          message: `Deposit invoice ${inv.qbo_doc_number ?? inv.qbo_invoice_id} is cleared in QuickBooks with a credit note applied: check whether the deposit was paid and mark it by hand.`,
+          invoice_id: inv.id,
+          qbo_payment_id: credited[0].id,
+        });
+        continue;
+      }
       const last = linkedTo(inv.qbo_invoice_id!).filter((r) => r.date).sort((a, b) => (a.date! < b.date! ? -1 : 1)).pop();
       plan.deposits.push({
         project_id: inv.project_id,
@@ -194,6 +221,23 @@ export function planApplication(input: ApplyInput): Plan {
   // 2. Each QuickBooks payment applied to a live HAP invoice: one crm_payments row per invoice, linked or inserted.
   const used = new Set<string>();
   for (const r of readings) {
+    // A HAP row made from (or linked to) this payment for an invoice the payment no longer pays (moved to another
+    // invoice, or left unapplied in QuickBooks): kept, so nothing is lost, but reported so it is not counted twice.
+    const now = new Set(r.allocations.filter((a) => a.pence > 0).map((a) => a.invoiceQboId));
+    for (const h of input.hapPayments) {
+      if (h.qbo_payment_id !== r.id) continue;
+      const inv = h.invoice_id ? input.invoices.find((i) => i.id === h.invoice_id) : undefined;
+      if (inv?.qbo_invoice_id && now.has(inv.qbo_invoice_id)) continue;
+      if (!inv && h.invoice_id) continue; // its invoice was not loaded: nothing to compare with
+      plan.review.push({
+        code: 'allocation_removed',
+        message: `QuickBooks payment ${r.id} no longer pays invoice ${inv?.qbo_doc_number ?? inv?.qbo_invoice_id ?? '(none)'}; the HAP payment of £${(Number(h.amount_pence) / 100).toFixed(2)} recorded against it is kept: correct or remove it by hand.`,
+        qbo_payment_id: r.id,
+        invoice_id: h.invoice_id ?? undefined,
+        candidates: [h.id],
+      });
+    }
+
     const targets = r.allocations
       .map((a) => ({ inv: byQboId.get(a.invoiceQboId), pence: a.pence }))
       .filter((t): t is { inv: HapInvoice; pence: number } => !!t.inv && live(t.inv) && t.pence > 0);
@@ -268,8 +312,21 @@ export type ApplySummary = {
   paymentsLinked: number;
   paymentsUpdated: number;
   depositsMarked: number;
+  /** Database writes that failed (each is left as it was, and the next run tries again). */
+  writesFailed: number;
   unapplied: Plan['unapplied'];
   review: ReviewItem[];
+};
+
+/** What was actually written: the summary counts these, never the plan. */
+export type WriteResult = {
+  /** Ids of the crm_invoices rows actually updated. */
+  invoicesUpdated: string[];
+  inserted: number;
+  linked: number;
+  updated: number;
+  depositsMarked: DepositPaid[];
+  failed: number;
 };
 
 /** Which QuickBooks invoices a set of changed records touches (the invoices themselves, and those a payment is applied to). Pure. */
@@ -282,9 +339,16 @@ export function invoiceScope(docs: DocRow[]): string[] {
   return [...ids];
 }
 
+/** The QuickBooks payments among a set of changed records. Pure. */
+export const paymentScope = (docs: DocRow[]) => [...new Set(docs.filter((d) => d.entity === 'Payment').map((d) => d.qbo_id))];
+
 export type ApplyDeps = {
-  load: (qboInvoiceIds: string[] | null) => Promise<Omit<ApplyInput, 'now'>>;
-  write: (plan: Plan) => Promise<{ inserted: number; depositsMarked: DepositPaid[] }>;
+  /**
+   * With a scope: the HAP invoices with those QuickBooks ids, plus the HAP invoices that already have a row linked to
+   * one of `qboPaymentIds` (so a payment moved off an invoice is still seen). Without: every pushed invoice.
+   */
+  load: (qboInvoiceIds: string[] | null, qboPaymentIds: string[]) => Promise<Omit<ApplyInput, 'now'>>;
+  write: (plan: Plan) => Promise<WriteResult>;
   afterDepositPaid: (d: DepositPaid) => Promise<void>;
   log: (summary: ApplySummary) => Promise<void>;
   now: () => Date;
@@ -296,9 +360,10 @@ export type ApplyDeps = {
  */
 export async function applyQboToInvoices(docs?: DocRow[], deps: ApplyDeps = dbDeps): Promise<ApplySummary> {
   const scope = docs ? invoiceScope(docs) : null;
-  const empty: ApplySummary = { invoicesChecked: 0, invoicesUpdated: 0, nowPaid: 0, nowPartPaid: 0, paymentsInserted: 0, paymentsLinked: 0, paymentsUpdated: 0, depositsMarked: 0, unapplied: [], review: [] };
-  if (scope && !scope.length) return empty;
-  const loaded = await deps.load(scope);
+  const paymentIds = docs ? paymentScope(docs) : [];
+  const empty: ApplySummary = { invoicesChecked: 0, invoicesUpdated: 0, nowPaid: 0, nowPartPaid: 0, paymentsInserted: 0, paymentsLinked: 0, paymentsUpdated: 0, depositsMarked: 0, writesFailed: 0, unapplied: [], review: [] };
+  if (scope && !scope.length && !paymentIds.length) return empty;
+  const loaded = await deps.load(scope, paymentIds);
   // Records just read from QuickBooks win over what was stored.
   const qboInvoices = { ...loaded.qboInvoices };
   const payments = new Map(loaded.payments.map((p) => [p.qbo_id, p]));
@@ -309,15 +374,18 @@ export async function applyQboToInvoices(docs?: DocRow[], deps: ApplyDeps = dbDe
   const plan = planApplication({ ...loaded, qboInvoices, payments: [...payments.values()], now: deps.now().toISOString() });
   const written = await deps.write(plan);
   for (const d of written.depositsMarked) await deps.afterDepositPaid(d).catch(() => null);
+  const done = new Set(written.invoicesUpdated);
+  const updated = plan.invoiceUpdates.filter((u) => done.has(u.id));
   const summary: ApplySummary = {
     invoicesChecked: loaded.invoices.length,
-    invoicesUpdated: plan.invoiceUpdates.length,
-    nowPaid: plan.invoiceUpdates.filter((u) => u.status === 'paid' && u.was.status !== 'paid').length,
-    nowPartPaid: plan.invoiceUpdates.filter((u) => u.status === 'part_paid' && u.was.status !== 'part_paid').length,
+    invoicesUpdated: updated.length,
+    nowPaid: updated.filter((u) => u.status === 'paid' && u.was.status !== 'paid').length,
+    nowPartPaid: updated.filter((u) => u.status === 'part_paid' && u.was.status !== 'part_paid').length,
     paymentsInserted: written.inserted,
-    paymentsLinked: plan.links.length,
-    paymentsUpdated: plan.updates.length,
+    paymentsLinked: written.linked,
+    paymentsUpdated: written.updated,
     depositsMarked: written.depositsMarked.length,
+    writesFailed: written.failed,
     unapplied: plan.unapplied,
     review: plan.review,
   };
@@ -345,14 +413,31 @@ const chunks = <T,>(xs: T[], n = 200) => Array.from({ length: Math.ceil(xs.lengt
 
 const DOC_COLS = 'qbo_id, total_pence, balance_pence, active, txn_date, doc';
 
+type LoadedInvoice = HapInvoice & { issue_date: string | null; pushed_at: string | null };
+const INVOICE_COLS = 'id, project_id, kind, status, gross_pence, paid_pence, qbo_invoice_id, qbo_doc_number, paid_at, issue_date, pushed_at';
+
 const dbDeps: ApplyDeps = {
-  async load(scope) {
-    const cols = 'id, project_id, kind, status, gross_pence, paid_pence, qbo_invoice_id, qbo_doc_number, paid_at, issue_date, pushed_at';
-    let invoices: (HapInvoice & { issue_date: string | null; pushed_at: string | null })[] = [];
+  async load(scope, qboPaymentIds) {
+    let invoices: LoadedInvoice[] = [];
+    const read = async (q: PromiseLike<{ data: unknown; error: unknown }>) => {
+      const { data, error } = await q;
+      if (error) throw new Error('Reading payments data failed');
+      return (data ?? []) as LoadedInvoice[];
+    };
     if (scope) {
-      for (const c of chunks(scope)) invoices.push(...(((await db().from('crm_invoices').select(cols).in('qbo_invoice_id', c)).data ?? []) as typeof invoices));
+      for (const c of chunks(scope)) invoices.push(...(await read(db().from('crm_invoices').select(INVOICE_COLS).in('qbo_invoice_id', c))));
+      // Invoices a changed payment used to pay (it may since have moved to another invoice, or been left unapplied).
+      const linkedInvoiceIds = new Set<string>();
+      for (const c of chunks(qboPaymentIds)) {
+        const { data, error } = await db().from('crm_payments').select('invoice_id').in('qbo_payment_id', c);
+        if (error) throw new Error('Reading HAP payments failed');
+        for (const r of (data ?? []) as { invoice_id: string | null }[]) if (r.invoice_id) linkedInvoiceIds.add(r.invoice_id);
+      }
+      const have = new Set(invoices.map((i) => i.id));
+      const missing = [...linkedInvoiceIds].filter((id) => !have.has(id));
+      for (const c of chunks(missing)) invoices.push(...(await read(db().from('crm_invoices').select(INVOICE_COLS).in('id', c).not('qbo_invoice_id', 'is', null))));
     } else {
-      invoices = await all((a, b) => db().from('crm_invoices').select(cols).not('qbo_invoice_id', 'is', null).order('id').range(a, b));
+      invoices = await all((a, b) => db().from('crm_invoices').select(INVOICE_COLS).not('qbo_invoice_id', 'is', null).order('id').range(a, b));
     }
     invoices = invoices.filter((i) => i.kind !== 'credit_note');
     if (!invoices.length) return { invoices: [], qboInvoices: {}, payments: [], hapPayments: [], projects: {} };
@@ -360,16 +445,10 @@ const dbDeps: ApplyDeps = {
     const qboIds = invoices.map((i) => i.qbo_invoice_id!);
     const qboInvoices: Record<string, QboDoc> = {};
     for (const c of chunks(qboIds)) {
-      const { data } = await db().from('qbo_docs').select(DOC_COLS).eq('entity', 'Invoice').in('qbo_id', c);
+      const { data, error } = await db().from('qbo_docs').select(DOC_COLS).eq('entity', 'Invoice').in('qbo_id', c);
+      if (error) throw new Error('Reading QuickBooks invoices failed');
       for (const d of (data ?? []) as QboDoc[]) qboInvoices[d.qbo_id] = d;
     }
-    // Payments can only be dated after the invoice: look back from the earliest invoice, with a margin for back-dated entries.
-    const earliest = invoices.map((i) => (i.issue_date ?? i.pushed_at ?? '').slice(0, 10)).filter(Boolean).sort()[0];
-    const since = earliest ? new Date(Date.parse(earliest) - 90 * 86_400_000).toISOString().slice(0, 10) : '2000-01-01';
-    const wanted = new Set(qboIds);
-    const payments = (await all<QboDoc>((a, b) => db().from('qbo_docs').select(DOC_COLS).eq('entity', 'Payment').gte('txn_date', since).order('qbo_id').range(a, b))).filter(
-      (p) => !p.active || readPayment(p).allocations.some((x) => wanted.has(x.invoiceQboId)),
-    );
 
     const projectIds = [...new Set(invoices.map((i) => i.project_id))];
     const hapPayments: HapPayment[] = [];
@@ -378,38 +457,63 @@ const dbDeps: ApplyDeps = {
       const { data: pays, error } = await db().from('crm_payments').select('id, project_id, kind, amount_pence, paid_on, method, reference, invoice_id, qbo_payment_id, source').in('project_id', c);
       if (error) throw new Error('Reading HAP payments failed');
       hapPayments.push(...((pays ?? []) as HapPayment[]));
-      const { data: ps } = await db().from('crm_projects').select('id, deposit_paid_at, deposit_ref').in('id', c);
+      const { data: ps, error: pe } = await db().from('crm_projects').select('id, deposit_paid_at, deposit_ref').in('id', c);
+      if (pe) throw new Error('Reading projects failed');
       for (const p of (ps ?? []) as HapProject[]) projects[p.id] = p;
     }
+
+    // Payments can only be dated after the invoice: look back from the earliest invoice, with a margin for back-dated entries.
+    const earliest = invoices.map((i) => (i.issue_date ?? i.pushed_at ?? '').slice(0, 10)).filter(Boolean).sort()[0];
+    const since = earliest ? new Date(Date.parse(earliest) - 90 * 86_400_000).toISOString().slice(0, 10) : '2000-01-01';
+    const wanted = new Set(qboIds);
+    // Also every payment a HAP row is linked to, so one moved off a HAP invoice is still compared with its rows.
+    const linked = new Set(hapPayments.map((h) => h.qbo_payment_id).filter((x): x is string => !!x));
+    const payments = (await all<QboDoc>((a, b) => db().from('qbo_docs').select(DOC_COLS).eq('entity', 'Payment').gte('txn_date', since).order('qbo_id').range(a, b))).filter(
+      (p) => !p.active || linked.has(p.qbo_id) || readPayment(p).allocations.some((x) => wanted.has(x.invoiceQboId)),
+    );
     return { invoices, qboInvoices, payments, hapPayments, projects };
   },
 
   async write(plan) {
     const now = new Date().toISOString();
+    const out: WriteResult = { invoicesUpdated: [], inserted: 0, linked: 0, updated: 0, depositsMarked: [], failed: 0 };
+    // supabase-js returns errors rather than throwing: each write is checked, and only rows actually changed are counted.
     for (const u of plan.invoiceUpdates) {
       // Guarded on the status it was planned from, so a draft or a void (or a concurrent change) is never overwritten.
-      await db().from('crm_invoices').update({ status: u.status, paid_pence: u.paid_pence, paid_at: u.paid_at, updated_at: now }).eq('id', u.id).eq('status', u.was.status).not('status', 'in', '(draft,void)');
+      const { data, error } = await db().from('crm_invoices').update({ status: u.status, paid_pence: u.paid_pence, paid_at: u.paid_at, updated_at: now }).eq('id', u.id).eq('status', u.was.status).not('status', 'in', '(draft,void)').select('id');
+      if (error) out.failed++;
+      else if (data?.length) out.invoicesUpdated.push(u.id);
     }
-    let inserted = 0;
     for (const ins of plan.inserts) {
       const { error } = await db().from('crm_payments').insert(ins);
-      if (!error) inserted++;
-      else if ((error as { code?: string }).code !== '23505') throw new Error('Recording a QuickBooks payment failed'); // 23505: already recorded (a concurrent run)
+      if (!error) out.inserted++;
+      else if ((error as { code?: string }).code !== '23505') out.failed++; // 23505: already recorded (a concurrent run)
     }
     for (const l of plan.links) {
-      await db().from('crm_payments').update({ invoice_id: l.invoice_id, qbo_payment_id: l.qbo_payment_id, source: 'quickbooks' }).eq('id', l.id).is('qbo_payment_id', null);
+      const { data, error } = await db().from('crm_payments').update({ invoice_id: l.invoice_id, qbo_payment_id: l.qbo_payment_id, source: 'quickbooks' }).eq('id', l.id).is('qbo_payment_id', null).select('id');
+      if (error) out.failed++;
+      else if (data?.length) out.linked++;
     }
     for (const u of plan.updates) {
-      await db().from('crm_payments').update({ amount_pence: u.amount_pence, paid_on: u.paid_on }).eq('id', u.id);
+      const { data, error } = await db().from('crm_payments').update({ amount_pence: u.amount_pence, paid_on: u.paid_on }).eq('id', u.id).select('id');
+      if (error) out.failed++;
+      else if (data?.length) out.updated++;
     }
-    const depositsMarked: DepositPaid[] = [];
     for (const d of plan.deposits) {
       // Only if still empty: a deposit already marked paid (by card, or by hand) is never changed.
-      const { data } = await db().from('crm_projects').update({ deposit_paid_at: d.deposit_paid_at }).eq('id', d.project_id).is('deposit_paid_at', null).select('id');
-      if (d.deposit_ref && data?.length) await db().from('crm_projects').update({ deposit_ref: d.deposit_ref }).eq('id', d.project_id).is('deposit_ref', null);
-      if (data?.length) depositsMarked.push(d);
+      const { data, error } = await db().from('crm_projects').update({ deposit_paid_at: d.deposit_paid_at }).eq('id', d.project_id).is('deposit_paid_at', null).select('id');
+      if (error) {
+        out.failed++;
+        continue;
+      }
+      if (!data?.length) continue;
+      if (d.deposit_ref) {
+        const { error: re } = await db().from('crm_projects').update({ deposit_ref: d.deposit_ref }).eq('id', d.project_id).is('deposit_ref', null);
+        if (re) out.failed++;
+      }
+      out.depositsMarked.push(d);
     }
-    return { inserted, depositsMarked };
+    return out;
   },
 
   /**
@@ -431,10 +535,10 @@ const dbDeps: ApplyDeps = {
   },
 
   async log(s) {
-    const busy = s.invoicesUpdated + s.paymentsInserted + s.paymentsLinked + s.paymentsUpdated + s.depositsMarked + s.review.length;
+    const busy = s.invoicesUpdated + s.paymentsInserted + s.paymentsLinked + s.paymentsUpdated + s.depositsMarked + s.review.length + s.writesFailed;
     if (!busy) return;
-    const text = `invoices ${s.invoicesUpdated}, paid ${s.nowPaid}, part ${s.nowPartPaid}, payments +${s.paymentsInserted} linked ${s.paymentsLinked} changed ${s.paymentsUpdated}, deposits ${s.depositsMarked}, to review ${s.review.length}`;
-    await logSync({ direction: 'pull', entity: 'payments-apply', callClass: 'Auth', status: s.review.length ? 'error' : 'ok', error: text });
+    const text = `invoices ${s.invoicesUpdated}, paid ${s.nowPaid}, part ${s.nowPartPaid}, payments +${s.paymentsInserted} linked ${s.paymentsLinked} changed ${s.paymentsUpdated}, deposits ${s.depositsMarked}, to review ${s.review.length}, writes failed ${s.writesFailed}`;
+    await logSync({ direction: 'pull', entity: 'payments-apply', callClass: 'Auth', status: s.review.length || s.writesFailed ? 'error' : 'ok', error: text });
   },
 
   now: () => new Date(),
