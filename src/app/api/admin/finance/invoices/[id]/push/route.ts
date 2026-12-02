@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/qbo/admin-guard';
 import { pushInvoice } from '@/lib/qbo/push';
+import { publishAfterPush } from '@/lib/invoices/publish';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -24,6 +25,7 @@ export async function POST(_: Request, { params }: Ctx) {
   if (!r) return NextResponse.json({ error: 'The push did not finish. Push again: it will not make a second invoice.' }, { status: 500 });
   switch (r.status) {
     case 'pushed':
+      r.warnings.push(...(await publishAfterPush(id, s.user.id))); // the official PDF: HAP, the customer's portal and the QuickBooks attachment
       return NextResponse.json({ ok: true, invoice: r.invoice, warnings: r.warnings }, { headers: NO_STORE });
     case 'choose':
       return NextResponse.json({ error: r.message, code: 'choose_customer', customer: r.customer, candidates: r.candidates }, { status: 409, headers: NO_STORE });
