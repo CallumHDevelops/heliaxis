@@ -379,3 +379,7 @@ body:has(#estimator[data-phase="quiz"]) .est-extras{display:none}
   .est-hero__ai{font-size:.84rem;margin:0}
 }
 .v5-objs__ai{display:inline-flex;align-items:center;gap:4px}
+/* Brands: the home page's scrolling band, with the logos as pictures. */
+.brandstrip .est-brand img{height:34px;width:auto;max-width:170px;object-fit:contain;display:block}
+.brandstrip .est-brand-copy{display:contents}
+@media(prefers-reduced-motion:reduce){.brandstrip .marquee .track{animation:none}}

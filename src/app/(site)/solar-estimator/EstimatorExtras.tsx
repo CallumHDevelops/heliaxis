@@ -40,23 +40,29 @@ const MORE = [
 
 function Brands({ logos }: { logos: BrandLogo[] }) {
   if (!logos.length) return null;
-  // A slim strip, not a section of its own: the names speak for themselves.
+  // The same scrolling band as the home page: the logos run round twice so the loop never shows a gap.
+  // Enough logos in one round to fill a wide screen, however few there are.
+  const round = Array.from({ length: Math.max(1, Math.ceil(8 / logos.length)) }, () => logos).flat();
+  const one = round.map((b, i) => (
+    <span className="brand est-brand" key={`${b.name}-${i}`}>
+      {b.img ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={b.img} alt={brandAlt(b)} height={34} loading="lazy" decoding="async" />
+      ) : (
+        b.name
+      )}
+    </span>
+  ));
   return (
-    <section className="est-brands est-brands--strip" aria-label="Brands we install">
-      <div className="wrap est-brands__strip">
-        <Eyebrow>Brands we install</Eyebrow>
-        <ul className="est-brands__row">
-          {logos.map((b, i) => (
-            <li key={b.name} className={i === 0 ? 'est-brands__first' : ''}>
-              {b.img ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={b.img} alt={brandAlt(b)} height={40} loading="lazy" decoding="async" />
-              ) : (
-                <span className="est-brands__name">{b.name}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+    <section className="brandstrip" aria-label="Brands we install">
+      <div className="bstrip-head">Trusted brands &amp; technology we install</div>
+      <div className="marquee">
+        <div className="track">
+          {one}
+          <span className="est-brand-copy" aria-hidden="true">
+            {one}
+          </span>
+        </div>
       </div>
     </section>
   );
