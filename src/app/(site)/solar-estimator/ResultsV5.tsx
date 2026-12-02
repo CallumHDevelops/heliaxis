@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BUSINESS_HOURS, estimate, potentialOf, roundTo, SHADE_FACTOR, type Daytime, type EstimatorSettings, type Inputs, type Shade } from '@/lib/estimator/calc';
 import { compassWord } from '@/lib/estimator/roof';
 import { buildEstimateMessage } from '@/lib/estimator/lead';
@@ -11,7 +11,7 @@ import { pixel } from '@/lib/meta-pixel';
 import { whatsappHref } from '@/components/site/WhatsAppButton';
 import { BrandIcon } from '@/app/admin/crm/CrmUi';
 import { BookStep, JourneyBar, type BookingSetup } from './BookStep';
-import { SystemSheet, type SheetTab } from './SystemSheet';
+import { SystemExplained } from './SystemExplained';
 import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, type QuoteDone } from './QuoteParts';
 import { SchemeBadge } from './SchemeBadge';
 import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
@@ -220,8 +220,8 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   // The last step, booking a consultation for one system (its key), and the side panel on one system.
   const [bookKey, setBookKey] = useState<string | null>(null);
   const booking = bookKey !== null;
-  const [sheet, setSheet] = useState<{ key: string; tab: SheetTab } | null>(null);
-  const closeSheet = useCallback(() => setSheet(null), []);
+  // The system explained under the cards (its key), once one is chosen.
+  const [explainKey, setExplainKey] = useState<string | null>(null);
   const [quoteDone, setQuoteDone] = useState<QuoteDone | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
   // The roof view at the top: the 3D house when we have it, until the visitor picks another.
@@ -281,7 +281,6 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const bookSurvey = () => {
     track('est_survey_clicked');
     setExitOpen(false);
-    setSheet(null);
     setBookKey(chosen);
   };
   /** Choose a system and go on to booking it. */
@@ -289,12 +288,14 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
     choose(c);
     track('est_survey_clicked', { battery_kwh: c.battery ? c.kwh : 0 });
     setExitOpen(false);
-    setSheet(null);
     setBookKey(c.key);
   };
-  const openSheet = (c: SystemChoice, tab: SheetTab) => {
-    track('est_system_details', { battery_kwh: c.battery ? c.kwh : 0, tab });
-    setSheet({ key: c.key, tab });
+  /** Open the chosen system's explanation under the cards and take them to it (or to its list of what is included). */
+  const explain = (c: SystemChoice, at: 'v5-explained' | 'v5-included' = 'v5-explained') => {
+    track('est_system_details', { battery_kwh: c.battery ? c.kwh : 0, at });
+    choose(c);
+    setExplainKey(c.key);
+    window.setTimeout(() => document.getElementById(at)?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }), 80);
   };
   const choose = (c: SystemChoice) => {
     track('est_package_changed', { battery_kwh: c.battery ? c.kwh : 0 });
@@ -354,24 +355,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   ];
   const kit = (c: SystemChoice) => [`${c.e.panels} × ${panelLine}`, c.e.inverter, c.batteryName ?? (home && c.e.inverter ? 'Ready for a battery later' : null), scaffold ? 'Scaffolding included' : null, 'All electrical work and the grid application', 'MCS certificate and handover pack'].filter(Boolean) as string[];
 
-  const sheetChoice = sheet ? choices.find((c) => c.key === sheet.key) ?? null : null;
-  const sheetEl = sheetChoice && sheet && (
-    <SystemSheet
-      c={sheetChoice}
-      art={art(sheetChoice)}
-      tab={sheet.tab}
-      setTab={(tab) => setSheet({ key: sheetChoice.key, tab })}
-      included={includedFor(sheetChoice)}
-      scaffold={scaffold}
-      home={home}
-      settings={settings}
-      assumptions={assumptions}
-      onClose={closeSheet}
-      onBook={() => bookThis(sheetChoice)}
-      onEmail={() => { choose(sheetChoice); setSheet(null); openQuote(); }}
-      onAdjust={() => { setSheet(null); setBookKey(null); window.setTimeout(() => document.getElementById('v5-work')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }), 60); }}
-    />
-  );
+  const explainChoice = explainKey ? (choices.find((c) => c.key === explainKey) ?? null) : null;
   const bookChoice = bookKey !== null ? (choices.find((c) => c.key === bookKey) ?? chosenChoice ?? choices[0]) : null;
   if (bookChoice) {
     return (
@@ -379,7 +363,6 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
         <BookStep
           c={bookChoice}
           art={art(bookChoice)}
-          included={includedFor(bookChoice)}
           scaffold={scaffold}
           settings={settings}
           setup={bookingSetup}
@@ -391,10 +374,9 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
           picks={['Solar panels', ...(bookChoice.battery ? ['Battery storage'] : []), ...(inputs.heatpump ? ['Heat pump'] : []), ...(inputs.ev ? ['EV charger'] : [])]}
           message={estimateMessage(r, inputs, roofHit?.address ?? '')}
           onBack={() => { setBookKey(null); window.setTimeout(() => document.getElementById('v5-systems')?.scrollIntoView({ block: 'start' }), 60); }}
-          onOpen={(tab) => setSheet({ key: bookChoice.key, tab })}
+          onExplain={() => { setBookKey(null); setExplainKey(bookChoice.key); window.setTimeout(() => document.getElementById('v5-explained')?.scrollIntoView({ block: 'start' }), 80); }}
           onSent={sent}
         />
-        {sheetEl}
       </div>
     );
   }
@@ -722,10 +704,10 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                           Pays for itself in about <b>{yrs(c.e.paybackYears)} years</b>
                         </p>
                       )}
-                      <button type="button" className={`btn ${rec || shown.length === 1 ? 'btn-solar' : 'v5-line'} v5-w`} onClick={() => { choose(c); openSheet(c, 'savings'); }}>
+                      <button type="button" className={`btn ${rec || shown.length === 1 ? 'btn-solar' : 'v5-line'} v5-w`} onClick={() => explain(c)}>
                         Choose this system
                       </button>
-                      <button type="button" className="est-link v5-sml" onClick={() => openSheet(c, 'included')}>
+                      <button type="button" className="est-link v5-sml" onClick={() => explain(c, 'v5-included')}>
                         See what’s included
                       </button>
                       <button type="button" className="est-link v5-sml" onClick={() => { choose(c); openQuote(); }}>
@@ -747,6 +729,23 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
           </p>
         </div>
       </section>
+
+      {explainChoice && (
+        <SystemExplained
+          key={explainChoice.key}
+          c={explainChoice}
+          art={art(explainChoice)}
+          included={includedFor(explainChoice)}
+          scaffold={scaffold}
+          home={home}
+          settings={settings}
+          assumptions={assumptions}
+          onBook={() => bookThis(explainChoice)}
+          onEmail={() => { choose(explainChoice); openQuote(); }}
+          onAdjust={() => document.getElementById('v5-work')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' })}
+          onClose={() => { setExplainKey(null); document.getElementById('v5-systems')?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }); }}
+        />
+      )}
 
       {/* 4. The roof as we measured it. */}
       {roofHit && (
@@ -1188,7 +1187,6 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
         <p className="est-sub">We’ll email your estimate as a PDF.</p>
         <QuoteCapture buildPayload={quotePayload} onDone={setQuoteDone} onBook={bookSurvey} done={quoteDone} pixelData={{ currency: 'GBP', value: Math.round(r.cost), kwp: Number(r.kwp.toFixed(2)), battery: r.batteryKwh > 0 }} />
       </QuoteModal>
-      {sheetEl}
     </div>
   );
 }
