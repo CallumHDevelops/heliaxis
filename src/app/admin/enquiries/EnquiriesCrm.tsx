@@ -568,9 +568,10 @@ export function EnquiriesCrm({
                 </a>
               )}
               {active.phone && (
-                <Link className="enq-btn" href={`/admin/enquiries/inbox/${active.id}`}>
+                // Opens the WhatsApp chat in the panel (LeadMessages) instead of leaving this screen.
+                <button type="button" className="enq-btn" onClick={() => window.dispatchEvent(new CustomEvent('lm-open', { detail: 'whatsapp' }))}>
                   WhatsApp
-                </Link>
+                </button>
               )}
               <TextButton enquiryId={active.id} name={active.name} phone={active.phone} className="enq-btn" />
               {canDelete && (

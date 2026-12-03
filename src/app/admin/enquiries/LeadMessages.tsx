@@ -54,6 +54,18 @@ export function LeadMessages({
     }
   }, [lead.id]);
 
+  // The panel's WhatsApp button: show the chat here, scrolled into view.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const t = (e as CustomEvent<Channel>).detail;
+      if (t === 'whatsapp' && !hasWa) return;
+      setTab(t);
+      document.getElementById('lead-messages')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    window.addEventListener('lm-open', open);
+    return () => window.removeEventListener('lm-open', open);
+  }, [hasWa]);
+
   useEffect(() => {
     void load();
     const t = setInterval(() => {
@@ -66,7 +78,7 @@ export function LeadMessages({
   const canText = isUkMobile(lead.phone);
 
   return (
-    <section className="lm" aria-label={`Message ${lead.name}`}>
+    <section className="lm" id="lead-messages" aria-label={`Message ${lead.name}`}>
       <div className="lm-head">
         <div className="enq-label">Message {first || 'them'}</div>
         <div className="lm-tabs" role="tablist">
