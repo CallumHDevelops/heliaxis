@@ -61,9 +61,14 @@ const nextConfig: NextConfig = {
   transpilePackages: ['heatmap.js'],
   // ProspectPV makes its print PDFs in headless Chromium. These stay out of the bundle (they are large and
   // load their own binaries at run time); bundling them is what makes a build slow.
-  serverExternalPackages: ['playwright-core', '@sparticuz/chromium'],
+  serverExternalPackages: ['playwright-core', '@sparticuz/chromium', 'ffmpeg-static'],
   // Setup guides and SQL files, opened from the "From Claude" to-dos (src/lib/setup-files.ts).
   outputFileTracingIncludes: {
+    // Calls (src/lib/calls): ffmpeg for the recordings and the analysis prompt, wherever the pipeline runs.
+    '/api/cron/calls': ['./node_modules/ffmpeg-static/ffmpeg', './src/content/calls/*.md'],
+    '/api/webhooks/rinkel/**': ['./node_modules/ffmpeg-static/ffmpeg', './src/content/calls/*.md'],
+    '/api/webhooks/assemblyai/**': ['./node_modules/ffmpeg-static/ffmpeg', './src/content/calls/*.md'],
+    '/api/crm/calls/**': ['./node_modules/ffmpeg-static/ffmpeg', './src/content/calls/*.md'],
     '/api/setup/file': ['./supabase/*.sql'],
     '/admin/setup/**': ['./supabase/*.sql', './*.md'],
     // The Help articles (src/lib/help/server.ts): its pages, the search box's index, and Metis's

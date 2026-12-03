@@ -1,0 +1,53 @@
+{
+  "summary": "Mrs Jones called about the solar and battery quote. She wants a 6kWp system with a 10kWh battery and asked about finance. Cory quoted £8,950 and promised the written quote by Friday. She is worried about the cost of scaffolding.",
+  "headline": "Wants 6kWp + 10kWh battery, quote by Fri, worried about scaffold cost",
+  "key_point_summary": ["Wants 6kWp solar with a 10kWh battery", "Price quoted: £8,950 including the battery", "We promised the written quote by Friday", "Worried scaffolding will add to the cost", "Interested in finance"],
+  "key_moments": [
+    { "timestamp_ms": 42000, "label": "Price quoted: £8,950", "type": "price" },
+    { "timestamp_ms": 130000, "label": "Asked about finance", "type": "request" },
+    { "timestamp_ms": 295000, "label": "We promised quote by Fri", "type": "promise" }
+  ],
+  "call_purpose": { "category": "quote_follow_up", "detail": "Following up on the survey to talk through the system and price." },
+  "customer_needs": {
+    "products": ["solar PV", "battery storage"],
+    "property": "Semi-detached, south-facing roof",
+    "problem": "Electricity bills going up",
+    "specs": "6kWp, 10kWh battery",
+    "budget": "Around £9,000",
+    "timeframe": "Before the spring",
+    "decision_makers": "Mrs Jones and her husband",
+    "finance_interest": "Asked about spreading the cost"
+  },
+  "promises_by_us": [
+    { "what": "Send the written quote", "who": "Cory", "due": "2026-12-04", "due_text": "by Friday", "evidence_quote": "I'll get the written quote over to you by Friday", "timestamp_ms": 295000 }
+  ],
+  "promises_by_customer": [
+    { "what": "Talk it over with her husband", "who": "Mrs Jones", "due": null, "due_text": null, "evidence_quote": "I'll have a chat with my husband", "timestamp_ms": 310000 }
+  ],
+  "requests": [
+    { "what": "Finance options", "resolved_on_call": false, "resolution": null, "evidence_quote": "can we spread the cost at all", "timestamp_ms": 130000 }
+  ],
+  "key_points": [
+    { "point": "Price quoted £8,950 for 6kWp + 10kWh battery", "kind": "price", "evidence_quote": "it comes to eight thousand nine hundred and fifty", "timestamp_ms": 42000 }
+  ],
+  "concerns_objections": [
+    { "concern": "Scaffolding cost", "handling": "Cory said scaffolding is included in the price", "resolved": true, "evidence_quote": "will the scaffolding be extra", "timestamp_ms": 200000 }
+  ],
+  "next_steps": [
+    { "action": "Send the written quote", "owner": "us", "due": "2026-12-04", "due_text": "by Friday", "evidence_quote": "I'll get the written quote over to you by Friday", "timestamp_ms": 295000 }
+  ],
+  "follow_up_tasks": [
+    { "title": "Send written quote for 6kWp + 10kWh battery", "owner": "us", "due": "2026-12-04", "priority": "high" },
+    { "title": "Send finance options", "owner": "us", "due": "2026-12-04", "priority": "normal" },
+    { "title": "Wait for Mrs Jones to talk to her husband", "owner": "customer", "due": null, "priority": "low" }
+  ],
+  "sentiment": { "value": "positive", "reason": "Engaged and keen, only the cost worried her." },
+  "urgency": { "value": "medium", "reason": "Wants it before spring." },
+  "buying_signal": { "value": "strong", "reason": "Asked about finance and timescales." },
+  "risks": [],
+  "data_updates": [
+    { "field": "email", "value": "jones.family@example.com", "evidence_quote": "it's jones dot family at example dot com", "timestamp_ms": 330000 }
+  ],
+  "project_match": { "project_id": "11111111-1111-4111-8111-111111111111", "confidence": "high", "reason": "Talks about the solar and battery quote after the survey." },
+  "diarisation_issue": null
+}
