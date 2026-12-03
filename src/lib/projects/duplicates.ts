@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { toWaId } from '@/lib/whatsapp/shared';
 import { chunks } from '@/lib/crm/delete-customer';
 import { nameKey } from '@/lib/crm/name-key';
+import { sameNameIsSamePerson } from '@/lib/crm/duplicate-rules';
 
 /**
  * Possible duplicates (spec 4.10): other customers with the same email, the same WhatsApp number or
@@ -26,7 +27,7 @@ export type Duplicate = {
 };
 
 type Db = ReturnType<typeof createAdminClient>;
-type Person = { id: string; name: string | null; email: string | null; phone: string | null; wa_id: string | null };
+type Person = { id: string; name: string | null; email: string | null; phone: string | null; wa_id: string | null; postcode?: string | null };
 type Index = { at: number; byId: Map<string, Person>; byKey: Map<string, string[]>; extra: Map<string, string[]>; distinct: Set<string> };
 
 const TTL = 60_000;
@@ -53,10 +54,10 @@ function keysOf(p: Person): string[] {
 async function readPeople(db: Db): Promise<Person[]> {
   const out: Person[] = [];
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db.from('enquiries').select('id, name, email, phone, wa_id').order('id').range(from, from + PAGE - 1);
+    const { data, error } = await db.from('enquiries').select('id, name, email, phone, wa_id, postcode').order('id').range(from, from + PAGE - 1);
     if (error) {
       // Before whatsapp.sql there's no wa_id: email and phone still work.
-      if (from === 0 && /wa_id/.test(error.message ?? '')) {
+      if (from === 0 && /wa_id|postcode/.test(error.message ?? '')) {
         const again = await db.from('enquiries').select('id, name, email, phone').order('id').limit(5000);
         return ((again.data ?? []) as Omit<Person, 'wa_id'>[]).map((p) => ({ ...p, wa_id: null }));
       }
@@ -166,7 +167,16 @@ export async function possibleDuplicates(enquiryIds: string[]): Promise<Map<stri
     };
     for (const id of ids) {
       const p = idx.byId.get(id);
-      if (p) for (const k of [...keysOf(p), ...(idx.extra.get(id) ?? [])]) for (const o of idx.byKey.get(k) ?? []) add(id, o, k.startsWith('e:') ? 'email' : k.startsWith('nm:') ? 'name' : 'number');
+      if (p)
+        for (const k of [...keysOf(p), ...(idx.extra.get(id) ?? [])])
+          for (const o of idx.byKey.get(k) ?? []) {
+            // The same name alone is not enough: it needs the same postcode, or nothing against it (src/lib/crm/duplicate-rules.ts).
+            if (k.startsWith('nm:')) {
+              const other = idx.byId.get(o);
+              if (!other || !sameNameIsSamePerson(p, other)) continue;
+            }
+            add(id, o, k.startsWith('e:') ? 'email' : k.startsWith('nm:') ? 'name' : 'number');
+          }
     }
     const wanted = new Set(ids);
     for (const [a, b] of links) {
