@@ -78,3 +78,12 @@
 .mf-body::-webkit-scrollbar-button,
 .wa-split__list::-webkit-scrollbar-button,
 .wa-split__chat::-webkit-scrollbar-button { display: none; }
+
+/* Pages with their own floating + buttons (a customer's page, the CRM board): Metis steps to their left instead of sitting on them. */
+:root:has(.crm-fabs, .crm-fab) .mf-fab { right: 88px; }
+@media (min-width: 761px) {
+  :root:has(.crm-fabs, .crm-fab) .mf-fab { right: 100px; }
+}
+@media (min-width: 1024px) {
+  :root:has(.crm-fabs, .crm-fab) .mf-fab { right: 156px; }
+}
