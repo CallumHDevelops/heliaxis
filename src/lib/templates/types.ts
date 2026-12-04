@@ -47,6 +47,10 @@ export type TemplateField = {
   unit?: string;
   /** A choice's options, in order. */
   options?: string[];
+  /** One-tap recommended answers shown under the box on the step-by-step screen (typical or expected readings). */
+  suggest?: string[];
+  /** A number that may be written as a limit: ">500" (a meter's over-range) or "<1". */
+  openEnded?: boolean;
   /** A short line under the label, in small type. */
   hint?: string;
   /** Printed in the answer already, from the job: "{{customer}}". */

@@ -51,8 +51,8 @@ export const HEAT_PUMP_COMMISSIONING: DocTemplate = {
       fields: [
         pick('supplyPhase', 'Electrical supply', ['Single phase', 'Three phase']),
         text('visualCondition', 'Condition of the installation, by eye'),
-        num('earthResistance', 'Insulation resistance, line to earth', 'MΩ'),
-        num('shortCircuit', 'Insulation resistance, line to neutral', 'MΩ'),
+        num('earthResistance', 'Insulation resistance, line to earth', 'MΩ', { openEnded: true, suggest: ['>500', '>200', '>100'], hint: 'A meter that reads off its scale gives “>500” or similar: write that. BS 7671 needs at least 1 MΩ.' }),
+        num('shortCircuit', 'Insulation resistance, line to neutral', 'MΩ', { openEnded: true, suggest: ['>500', '>200', '>100'], hint: 'A meter that reads off its scale gives “>500” or similar: write that. BS 7671 needs at least 1 MΩ.' }),
         yb('sensorsChecked', 'Every sensor checked and reading correctly'),
         text('elecCertRef', 'Electrical certificate reference'),
         text('elecTestedBy', 'Electrical work tested by'),
@@ -66,8 +66,8 @@ export const HEAT_PUMP_COMMISSIONING: DocTemplate = {
       intro: 'The last seven readings are for a three phase supply.',
       columns: 3,
       fields: [
-        num('v_l1n', 'Line 1 to neutral', 'V'),
-        num('v_l1e', 'Line 1 to earth', 'V'),
+        num('v_l1n', 'Line 1 to neutral', 'V', { suggest: ['230'] }),
+        num('v_l1e', 'Line 1 to earth', 'V', { suggest: ['230'] }),
         num('v_ne', 'Neutral to earth', 'V'),
         num('v_l2n', 'Line 2 to neutral', 'V', { showWhen: { key: 'supplyPhase', is: 'Three phase' } }),
         num('v_l2e', 'Line 2 to earth', 'V', { showWhen: { key: 'supplyPhase', is: 'Three phase' } }),

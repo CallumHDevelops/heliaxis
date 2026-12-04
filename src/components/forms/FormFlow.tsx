@@ -147,7 +147,7 @@ export function FormFlow({
     if (screen.at !== 'q') return;
     const q = questions[screen.i];
     if (q?.required && blank(answers[q.key])) return setErr('This one’s needed. Answer it to carry on.');
-    if (q?.kind === 'number' && !blank(answers[q.key]) && !isNa(answers[q.key]) && !Number.isFinite(Number(answers[q.key]))) return setErr('That needs to be a number, or Not applicable.');
+    if (q?.kind === 'number' && !blank(answers[q.key]) && !isNa(answers[q.key]) && !Number.isFinite(Number(answers[q.key])) && !(q.openEnded && /^[<>]\s*\d+(\.\d+)?$/.test(String(answers[q.key]).trim()))) return setErr('That needs to be a number, or Not applicable.');
     if (q && !q.required && blank(answers[q.key])) return setErr('Answer it, or choose Not applicable.');
     go(screen.i + 1 < questions.length ? { at: 'q', i: screen.i + 1 } : { at: 'review' });
   };
@@ -293,6 +293,16 @@ export function FormFlow({
                   aria-label={q.label}
                 />
                 {q.kind === 'number' && q.unit && <span className="ff-unit">{q.unit}</span>}
+              </div>
+            )}
+            {q.suggest && q.suggest.length > 0 && (
+              <div className="ff-suggest" role="group" aria-label="Recommended answers">
+                <span>Typical:</span>
+                {q.suggest.map((x) => (
+                  <button key={x} type="button" className={`ff-chip${String(val) === x ? ' is-on' : ''}`} onClick={() => { set(q.key, x); setErr(''); input.current?.focus(); }}>
+                    {x}{q.kind === 'number' && q.unit ? ` ${q.unit}` : ''}
+                  </button>
+                ))}
               </div>
             )}
             {q.fromDesign && uploadDesign && view.design && (
