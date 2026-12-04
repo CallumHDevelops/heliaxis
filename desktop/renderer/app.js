@@ -199,7 +199,7 @@
     }
     $('working').hidden = false;
     $('working-text').textContent = sending.length ? 'Reading what you attached…' : 'Thinking…';
-    const r = await window.metis.send(text, threadId, sending.map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })));
+    const r = await window.metis.send(text, threadId, sending.map((p) => ({ mediaType: p.mediaType, data: p.data, path: p.path, name: p.name })));
     // Success and failure inside the stream arrive as events; this only fails if the request itself did.
     if (!r.ok) finish(() => addMessage('error', r.error));
   }
@@ -222,7 +222,13 @@
       const ext = (file.name.split('.').pop() || '').toLowerCase();
       const mediaType = DOC_TYPES[ext] || (file.type === 'application/pdf' ? 'application/pdf' : file.type.startsWith('text/') ? 'text/plain' : '');
       if (!mediaType) throw new Error('I can read pictures, PDFs, Word (.docx) files and text or CSV files. For a spreadsheet, save it as CSV first.');
-      if (file.size > 2_600_000) throw new Error('That file is too big to send (the limit is about 2.5 MB). Try a smaller one, or a few pages of it.');
+      if (file.size > 20 * 1024 * 1024) throw new Error('That file is too big (the limit is 20 MB). Try a smaller one, or just the pages you need.');
+      if (file.size > 1_800_000) {
+        // Big: sent straight to storage by the app, and only its path goes with the message.
+        const up = await window.metis.upload(file.name, new Uint8Array(await file.arrayBuffer()));
+        if (!up.ok) throw new Error(up.error || 'The upload did not finish. Try again.');
+        return { url: '', file: true, mediaType, data: '', path: up.data.path, name: file.name };
+      }
       const u = await blobToDataUrl(file);
       return { url: '', file: true, mediaType, data: u.slice(u.indexOf(',') + 1), name: file.name || 'file' };
     }

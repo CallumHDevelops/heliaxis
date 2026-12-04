@@ -155,9 +155,22 @@ async function downloadDocument(id) {
   return { name, bytes: Buffer.from(await r.arrayBuffer()) };
 }
 
+/** Upload a big file (a datasheet) for Metis to read: asks HAP for a one-off address, then sends the file straight to storage. Returns the path to name in the message. */
+async function upload(name, bytes) {
+  const r = await hap('/api/desktop/upload', { method: 'POST', body: JSON.stringify({ name, size: bytes.length }) });
+  const slot = await r.json().catch(() => ({}));
+  if (!r.ok || !slot.uploadUrl) throw new ApiError(slot.error || 'Could not start the upload.', r.status, 'server');
+  const form = new FormData();
+  form.append('cacheControl', '3600');
+  form.append('', new Blob([bytes]));
+  const up = await net(() => tfetch(slot.uploadUrl, { method: 'PUT', body: form, headers: { 'x-upsert': 'false' } }, 120000));
+  if (!up.ok) throw new ApiError('The upload did not finish. Try again.', up.status, 'server');
+  return slot.path;
+}
+
 /** Send a message and call back with each server-sent event: tool, done or error. */
 async function send(text, threadId, images, emit) {
-  const r = await hap('/api/desktop/chat', { method: 'POST', body: JSON.stringify({ text, threadId: threadId || undefined, ...(images?.length ? { images } : {}) }) });
+  const r = await hap('/api/desktop/chat', { method: 'POST', body: JSON.stringify({ text, threadId: threadId || undefined, ...(images?.some((i) => !i.path) ? { images: images.filter((i) => !i.path) } : {}), ...(images?.some((i) => i.path) ? { files: images.filter((i) => i.path).map((i) => ({ path: i.path, name: i.name })) } : {}) }) });
   if (!r.ok) throw await readError(r);
   const reader = r.body.getReader();
   const dec = new TextDecoder();
@@ -186,4 +199,4 @@ async function updateInfo() {
   return { url: c.updateUrl || null, minVersion: c.minDesktopVersion || null };
 }
 
-module.exports = { updateInfo, login, logout, restore, history, listThreads, newThread, patchThread, downloadDocument, send, hapBase: base, isSignedIn: () => !!session, setOnExpired: (f) => (onExpired = f), ApiError };
+module.exports = { updateInfo, login, logout, restore, history, listThreads, newThread, patchThread, downloadDocument, upload, send, hapBase: base, isSignedIn: () => !!session, setOnExpired: (f) => (onExpired = f), ApiError };

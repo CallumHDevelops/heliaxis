@@ -87,7 +87,7 @@ export function docxText(buf: Buffer): string | null {
   }
 }
 
-export function validateImages(raw: unknown): { ok: true; images: ImageIn[] } | { ok: false; error: string } {
+export function validateImages(raw: unknown, maxTotal: number = MAX_BASE64_TOTAL): { ok: true; images: ImageIn[] } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, images: [] };
   if (!Array.isArray(raw)) return { ok: false, error: 'files must be a list.' };
   if (raw.length > MAX_IMAGES) return { ok: false, error: `Send at most ${MAX_IMAGES} files at a time.` };
@@ -99,7 +99,7 @@ export function validateImages(raw: unknown): { ok: true; images: ImageIn[] } | 
     if (!(TYPES as readonly string[]).includes(mediaType)) return { ok: false, error: 'I can read pictures (PNG, JPEG, GIF, WebP), PDFs, Word (.docx) files and plain text or CSV files.' };
     if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return { ok: false, error: 'A file was not valid.' };
     total += data.length;
-    if (total > MAX_BASE64_TOTAL) return { ok: false, error: 'Those files are too big to send together (about 3 MB in all). Try one at a time, or a smaller file.' };
+    if (total > maxTotal) return { ok: false, error: 'Those files are too big to send together. Try one at a time, or a smaller file.' };
     const name = typeof r.name === 'string' ? r.name.replace(/[^\w .()-]+/g, '').slice(0, 60) : undefined;
     let text: string | undefined;
     if (mediaType === 'text/plain') {

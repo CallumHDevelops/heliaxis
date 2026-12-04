@@ -197,9 +197,10 @@ function ipc() {
   ipcMain.handle('threads:new', guard(() => api.newThread()));
   ipcMain.handle('threads:patch', guard((id, patch) => api.patchThread(String(id), { ...(typeof patch?.title === 'string' ? { title: patch.title } : {}), ...(typeof patch?.archived === 'boolean' ? { archived: patch.archived } : {}) })));
   ipcMain.handle('chat:send', guard(async (text, threadId, images) => {
-    const pics = (Array.isArray(images) ? images : []).slice(0, 4).map((i) => ({ mediaType: String(i?.mediaType || ''), data: String(i?.data || ''), name: typeof i?.name === 'string' ? i.name.slice(0, 60) : undefined }));
+    const pics = (Array.isArray(images) ? images : []).slice(0, 4).map((i) => ({ mediaType: String(i?.mediaType || ''), data: String(i?.data || ''), path: typeof i?.path === 'string' ? i.path : undefined, name: typeof i?.name === 'string' ? i.name.slice(0, 60) : undefined }));
     await api.send(String(text || ''), threadId ? String(threadId) : '', pics, (ev) => send('chat:event', ev));
   }));
+  ipcMain.handle('chat:upload', guard(async (name, bytes) => ({ path: await api.upload(String(name || 'file').slice(0, 80), Buffer.from(bytes)) })));
   ipcMain.handle('settings:set', guard(async (patch) => {
     const allowed = {};
     if (typeof patch.hotkey === 'string' && patch.hotkey.trim()) allowed.hotkey = patch.hotkey.trim();

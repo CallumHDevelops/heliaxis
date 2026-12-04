@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('metis', {
   newThread: () => invoke('threads:new'),
   patchThread: (id, patch) => invoke('threads:patch', id, patch),
   send: (text, threadId, images) => invoke('chat:send', text, threadId, images),
+  upload: (name, bytes) => invoke('chat:upload', name, bytes),
   setSettings: (patch) => invoke('settings:set', patch),
   openHap: (href) => invoke('shell:open-hap', href),
   openDocument: (id) => invoke('doc:open', id),

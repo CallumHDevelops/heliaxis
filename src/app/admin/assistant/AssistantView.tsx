@@ -13,19 +13,31 @@ import './assistant.css';
 type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean; /** Pictures sent with this message (kept only until the page is reloaded). */ pics?: string[]; /** Names of documents sent with it. */ files?: string[] };
 
 /** A picture Metis is going to read: shrunk to fit a request, as a JPEG (a photo or screenshot of any size and type). */
-type Pic = { url: string; mediaType: string; data: string; name: string; /** A document (PDF, Word, text) rather than a picture. */ file?: boolean };
+type Pic = { url: string; mediaType: string; data: string; name: string; /** A document (PDF, Word, text) rather than a picture. */ file?: boolean; /** Uploaded to storage (a big file): the path Metis reads it from. */ ref?: string };
 const MAX_PICS = 4;
 const MAX_TOTAL = 3_600_000; // base64 characters across all pictures (the server allows 4,000,000)
 
 const DOC_TYPES: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain', csv: 'text/plain', md: 'text/plain', json: 'text/plain', tsv: 'text/plain' };
-const MAX_FILE_BYTES = 2_600_000;
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** Up to here a file travels inside the message; bigger ones are uploaded first (the host stops a request at about 4.5 MB). */
+const INLINE_BYTES = 1_800_000;
 
 /** A PDF, Word or text file, sent as it is (the server reads it). */
 async function prepareFile(file: File): Promise<Pic> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const mediaType = DOC_TYPES[ext] ?? (file.type === 'application/pdf' ? 'application/pdf' : file.type.startsWith('text/') ? 'text/plain' : '');
   if (!mediaType) throw new Error('I can read pictures, PDFs, Word (.docx) files and text or CSV files. For a spreadsheet, save it as CSV first.');
-  if (file.size > MAX_FILE_BYTES) throw new Error('That file is too big to send (the limit is about 2.5 MB). Try a smaller one, or a few pages of it.');
+  if (file.size > MAX_FILE_BYTES) throw new Error('That file is too big (the limit is 20 MB). Try a smaller one, or just the pages you need.');
+  if (file.size > INLINE_BYTES) {
+    const slot = await fetch('/api/assistant/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: file.name, size: file.size }) }).then((r) => r.json().catch(() => ({})));
+    if (!slot.uploadUrl) throw new Error(slot.error || 'I couldn’t start the upload. Try again.');
+    const form = new FormData();
+    form.append('cacheControl', '3600');
+    form.append('', file);
+    const up = await fetch(slot.uploadUrl, { method: 'PUT', body: form, headers: { 'x-upsert': 'false' } });
+    if (!up.ok) throw new Error('The upload didn’t finish. Try again.');
+    return { url: '', mediaType, data: '', name: file.name || 'file', file: true, ref: slot.path };
+  }
   const url: string = await new Promise((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(String(r.result));
@@ -366,7 +378,7 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
       const r = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: t, ...(sending.length ? { images: sending.map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })) } : {}) }),
+        body: JSON.stringify({ text: t, ...(sending.some((p) => !p.ref) ? { images: sending.filter((p) => !p.ref).map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })) } : {}), ...(sending.some((p) => p.ref) ? { files: sending.filter((p) => p.ref).map((p) => ({ path: p.ref, name: p.name })) } : {}) }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok && aloud && d.reply) say(d.reply);

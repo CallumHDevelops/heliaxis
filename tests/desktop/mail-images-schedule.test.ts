@@ -132,3 +132,21 @@ describe('gap log and null words', () => {
     expect(STRICT_TOOLS.has('log_gap')).toBe(false);
   });
 });
+
+describe('big file uploads', () => {
+  it('knows the types by extension and refuses the rest before touching storage', async () => {
+    const { mediaTypeFor, createUploadSlot, loadUploads, MAX_UPLOAD_BYTES } = await import('@/lib/assistant/uploads');
+    expect(mediaTypeFor('Samsung datasheet (2).PDF')).toBe('application/pdf');
+    expect(mediaTypeFor('brief.docx')).toContain('wordprocessingml');
+    expect(mediaTypeFor('model.exe')).toBeNull();
+    const bad = await createUploadSlot('u1', 'virus.exe', 1000);
+    expect(bad.ok).toBe(false);
+    const big = await createUploadSlot('u1', 'huge.pdf', MAX_UPLOAD_BYTES + 1);
+    expect(big.ok).toBe(false);
+    const other = await loadUploads('u1', [{ path: 'someone-else/abc-file.pdf' }]);
+    expect(other.ok).toBe(false);
+    const sneaky = await loadUploads('u1', [{ path: 'u1/../someone-else/x.pdf' }]);
+    expect(sneaky.ok).toBe(false);
+    expect((await loadUploads('u1', undefined)).ok).toBe(true);
+  });
+});
