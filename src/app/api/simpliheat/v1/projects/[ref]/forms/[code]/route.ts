@@ -5,18 +5,19 @@ import { feedForSimpliHeat, openForm, receiveSimpliHeat } from '@/lib/templates/
 import { templateByCode } from '@/lib/templates/registry';
 import { formsReady, supabaseStore } from '@/lib/templates/store';
 import type { SimpliHeatRecord } from '@/lib/templates/answers';
+import { knownJobRef } from '@/lib/templates/job-ref';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ ref: string; code: string }> };
 const NO_STORE = { 'Cache-Control': 'no-store' };
 const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
-const REF = /^HX-\d{4,6}(-\d{1,3})?$/i;
+
 /** More than this is not a commissioning record. */
 const MAX_BODY = 3_000_000;
 
 /** The project a job reference names, and the form's template; or the answer to send instead. */
 async function resolve(ref: string, code: string) {
-  if (!REF.test(ref)) return { error: reply({ error: 'Not a job reference' }, 400) } as const;
+  if (!knownJobRef(ref)) return { error: reply({ error: 'Not a job reference' }, 400) } as const;
   const template = templateByCode(code);
   if (!template) return { error: reply({ error: 'No such form' }, 404) } as const;
   const db = createAdminClient();
