@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildHouse, openings, wallClear } from '@/lib/estimator/house-mesh';
+import { buildHouse, openings, pointIn, wallClear } from '@/lib/estimator/house-mesh';
 
 const t = Math.tan((35 * Math.PI) / 180);
 // A 10 m × 7 m house, ridge east-west at y = 0, eaves 5 m up. The measured planes stop 0.4 m short of the ridge and are ragged.
@@ -104,5 +104,76 @@ describe('a gap cut in a slope (where a dormer was)', () => {
     const h = buildHouse(outline, [south, north]);
     for (const y of [-2.5, -1.5, -1, -0.5]) expect(h.heightAt({ x: 0, y })).toBeCloseTo(ridge + y * t, 5);
     expect(h.steps.length).toBe(0);
+  });
+});
+
+describe('a plane is only roof near where it was measured', () => {
+  // A main roof with its ridge east-west at y = 0, 8.3 m up: the back slope (43°) runs down to 3.5 m, where a shallower lean-to
+  // (26°) carries on to the back wall; the front slope (39°) has a gable wing on it, 4.4 m wide, its ridge north-south at x = 2.2
+  // and 7.35 m up, running back into the front slope. Far apart as they are, the lean-to's slope carried on runs through the
+  // wing's ridge, and the wing's west side carried on runs through the lean-to.
+  const R = 8.3;
+  const tA = Math.tan((43 * Math.PI) / 180);
+  const tF = Math.tan((39 * Math.PI) / 180);
+  const tH = Math.tan((26 * Math.PI) / 180);
+  const tW = 2.35 / 2.2;
+  const yN = (R - 5) / tF; // the front wall
+  const yF = -(R - 3.5) / tA; // where the back slope meets the lean-to
+  const yB = yF - 3; // the back wall
+  const yM = (R - 7.35) / tF; // where the wing's ridge runs into the front slope
+  const A = { a: 0, b: tA, c: R };
+  const F = { a: 0, b: -tF, c: R };
+  const H = { a: 0, b: tH, c: 3.5 - tH * yF };
+  const J = { a: -tW, b: 0, c: 7.35 + 2.2 * tW };
+  const K = { a: tW, b: 0, c: 7.35 - 2.2 * tW };
+  const z = (p: { a: number; b: number; c: number }, x: number, y: number) => p.a * x + p.b * y + p.c;
+  const outline = [{ x: -4, y: yB }, { x: 5, y: yB }, { x: 5, y: yN }, { x: 4.4, y: yN }, { x: 4.4, y: yN + 3 }, { x: 0, y: yN + 3 }, { x: 0, y: yN }, { x: -4, y: yN }];
+  // As measured: each plane kept about 0.3 m inside its edges, the front slope without the part the wing's roof covers, and the
+  // lean-to only from x = -2 (its west end under a tree, say).
+  const planes = [
+    { outer: [{ x: -3.7, y: yF + 0.3 }, { x: 4.7, y: yF + 0.3 }, { x: 4.7, y: -0.3 }, { x: -3.7, y: -0.3 }], plane: A },
+    { outer: [{ x: -3.7, y: 0.3 }, { x: 4.7, y: 0.3 }, { x: 4.7, y: yN - 0.3 }, { x: 4.55, y: yN - 0.3 }, { x: 2.2, y: 0.8 }, { x: -0.15, y: yN - 0.3 }, { x: -3.7, y: yN - 0.3 }], plane: F },
+    { outer: [{ x: 2.5, y: 1.95 }, { x: 4.1, y: 4.06 }, { x: 4.1, y: yN + 2.7 }, { x: 2.5, y: yN + 2.7 }], plane: J },
+    { outer: [{ x: 0.3, y: 4.06 }, { x: 1.9, y: 1.95 }, { x: 1.9, y: yN + 2.7 }, { x: 0.3, y: yN + 2.7 }], plane: K },
+    { outer: [{ x: -2, y: yB + 0.3 }, { x: 4.7, y: yB + 0.3 }, { x: 4.7, y: yF - 0.3 }, { x: -2, y: yF - 0.3 }], plane: H },
+  ];
+  const h = buildHouse(outline, planes);
+
+  it('the lean-to keeps its own slope all along, with no trough where the wing’s side would cut in', () => {
+    for (const [x, y] of [[-3.5, -6], [-3, -7], [-2.5, -7.8], [0, -6.5], [3, -7]]) expect(h.heightAt({ x, y })).toBeCloseTo(z(H, x, y), 5);
+  });
+
+  it('the wing’s ridge runs level from the front until it meets the front slope, where its two valleys meet', () => {
+    for (const y of [yN + 2.5, yN + 1, 3, 2, 1.4]) expect(h.heightAt({ x: 2.2, y })).toBeCloseTo(7.35, 5);
+    const near = (p: { x: number; y: number }, x: number, y: number) => Math.hypot(p.x - x, p.y - y) < 0.05;
+    const ridge = h.seams.find((s) => s.kind === 'ridge' && Math.abs(s.a.x - 2.2) < 0.05 && Math.abs(s.b.x - 2.2) < 0.05);
+    expect(ridge).toBeDefined();
+    expect(Math.min(ridge!.a.y, ridge!.b.y)).toBeCloseTo(yM, 2);
+    expect(Math.max(ridge!.a.y, ridge!.b.y)).toBeCloseTo(yN + 3, 2);
+    expect(h.seams.filter((s) => s.kind === 'valley' && (near(s.a, 2.2, yM) || near(s.b, 2.2, yM)))).toHaveLength(2);
+  });
+
+  it('every point of the roof is the height of a plane measured within 2.5 m of it', () => {
+    const d = (p: { x: number; y: number }, r: { x: number; y: number }[]) => {
+      if (pointIn(p, r)) return 0;
+      let best = Infinity;
+      for (let k = 0; k < r.length; k++) {
+        const a = r[k];
+        const b = r[(k + 1) % r.length];
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2)));
+        best = Math.min(best, Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y)));
+      }
+      return best;
+    };
+    let far = 0;
+    for (let x = -3.9; x < 5; x += 0.25) {
+      for (let y = yB + 0.1; y < yN + 3; y += 0.25) {
+        const p = { x, y };
+        if (!pointIn(p, outline)) continue;
+        const top = h.heightAt(p);
+        if (!planes.some((q) => Math.abs(z(q.plane, x, y) - top) < 0.01 && d(p, q.outer) <= 2.5)) far++;
+      }
+    }
+    expect(far).toBe(0);
   });
 });

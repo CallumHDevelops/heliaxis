@@ -284,6 +284,32 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
     core.set(i, keep.length ? keep : [centroidOf(r)]);
   }
 
+  // The outline on a 20 cm grid: each cell with the measured patch nearest to it (and the patch it lies in, if any).
+  const G = 0.2;
+  const rx = ring.map((q) => q.x);
+  const ry = ring.map((q) => q.y);
+  const gx0 = Math.min(...rx) - 0.4;
+  const gy0 = Math.min(...ry) - 0.4;
+  const gnx = Math.ceil((Math.max(...rx) + 0.4 - gx0) / G);
+  const gny = Math.ceil((Math.max(...ry) + 0.4 - gy0) / G);
+  const cellAt = (k: number): V2 => ({ x: gx0 + ((k % gnx) + 0.5) * G, y: gy0 + (Math.floor(k / gnx) + 0.5) * G });
+  const inR = new Uint8Array(gnx * gny);
+  const nearP = new Int16Array(gnx * gny).fill(-1);
+  const own = new Int16Array(gnx * gny).fill(-1);
+  for (let k = 0; k < gnx * gny; k++) {
+    const c = cellAt(k);
+    if (!pointIn(c, ring)) continue;
+    inR[k] = 1;
+    let bd = Infinity;
+    let bi = -1;
+    for (const m of use) {
+      const d = pointIn(c, outer[m]) ? 0 : ringDist(c, outer[m]);
+      if (d < bd - 1e-9 || (d === 0 && bd === 0 && areaOf[m] < areaOf[bi])) { bd = d; bi = m; }
+    }
+    nearP[k] = bi;
+    if (bd === 0) own[k] = bi;
+  }
+
   // 2. Which planes meet in a ridge, hip or valley. Two patches that come close meet in a fold when the line where their heights
   //    cross runs along where they touch, and near there each is on the same footing over its own patch: each below the other's
   //    extension (a ridge or hip) or each above it (a valley). Where one is above the other on both patches (a house over its porch
@@ -336,22 +362,100 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
   // 3. Each roof's shape: plane i's group is the planes that stay above it over all of its own patch; the roof is the highest of
   //    the groups' lowest planes. A ridge or hip (each plane below the other past the line) and a valley (each above) then come out
   //    right by themselves.
+  const made = new Map<string, number[][]>();
   const formula = (L: number[]): Section => {
-    const terms: number[][] = [];
-    for (const i of L) {
-      const pts = core.get(i)!;
-      const S = [i];
-      for (const j of L) {
-        if (j === i) continue;
-        let ok = 0;
-        for (const p of pts) if (zOf(E[j], p.x, p.y) >= zOf(E[i], p.x, p.y) - 0.08) ok++;
-        if (ok >= 0.88 * pts.length) S.push(j);
+    const key = [...L].sort((p, q) => p - q).join(',');
+    let kept = made.get(key);
+    if (!kept) {
+      const terms: number[][] = [];
+      for (const i of L) {
+        const pts = core.get(i)!;
+        const S = [i];
+        for (const j of L) {
+          if (j === i) continue;
+          let ok = 0;
+          for (const p of pts) if (zOf(E[j], p.x, p.y) >= zOf(E[i], p.x, p.y) - 0.08) ok++;
+          if (ok >= 0.88 * pts.length) S.push(j);
+        }
+        terms.push(S);
       }
-      terms.push(S.sort((p, q) => p - q));
+      if (L.length >= 3) prune(L, terms);
+      const sorted = terms.map((t) => [...t].sort((p, q) => p - q));
+      // A group that holds all of another's planes is never the highest: leave it out (and any repeat).
+      kept = sorted.filter((t, k) => !sorted.some((u, m) => m !== k && u.every((x) => t.includes(x)) && (u.length < t.length || m < k)));
+      made.set(key, kept);
     }
-    // A group that holds all of another's planes is never the highest: leave it out (and any repeat).
-    const kept = terms.filter((t, k) => !terms.some((u, m) => m !== k && u.every((x) => t.includes(x)) && (u.length < t.length || m < k)));
     return { planes: L, terms: kept };
+  };
+  // How far apart two measured patches are (0 where they touch or overlap).
+  const gaps = new Map<number, number>();
+  const gap = (i: number, j: number) => {
+    const key = Math.min(i, j) * 65536 + Math.max(i, j);
+    let d = gaps.get(key);
+    if (d === undefined) {
+      d = Infinity;
+      for (const [a, b] of [[i, j], [j, i]]) for (const p of edges.get(a)!) d = Math.min(d, pointIn(p, outer[b]) ? 0 : ringDist(p, outer[b]));
+      gaps.set(key, d);
+    }
+    return d;
+  };
+  // 3b. A plane comes out on top only where its own group reaches. A plane in another's group (it stays above that one over its
+  //     patch) can still come out on top far from where it was measured, where its own group is lower: the side of a wing at the
+  //     front cutting a trough into the roof at the back, or the back roof's slope cutting the end off a gable at the front. Such
+  //     a plane is taken out of the other's group, when the two do not meet and the roof then fits the measured planes better.
+  //     S holds each plane's group, in the order of L; it is changed in place.
+  const prune = (L: number[], S: number[][]) => {
+    const n = L.length;
+    const at = new Map(L.map((i, k) => [i, k]));
+    const inL = new Set(L);
+    // Every other cell each way (40 cm apart) of the part of the outline nearest these planes.
+    const cells: number[] = [];
+    for (let k = 0; k < nearP.length; k++) if (nearP[k] >= 0 && inL.has(nearP[k]) && (k % gnx) % 2 === 0 && Math.floor(k / gnx) % 2 === 0) cells.push(k);
+    if (!cells.length) return;
+    const Z = L.map((i) => cells.map((k) => { const p = cellAt(k); return zOf(E[i], p.x, p.y); }));
+    // The height there of the patch nearest each cell: what the roof should be close to.
+    const ref = cells.map((k, c) => Z[at.get(nearP[k])!][c]);
+    const local = S.map((s) => s.map((j) => at.get(j)!));
+    const score = (T: number[][]) => {
+      let fit = 0;
+      const out = new Map<number, number>();
+      const lo = new Float64Array(n);
+      const lk = new Int32Array(n);
+      for (let c = 0; c < cells.length; c++) {
+        let h = -Infinity;
+        for (let t = 0; t < n; t++) {
+          let m = Infinity;
+          let mk = t;
+          for (const j of T[t]) { const z = Z[j][c]; if (z < m) { m = z; mk = j; } }
+          lo[t] = m;
+          lk[t] = mk;
+          if (m > h) h = m;
+        }
+        fit += Math.min(1, Math.abs(h - ref[c]));
+        let ownTop = false;
+        for (let t = 0; t < n && !ownTop; t++) if (lo[t] >= h - 0.02 && lk[t] === t) ownTop = true;
+        if (ownTop) continue;
+        // On top here only through other planes' groups: count it against each of them.
+        for (let t = 0; t < n; t++) if (lo[t] >= h - 1e-9 && gap(L[t], L[lk[t]]) > 1) { const key = t * 65536 + lk[t]; out.set(key, (out.get(key) ?? 0) + 1); }
+      }
+      return { fit, out };
+    };
+    let cur = score(local);
+    const tried = new Set<number>();
+    for (let pass = 0; pass < 2 * n; pass++) {
+      const cands = [...cur.out.entries()].filter(([key, c]) => c >= 3 && !tried.has(key)).sort((p, q) => q[1] - p[1]);
+      let done = false;
+      for (const [key] of cands) {
+        tried.add(key);
+        const t = Math.floor(key / 65536);
+        const k = key % 65536;
+        const next = local.map((s, m) => (m === t ? s.filter((j) => j !== k) : s));
+        const e = score(next);
+        if (e.fit < cur.fit - 0.1) { local[t] = next[t]; cur = e; done = true; break; }
+      }
+      if (!done) break;
+    }
+    local.forEach((s, t) => { S[t] = s.map((j) => L[j]); });
   };
   // A plane its own roof does not reproduce over its patch (it ends up buried under, or cut off by, another) is not part of that
   // roof: of the two, the smaller one is made a roof of its own.
@@ -392,31 +496,8 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
   // 4. Where each roof is. Every point of the outline goes with the nearest measured patch; the biggest roof is the main one, and
   //    each other roof gets the rectangle (along the house's walls) that best covers its points without taking in the patches of
   //    another: so the step between two roofs is a straight wall.
-  const G = 0.2;
-  const rx = ring.map((q) => q.x);
-  const ry = ring.map((q) => q.y);
-  const gx0 = Math.min(...rx) - 0.4;
-  const gy0 = Math.min(...ry) - 0.4;
-  const gnx = Math.ceil((Math.max(...rx) + 0.4 - gx0) / G);
-  const gny = Math.ceil((Math.max(...ry) + 0.4 - gy0) / G);
-  const inR = new Uint8Array(gnx * gny);
   const vor = new Int16Array(gnx * gny).fill(-1);
-  const own = new Int16Array(gnx * gny).fill(-1);
-  for (let j = 0; j < gny; j++) {
-    for (let i = 0; i < gnx; i++) {
-      const c = { x: gx0 + (i + 0.5) * G, y: gy0 + (j + 0.5) * G };
-      if (!pointIn(c, ring)) continue;
-      inR[j * gnx + i] = 1;
-      let bd = Infinity;
-      let bi = -1;
-      for (const k of use) {
-        const d = pointIn(c, outer[k]) ? 0 : ringDist(c, outer[k]);
-        if (d < bd - 1e-9 || (d === 0 && bd === 0 && areaOf[k] < areaOf[bi])) { bd = d; bi = k; }
-      }
-      vor[j * gnx + i] = secOf.get(bi)!;
-      if (bd === 0) own[j * gnx + i] = bi;
-    }
-  }
+  for (let k = 0; k < vor.length; k++) if (nearP[k] >= 0) vor[k] = secOf.get(nearP[k])!;
   const count = secs.map(() => 0);
   for (let k = 0; k < vor.length; k++) if (vor[k] >= 0) count[vor[k]]++;
   const main = count.indexOf(Math.max(...count));
