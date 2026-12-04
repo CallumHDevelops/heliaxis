@@ -289,6 +289,8 @@ export async function GET(req: Request, { params }: Ctx) {
       body: a.body as string | null,
       meta: a.meta,
       by: a.by_id ? (nameOf.get(a.by_id) ?? 'Team') : null,
+      by_id: (a.by_id as string | null) ?? null,
+      who: a.by_id ? 'staff' : 'auto',
       at: a.at as string,
       other_project: a.project_id && a.project_id !== id ? a.project_id : null,
     })),
@@ -319,6 +321,8 @@ export async function GET(req: Request, { params }: Ctx) {
                   : m.rule_id
                     ? 'Smart reply'
                     : 'Automatic',
+      by_id: m.direction === 'in' ? null : (m.sent_by ?? null),
+      who: m.direction === 'in' ? 'customer' : m.sent_by ? 'staff' : 'auto',
       at: m.created_at,
       other_project: null,
     })),
@@ -328,6 +332,8 @@ export async function GET(req: Request, { params }: Ctx) {
       body: `${m.subject ? `${m.subject}\n\n` : ''}${m.body || ''}`.trim(),
       meta: { direction: m.direction, attachments: m.attachments, synced: true },
       by: m.direction === 'in' ? (customer?.name ?? 'Customer') : m.sent_by ? (nameOf.get(m.sent_by) ?? 'Team') : 'Outlook',
+      by_id: m.direction === 'in' ? null : (m.sent_by ?? null),
+      who: m.direction === 'in' ? 'customer' : m.sent_by ? 'staff' : 'auto',
       at: m.at,
       other_project: null,
     })),
