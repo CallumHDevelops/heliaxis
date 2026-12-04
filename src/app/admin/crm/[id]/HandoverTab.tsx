@@ -42,6 +42,7 @@ type Sheet =
   | { kind: 'library'; model: string }
   | { kind: 'quick'; what: 'commissioned' | 'estimate' }
   | { kind: 'opensolar' }
+  | { kind: 'details' }
   | { kind: 'note'; code: SlotCode; title: string }
   | { kind: 'request'; code: SlotCode; title: string }
   | { kind: 'fill'; code: SlotCode };
@@ -205,6 +206,7 @@ export function HandoverTab({
   function fix(s: SlotView, f: Fix) {
     switch (f) {
       case 'job':
+        return setSheet({ kind: 'details' });
       case 'paperwork':
         return openTab('overview');
       case 'settings':
@@ -694,6 +696,19 @@ export function HandoverTab({
       )}
       {sheet?.kind === 'na' && <NotNeededSheet projectId={projectId} slot={sheet.code} reasons={rowOf(sheet.code).reasons} onClose={() => setSheet(null)} onDone={(x) => done(x, 'Marked not needed.')} />}
       {sheet?.kind === 'sign' && <SignDesignSheet projectId={projectId} me={me} declaration={v.summaryDeclaration} onClose={() => setSheet(null)} onDone={(x) => done(x, 'Design part signed.')} />}
+      {sheet?.kind === 'details' && (
+        <DetailsSheet
+          projectId={projectId}
+          fields={v.details}
+          onClose={() => setSheet(null)}
+          onSaved={() => {
+            setSheet(null);
+            setNotice('Job details saved.');
+            onChanged();
+            void reload();
+          }}
+        />
+      )}
       {sheet?.kind === 'values' && (
         <ValuesSheet
           projectId={projectId}
@@ -832,6 +847,49 @@ function TechPicker({ projectId, onSaved }: { projectId: string; onSaved: () => 
       </div>
       {err && <p className="crm-small">{err}</p>}
     </section>
+  );
+}
+
+/** The job's equipment details (models, sizes, MPAN) typed here, saved on the job: no trip to Job details. */
+function DetailsSheet({ projectId, fields, onClose, onSaved }: { projectId: string; fields: { key: string; label: string; value: string; num: boolean }[]; onClose: () => void; onSaved: () => void }) {
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, f.value])));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function save() {
+    setBusy(true);
+    setErr('');
+    try {
+      const system: Record<string, string | number> = {};
+      for (const f of fields) {
+        const t = (vals[f.key] ?? '').trim();
+        if (!t || t === f.value) continue;
+        if (f.num && !Number.isFinite(Number(t))) throw new Error(`${f.label} needs a number.`);
+        system[f.key] = f.num ? Number(t) : t;
+      }
+      if (!Object.keys(system).length) return onClose();
+      await send(`/api/crm/projects/${projectId}`, 'PATCH', { system });
+      onSaved();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Not saved');
+      setBusy(false);
+    }
+  }
+  return (
+    <PlainSheet label="Job details" onClose={onClose}>
+      <h2>Job details</h2>
+      <p className="crm-muted crm-small">What was fitted. The product manuals, the summary and the certificates read these. Fill in what you know: blanks are left as they are.</p>
+      {fields.map((f) => (
+        <div key={f.key}>
+          <label className="crm-label" htmlFor={`hv-d-${f.key}`}>{f.label}</label>
+          <input id={`hv-d-${f.key}`} className="crm-input" inputMode={f.num ? 'decimal' : undefined} value={vals[f.key] ?? ''} onChange={(e) => setVals((x) => ({ ...x, [f.key]: e.target.value }))} />
+        </div>
+      ))}
+      {err && <p className="crm-banner crm-banner--err">{err}</p>}
+      <div className="crm-actions">
+        <button type="button" className="crm-btn crm-btn--solar" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="crm-btn crm-btn--ghost" onClick={onClose}>Cancel</button>
+      </div>
+    </PlainSheet>
   );
 }
 
