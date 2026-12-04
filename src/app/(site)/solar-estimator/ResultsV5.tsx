@@ -16,6 +16,7 @@ import { PHONE, PHONE_HREF, QuoteCapture, QuoteModal, StickyBar, useExitIntent, 
 import { SchemeBadge } from './SchemeBadge';
 import { OBJECT_NAMES, planeLetter, SolarMap, type RoofHit } from './RoofMap';
 import { House3D } from './House3D';
+import { roofLines, roofLinesLabel } from '@/lib/estimator/map-house';
 import { AiWorkings } from './AiWorkings';
 import type { OffPeak } from '@/lib/estimator/energy';
 
@@ -314,6 +315,8 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
   const roofPlanes = map?.planes ?? [];
   const roofObjects = map?.objects ?? [];
   const has3d = roofPlanes.some((p) => !!p.plane);
+  // "Ridge, hips and valleys": the lines the 3D draws where the planes meet, for its key.
+  const linesLabel = map && has3d ? roofLinesLabel(roofLines(map)) : '';
   const view = picked ?? (has3d ? '3d' : 'photo');
   const choices = systemChoices(inputs, settings);
   const shown = displayOrder(choices);
@@ -882,6 +885,7 @@ export function Result({ knownAddress, rates, setRates, roofHit, r, withBattery,
                   <li><i style={{ background: '#F8BC1E' }} />Planes with panels</li>
                   <li><i style={{ background: '#A69F8E' }} />Planes we leave empty</li>
                   <li><i style={{ background: '#8a5a44' }} />Chimneys and other objects, kept clear</li>
+                  {linesLabel ? <li><i style={{ background: 'linear-gradient(#F8BC1E 0 40%, #211f18 40% 60%, #A69F8E 60%)' }} />{linesLabel}, where the planes meet</li> : null}
                   {map.outline?.length ? <li><i style={{ background: '#f8bc1e', height: 4 }} />Your property’s boundary</li> : null}
                   {map.neighbours?.length ? <li><i style={{ background: '#9a948a' }} />The {map.neighbours.length > 1 ? 'houses' : 'house'} joined on to yours</li> : null}
                   <li><i style={{ background: '#1b2230' }} />{r.panels} panels, {r.kwp.toFixed(2)} kWp</li>

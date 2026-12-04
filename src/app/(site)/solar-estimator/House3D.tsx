@@ -4,10 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 import type { MapPlane } from '@/lib/estimator/roof';
 import { buildHouse, openings, pointIn, tidyRing, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { drawnSeams, mapHouse } from '@/lib/estimator/map-house';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
 const UNUSED_TINT = 0xa69f8e;
+/** The ridges, hips and valleys in the planes view: the same dark as the lines on the roof from above. */
+const LINE_INK = 0x211f18;
 /** The tile texture covers 2.4 m of roof each way: eight courses of 300 mm tiles. */
 const TILE_M = 2.4;
 
@@ -129,30 +132,14 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const THREE = await import('three');
       const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js');
       if (stop) return;
-      const lat0 = map.centre.lat;
-      const lng0 = map.centre.lng;
-      const mLat = 111320;
-      const mLng = 111320 * Math.cos((lat0 * Math.PI) / 180);
-      const loc = (g: { lat: number; lng: number }): V2 => ({ x: (g.lng - lng0) * mLng, y: (g.lat - lat0) * mLat });
+      // Our house: the planes over our outline (or, without one, the hull of the planes), with the low roofs the faces missed (a small
+      // flat-roofed extension, a lean-to) after them, in the 3D only, so the planes keep their letters and tints. The same house the
+      // roof from above takes its ridges, hips and valleys from.
+      const { loc, P, roofs, ring: ourRing, house } = mapHouse(map);
       // Three's axes: x east, y up, z south.
       const V = (x: number, y: number, h: number) => new THREE.Vector3(x, h, -y);
-      const P: RoofIn[] = planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane }));
-      // With the low roofs the faces missed (a small flat-roofed extension, a lean-to) after them: in the 3D only, so the planes keep
-      // their letters and tints.
-      const roofs: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane }))];
 
-      // Our outline (or, without one, the hull of the roof planes), and the houses joined on.
-      const hull = (pts: V2[]) => {
-        const s = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
-        const cr = (o: V2, a: V2, b: V2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-        const lo: V2[] = [];
-        for (const q of s) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-        const up: V2[] = [];
-        for (const q of [...s].reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
-        return lo.slice(0, -1).concat(up.slice(0, -1));
-      };
-      const ourRing = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
-      const house = buildHouse(ourRing, roofs);
+      // The houses joined on.
       const others = (map.neighbours ?? [])
         // Next door's footprint is traced from the picture: straightened, with its side against ours put exactly on our wall.
         .map((nb) => ({ ring: tidyRing(nb.outline.map(loc), { snapTo: ourRing, tol: 0.7 }), planes: nb.planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane })) }))
@@ -187,7 +174,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       scene.add(sun);
 
       // The aerial picture on the ground; its colours also set the colour of each roof's tiles.
-      const size = MAP_SIZE * metresPerPixel(lat0);
+      const size = MAP_SIZE * metresPerPixel(map.centre.lat);
       const tex = await new Promise<import('three').Texture | null>((res) => new THREE.TextureLoader().load(map.imageUrl, (t) => res(t), undefined, () => res(null)));
       if (stop) return;
       if (tex) tex.colorSpace = THREE.SRGBColorSpace;
@@ -251,8 +238,10 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       // Our roof's colour and covering: from the AI check of the picture when it ran, otherwise the picture's average.
       const hex = map.review?.colour;
       const aiColour: RGB | null = hex && /^#[0-9a-f]{6}$/i.test(hex) ? [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)) as RGB : null;
-      const ourTiles = tileTex(roofColour(aiColour ?? avgOver(P.map((p) => p.outer)), 0), 7, map.review?.material === 'slate');
-      const theirTiles = tileTex(roofColour(avgOver(others.flatMap((o) => o.planes.map((p) => p.outer))), 0.6), 11);
+      const ourColour = roofColour(aiColour ?? avgOver(P.map((p) => p.outer)), 0);
+      const theirColour = roofColour(avgOver(others.flatMap((o) => o.planes.map((p) => p.outer))), 0.6);
+      const ourTiles = tileTex(ourColour, 7, map.review?.material === 'slate');
+      const theirTiles = tileTex(theirColour, 11);
       const ourFelt = feltTex([74, 74, 76]);
       const theirFelt = feltTex([128, 126, 122]);
       const disposables: { dispose: () => void }[] = [ourTiles, theirTiles, ourFelt, theirFelt];
@@ -286,6 +275,55 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         });
       const ourRoofMats = roofMeshes(house, roofs, ourTiles, ourFelt);
       theirHouses.forEach((h, n) => roofMeshes(h, others[n].planes, theirTiles, theirFelt));
+
+      /** The lines of a roof: half-round tiles along its ridges and hips, a lead-grey line down each valley. */
+      const rod = new THREE.CylinderGeometry(1, 1, 1, 12);
+      const knob = new THREE.SphereGeometry(1, 12, 8);
+      const Y = new THREE.Vector3(0, 1, 0);
+      const toHex = (c: RGB, f: number) => (Math.round(c[0] * f) << 16) | (Math.round(c[1] * f) << 8) | Math.round(c[2] * f);
+      const roofLines = (h: HouseMesh, capColour: number) => {
+        const cap = new THREE.MeshStandardMaterial({ color: capColour, roughness: 0.85 });
+        const lead = new THREE.MeshStandardMaterial({ color: 0x4f565c, roughness: 0.6, metalness: 0.2 });
+        const seams = drawnSeams(h);
+        // Where two or more ridges and hips meet, a round end so the tiles join cleanly.
+        const ends: { p: import('three').Vector3; n: number }[] = [];
+        for (const s of seams) {
+          const a = V(s.a.x, s.a.y, s.a.z);
+          const b = V(s.b.x, s.b.y, s.b.z);
+          const len = a.distanceTo(b);
+          const valley = s.kind === 'valley';
+          const r = valley ? 0.055 : 0.1;
+          const mesh = new THREE.Mesh(rod, valley ? lead : cap);
+          mesh.scale.set(r, len, r);
+          mesh.quaternion.setFromUnitVectors(Y, b.clone().sub(a).normalize());
+          // Ridge tiles sit on the roof; a valley lies in it.
+          mesh.position.copy(a).add(b).multiplyScalar(0.5).add(new THREE.Vector3(0, valley ? 0 : 0.03, 0));
+          mesh.castShadow = !valley;
+          mesh.receiveShadow = true;
+          scene.add(mesh);
+          if (valley) continue;
+          for (const p of [a, b]) {
+            const e = ends.find((q) => q.p.distanceTo(p) < 0.05);
+            if (e) e.n++;
+            else ends.push({ p, n: 1 });
+          }
+        }
+        for (const e of ends) {
+          if (e.n < 2) continue;
+          const ball = new THREE.Mesh(knob, cap);
+          ball.scale.setScalar(0.1);
+          ball.position.copy(e.p).add(new THREE.Vector3(0, 0.03, 0));
+          ball.castShadow = true;
+          scene.add(ball);
+        }
+        disposables.push(cap, lead);
+        return { cap, lead };
+      };
+      // Ours a shade darker than the tiles, as ridge tiles usually are; in the planes view, dark, to mark where the planes meet.
+      const ourCapColour = toHex(ourColour, 0.72);
+      const ourLines = roofLines(house, ourCapColour);
+      theirHouses.forEach((h) => roofLines(h, toHex(theirColour, 0.8)));
+      disposables.push(rod, knob);
 
       /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */
       const box3 = new THREE.BoxGeometry(1, 1, 1);
@@ -422,7 +460,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       }
 
       // Objects on the roof: chimneys and vents at their real height; skylights and old panels flat on the roof.
-      const tags: { el: HTMLSpanElement; at: import('three').Vector3 }[] = [];
+      // Each label: where it is drawn, and the point that must be in sight for it to show (the thing it names, just above its top).
+      const tags: { el: HTMLSpanElement; at: import('three').Vector3; seen: import('three').Vector3; hidden?: boolean }[] = [];
       for (const o of map.objects ?? []) {
         const ring = o.outline.map(loc);
         const c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
@@ -445,7 +484,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             tag.className = 'h3d-tag';
             tag.textContent = OBJECT_NAMES[o.kind] ?? o.kind;
             el.appendChild(tag);
-            tags.push({ el: tag, at: V(c.x, c.y, base + 0.5) });
+            tags.push({ el: tag, at: V(c.x, c.y, base + 0.5), seen: V(c.x, c.y, base + 0.06) });
             continue;
           }
           const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
@@ -512,7 +551,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         tag.className = 'h3d-tag';
         tag.textContent = OBJECT_NAMES[o.kind] ?? o.kind;
         el.appendChild(tag);
-        tags.push({ el: tag, at: V(c.x, c.y, topH + 0.5) });
+        // Just above the glass of a skylight; just above the cap of a chimney or the top of anything else that stands up.
+        tags.push({ el: tag, at: V(c.x, c.y, topH + 0.5), seen: V(c.x, c.y, o.kind === 'skylight' || o.kind === 'panels' ? base + 0.06 : topH + 0.12) });
       }
       // Plane letters, matching the cards on the page.
       P.forEach((p, i) => {
@@ -521,7 +561,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         tag.className = 'h3d-tag h3d-tag--plane';
         tag.textContent = planeLetter(i);
         el.appendChild(tag);
-        tags.push({ el: tag, at: V(c.x, c.y, house.heightAt(c) + 0.3) });
+        tags.push({ el: tag, at: V(c.x, c.y, house.heightAt(c) + 0.3), seen: V(c.x, c.y, house.heightAt(c) + 0.06) });
       });
 
       // The suggested panels, on the roof under each one, tilted with it.
@@ -567,19 +607,29 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       controls.addEventListener('start', () => (controls.autoRotate = false));
 
       let planesOn = planesView;
+      // Frames since the labels were last checked against what hides them; 0 checks on the next frame.
+      let tick = 0;
       let shownPanels = panels;
       const setPlanes = (on: boolean) => {
         planesOn = on;
+        tick = 0;
         ourRoofMats.forEach((m, i) => {
           m.color.setHex(on ? (i < planes.length && planes[i].panels > 0 ? PLANE_TINTS[Math.min(i, PLANE_TINTS.length - 1)] : UNUSED_TINT) : 0xffffff);
           m.needsUpdate = true;
         });
+        ourLines.cap.color.setHex(on ? LINE_INK : ourCapColour);
+        ourLines.lead.color.setHex(on ? LINE_INK : 0x4f565c);
       };
       setPlanes(planesView);
       api.current = { setPlanes, setPanels: (n: number) => (shownPanels = n) };
 
       let t0: number | null = null;
       const v = new THREE.Vector3();
+      // A label shows only while what it names can be seen: not the letter of a plane at the back through the roof in front of it.
+      // Everything but the ground and the panels can hide one; checked a few times a second (the labels fade in and out anyway).
+      const blockers = scene.children.filter((o) => o !== ground && o !== panelGroup);
+      const ray = new THREE.Raycaster();
+      const look = new THREE.Vector3();
       let raf = 0;
       const frame = (t: number) => {
         if (t0 === null) t0 = t;
@@ -592,10 +642,18 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         });
         controls.update();
         renderer.render(scene, camera);
+        const check = planesOn && tick++ % 6 === 0;
         for (const tg of tags) {
           v.copy(tg.at).project(camera);
           tg.el.style.transform = `translate(-50%,-100%) translate(${((v.x + 1) / 2) * W()}px,${((1 - v.y) / 2) * H()}px)`;
-          tg.el.style.opacity = planesOn && v.z < 1 ? '1' : '0';
+          if (check) {
+            look.copy(tg.seen).sub(camera.position);
+            const d = look.length();
+            ray.set(camera.position, look.normalize());
+            ray.far = Math.max(0, d - 0.02);
+            tg.hidden = ray.intersectObjects(blockers, true).length > 0;
+          }
+          tg.el.style.opacity = planesOn && v.z < 1 && !tg.hidden ? '1' : '0';
         }
         raf = requestAnimationFrame(frame);
       };
