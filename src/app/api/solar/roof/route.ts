@@ -191,7 +191,7 @@ export async function GET(req: Request) {
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;
-          m = { centre, panels: mine.roof.panels, panelW: mine.roof.panelW, panelH: mine.roof.panelH, faces: mine.roof.faces, planes: mine.roof.planes, objects: mine.roof.objects, eaveM: mine.roof.eaveM, storeys: mine.roof.storeys, neighbours: mine.roof.neighbours, review: mine.roof.review, plot: mine.roof.plot };
+          m = { centre, panels: mine.roof.panels, panelW: mine.roof.panelW, panelH: mine.roof.panelH, faces: mine.roof.faces, planes: mine.roof.planes, objects: mine.roof.objects, eaveM: mine.roof.eaveM, storeys: mine.roof.storeys, neighbours: mine.roof.neighbours, fillers: mine.roof.fillers, review: mine.roof.review, plot: mine.roof.plot };
           const aspect = aspectFromBearing(mf.bearing);
           roof = { ...first, bearing: mf.bearing, aspect, angle: Math.max(0, Math.min(60, mf.pitch)), areaM2: mf.areaM2, direction: directionFor(aspect), maxPanels: mine.roof.panels.length, segments: mine.roof.planes.length || first.segments };
         } else if (m) {

@@ -3,13 +3,14 @@ import { fromArrayBuffer } from 'geotiff';
 import { convergence, toUtm } from './utm';
 import { cellXY, detectFaces, hull, packFaces, xyCell, type Grid, type WallLine } from './planes';
 import { inside, type LngLat } from './overlay';
-import { usableAspect, type MapNeighbour, type MapObject, type MapPanel, type MapPlane } from './roof';
+import { usableAspect, type MapFiller, type MapNeighbour, type MapObject, type MapPanel, type MapPlane } from './roof';
 import { closeSeams, outlineOf } from './outline';
 import { buildRoofModel, keepOutOf, type RoofObject, type RoofObjectKind, type RoofPlane } from './roof-model';
 import { encodePng } from './png';
+import { lowRoofs } from './low-roofs';
 
 /**
- * The roof from Google's height maps (Solar API "data layers"): a height map of the area at 25 cm, a mask of buildings and the
+ * The roof from Google's height maps (Solar API "data layers"): a height map of the area at 10 cm, a mask of buildings and the
  * yearly sun on every point, all as GeoTIFFs. We cut out this house (with the building outline, so a terrace is not taken as
  * one roof), find its faces from the heights and pack panels on them. Null whenever any step fails: the caller then uses
  * Google's own panel layout.
@@ -247,6 +248,8 @@ export type RoofAnalysis = {
   eaveM: number | null;
   storeys: number | null;
   neighbours: MapNeighbour[];
+  /** Low roofs the faces missed (a small flat-roofed extension, a lean-to), for the 3D view only; heights from the ground. */
+  fillers: MapFiller[];
   main: { bearing: number; pitch: number; areaM2: number } | null;
   /** The building outline moved (up to 2 m) to sit on the building in the picture, or null when none was given. */
   outline: LngLat[] | null;
@@ -336,7 +339,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     u.searchParams.set('radiusMeters', String(RADIUS_M + 5));
     u.searchParams.set('view', 'IMAGERY_AND_ANNUAL_FLUX_LAYERS');
     u.searchParams.set('requiredQuality', 'MEDIUM');
-    u.searchParams.set('pixelSizeMeters', '0.25');
+    // The finest Google gives (10 cm): a narrow slope, a small extension or the step between two roofs is only a few cells across.
+    u.searchParams.set('pixelSizeMeters', '0.1');
     u.searchParams.set('key', key);
     const r = await fetch(u, { headers: { Referer: referer }, signal: AbortSignal.timeout(10000) }).catch(() => null);
     if (!r) return { ok: false, why: 'data layers did not answer' };
@@ -517,7 +521,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     // Planes meet along their ridges, hips and valleys instead of stopping short of them.
     const seamed = closeSeams(model.planes);
     const planes: MapPlane[] = seamed
-      .filter((p) => p.areaM2 >= 3)
+      .filter((p) => p.areaM2 >= 1.5)
       .map((p) => {
         const f = faces.find((x) => x.id === p.id)!;
         const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -526,6 +530,18 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
     const objects: MapObject[] = found.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM, ...((o as AiMarked).ai ? { ai: (o as AiMarked).ai } : {}) }));
     const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, built, ground).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
+    // The 3D view's low roofs: parts of the building the faces missed (a small flat-roofed extension, a lean-to), where the roof built
+    // from the faces would stand metres above the heights. Never allowed to stop the analysis.
+    let fillers: MapFiller[] = [];
+    if (poly) {
+      try {
+        const local = (p: LngLat) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat });
+        const ours = planes.filter((p) => p.plane).map((p) => ({ outer: p.outer.map(local), plane: p.plane! }));
+        fillers = lowRoofs(g, poly.map(local), ours, ground).map((f) => ({ outer: ring(f.outer), plane: f.plane }));
+      } catch {
+        fillers = [];
+      }
+    }
     const usable = faces.filter(isUsable);
     const mainFace = (usable.length ? usable : faces).reduce((a, b) => (b.areaM2 > a.areaM2 ? b : a));
     const flat = placed.filter((p) => p.flux > 0);
@@ -539,6 +555,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         eaveM: model.eaveM,
         storeys: model.storeys,
         neighbours,
+        fillers,
         outline: poly,
         plot: plot ? ring(plot) : null,
         shift,

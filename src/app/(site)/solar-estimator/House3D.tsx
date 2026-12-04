@@ -137,6 +137,9 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       // Three's axes: x east, y up, z south.
       const V = (x: number, y: number, h: number) => new THREE.Vector3(x, h, -y);
       const P: RoofIn[] = planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane }));
+      // With the low roofs the faces missed (a small flat-roofed extension, a lean-to) after them: in the 3D only, so the planes keep
+      // their letters and tints.
+      const roofs: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane }))];
 
       // Our outline (or, without one, the hull of the roof planes), and the houses joined on.
       const hull = (pts: V2[]) => {
@@ -149,7 +152,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         return lo.slice(0, -1).concat(up.slice(0, -1));
       };
       const ourRing = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
-      const house = buildHouse(ourRing, P);
+      const house = buildHouse(ourRing, roofs);
       const others = (map.neighbours ?? [])
         // Next door's footprint is traced from the picture: straightened, with its side against ours put exactly on our wall.
         .map((nb) => ({ ring: tidyRing(nb.outline.map(loc), { snapTo: ourRing, tol: 0.7 }), planes: nb.planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane })) }))
@@ -281,7 +284,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           scene.add(mesh);
           return m;
         });
-      const ourRoofMats = roofMeshes(house, P, ourTiles, ourFelt);
+      const ourRoofMats = roofMeshes(house, roofs, ourTiles, ourFelt);
       theirHouses.forEach((h, n) => roofMeshes(h, others[n].planes, theirTiles, theirFelt));
 
       /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */
@@ -352,7 +355,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           };
           if (!faces.includes(w)) continue;
           // Set into the wall: the frame stands 2 cm proud, the glass and door sit just behind its face.
-          for (const op of openings(len, wallClear(w), w === front || w === back)) {
+          for (const op of openings(len, (t0, t1) => wallClear(w, t0, t1), w === front || w === back)) {
             put(frameMat, op.t, op.h, op.w + 0.12, op.tall + (op.kind === 'door' ? 0.06 : 0.12), 0.06, -0.01);
             if (op.kind === 'door') {
               put(doorMat, op.t, op.h - 0.03, op.w - 0.08, op.tall - 0.08, 0.06, -0.005);
@@ -568,7 +571,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const setPlanes = (on: boolean) => {
         planesOn = on;
         ourRoofMats.forEach((m, i) => {
-          m.color.setHex(on ? (planes[i].panels > 0 ? PLANE_TINTS[Math.min(i, PLANE_TINTS.length - 1)] : UNUSED_TINT) : 0xffffff);
+          m.color.setHex(on ? (i < planes.length && planes[i].panels > 0 ? PLANE_TINTS[Math.min(i, PLANE_TINTS.length - 1)] : UNUSED_TINT) : 0xffffff);
           m.needsUpdate = true;
         });
       };

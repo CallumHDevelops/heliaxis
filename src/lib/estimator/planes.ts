@@ -42,7 +42,7 @@ const GRADIENT_TOL = 0.12;
 const MIN_CELLS_M2 = 2.4;
 
 /** Least-squares plane through points (x, y, z). */
-function fitPlane(xs: number[], ys: number[], zs: number[]) {
+export function fitPlane(xs: number[], ys: number[], zs: number[]) {
   const n = xs.length;
   const mx = xs.reduce((a, b) => a + b, 0) / n;
   const my = ys.reduce((a, b) => a + b, 0) / n;
@@ -193,6 +193,58 @@ export function detectFaces(g: Grid): Face[] {
     }
     planes[i] = fitPlane(xs, ys, zs) ?? planes[i];
   }
+  // 2c. A narrow strip along the edge of a bigger face, leaning the same way only a little more or less steeply and lying close to
+  // its plane, is part of that face: ridge tiles, and the rounding of the heights over a ridge, make the last metre or so below a
+  // ridge read steeper. Its cells join the bigger face, which keeps its own plane.
+  {
+    const ids = planes.map((p, i) => (p && regions[i].length ? i : -1)).filter((i) => i >= 0);
+    const width = (cells: number[]) => {
+      let mx = 0, my = 0;
+      for (const k of cells) { const p = cellXY(g, k % n, (k - (k % n)) / n); mx += p.x; my += p.y; }
+      mx /= cells.length; my /= cells.length;
+      let sxx = 0, syy = 0, sxy = 0;
+      for (const k of cells) { const p = cellXY(g, k % n, (k - (k % n)) / n); sxx += (p.x - mx) ** 2; syy += (p.y - my) ** 2; sxy += (p.x - mx) * (p.y - my); }
+      sxx /= cells.length; syy /= cells.length; sxy /= cells.length;
+      const minor = (sxx + syy) / 2 - Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy);
+      return Math.sqrt(12 * Math.max(0, minor));
+    };
+    const pitchOf = (p: { a: number; b: number }) => (Math.atan(Math.hypot(p.a, p.b)) * 180) / Math.PI;
+    const bearingOf = (p: { a: number; b: number }) => (Math.atan2(-p.a, -p.b) * 180) / Math.PI;
+    for (const i of [...ids].sort((p, q) => regions[p].length - regions[q].length)) {
+      const pi = planes[i];
+      if (!pi || !regions[i].length || regions[i].length * cell * cell > 15 || width(regions[i]) > 1.5) continue;
+      let best = -1;
+      for (const j of ids) {
+        const pj = planes[j];
+        if (j === i || !pj || regions[j].length < 2 * regions[i].length || (best >= 0 && regions[j].length <= regions[best].length)) continue;
+        const turn = Math.abs(((bearingOf(pi) - bearingOf(pj) + 540) % 360) - 180);
+        if (turn > 15 || Math.abs(pitchOf(pi) - pitchOf(pj)) > 15 || pitchOf(pj) < 8) continue;
+        let touch = false;
+        for (const k of regions[i]) {
+          const ki = k % n;
+          const kj = (k - ki) / n;
+          for (let dj = -2; dj <= 2 && !touch; dj++) for (let di = -2; di <= 2; di++) {
+            const ni = ki + di;
+            const nj = kj + dj;
+            if (ni >= 0 && nj >= 0 && ni < n && nj < n && label[nj * n + ni] === j) { touch = true; break; }
+          }
+          if (touch) break;
+        }
+        if (!touch) continue;
+        const offs = regions[i].map((k) => { const p = cellXY(g, k % n, (k - (k % n)) / n); return Math.abs(g.z[k] - (pj.a * p.x + pj.b * p.y + pj.c)); }).sort((p, q) => p - q);
+        const mean = offs.reduce((s, v) => s + v, 0) / offs.length;
+        if (mean <= 0.2 && offs[Math.floor(offs.length * 0.9)] <= 0.35) best = j;
+      }
+      if (best < 0) continue;
+      for (const k of regions[i]) label[k] = best;
+      regions[best] = regions[best].concat(regions[i]);
+      regions[i] = [];
+      planes[i] = null;
+    }
+  }
+  // The cells each face was found from (before it grows into its edges): the second pass below may take back only the others.
+  const core = new Uint8Array(N);
+  for (let k = 0; k < N; k++) if (label[k] >= 0) core[k] = 1;
   // 3. Let each face grow into the edge cells next to it (ridges, hips, eaves), as long as they sit on its plane.
   let frontier: number[] = [];
   for (let k = 0; k < N; k++) if (label[k] >= 0) frontier.push(k);
@@ -241,6 +293,134 @@ export function detectFaces(g: Grid): Face[] {
     if (!joins.size) break;
     for (const [m, id] of joins) label[m] = id;
   }
+  // 4. Narrow slopes: the two sides of a front gable, a cross-gable, a wing or a gabled dormer are often under 2 m across, and Google's
+  // heights are noisy enough at that size that the patch-by-patch search above breaks them into scraps too small to keep. So each
+  // patch of roof still unaccounted for (2 m² or more) is fitted as a whole: one plane, or two that meet at a ridge (a "tent"), found
+  // by trying many planes through three of its points and keeping the one most of it lies on. Each must be pitched (15° to 60°) and
+  // not just more of a face already found; a flat box dormer or a chimney stack is neither, and stays something on the roof.
+  const second = new Set<number>();
+  {
+    let seed = 12345;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const P = (k: number) => { const { x, y } = cellXY(g, k % n, (k - (k % n)) / n); return { x, y, z: g.z[k] }; };
+    const through = (p: { x: number; y: number; z: number }, q: typeof p, r: typeof p) => {
+      const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z, vx = r.x - p.x, vy = r.y - p.y, vz = r.z - p.z;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      if (Math.abs(nz) < 1e-6) return null;
+      const a = -nx / nz, b = -ny / nz;
+      return { a, b, c: p.z - a * p.x - b * p.y };
+    };
+    const pitchOf = (pl: { a: number; b: number }) => (Math.atan(Math.hypot(pl.a, pl.b)) * 180) / Math.PI;
+    const res = (pl: { a: number; b: number; c: number }, k: number) => { const p = P(k); return Math.abs(p.z - (pl.a * p.x + pl.b * p.y + pl.c)); };
+    // Like a face already found: nearly the same tilt and on its plane.
+    const known = planes.filter((x): x is { a: number; b: number; c: number } => !!x);
+    const isKnown = (pl: { a: number; b: number; c: number }, cells: number[]) => known.some((o) => {
+      const cosA = (pl.a * o.a + pl.b * o.b + 1) / (Math.hypot(pl.a, pl.b, 1) * Math.hypot(o.a, o.b, 1));
+      if (cosA < Math.cos((8 * Math.PI) / 180)) return false;
+      let off = 0;
+      for (const k of cells) off += res(o, k);
+      return off / Math.max(1, cells.length) < 0.15;
+    });
+    const fitBest = (pool: number[], tol: number) => {
+      let best: { pl: { a: number; b: number; c: number }; inl: number[] } | null = null;
+      for (let t = 0; t < 300 && pool.length >= 3; t++) {
+        const pl = through(P(pool[Math.floor(rnd() * pool.length)]), P(pool[Math.floor(rnd() * pool.length)]), P(pool[Math.floor(rnd() * pool.length)]));
+        if (!pl) continue;
+        const pt = pitchOf(pl);
+        if (pt < 15 || pt > 60) continue;
+        const inl = pool.filter((k) => res(pl, k) <= tol);
+        if (!best || inl.length > best.inl.length) best = { pl, inl };
+      }
+      if (!best || best.inl.length < 3) return null;
+      // Refined by least squares on its own points.
+      const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+      for (const k of best.inl) { const p = P(k); xs.push(p.x); ys.push(p.y); zs.push(p.z); }
+      const pl = fitPlane(xs, ys, zs) ?? best.pl;
+      return { pl, inl: pool.filter((k) => res(pl, k) <= tol) };
+    };
+    const free = new Uint8Array(N);
+    // Unaccounted for: not a face's own cell, and not an edge cell a face grew into that sits on its plane.
+    // The outermost cell of the building is left out: its heights are part roof, part ground.
+    const rim = (k: number) => { const i = k % n; const j = (k - i) / n; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!ok(i + di, j + dj)) return true; return false; };
+    for (let k = 0; k < N; k++) if (!core[k] && g.ok[k] && Number.isFinite(g.z[k]) && !rim(k) && !(label[k] >= 0 && planes[label[k]] && res(planes[label[k]]!, k) <= 0.1)) free[k] = 1;
+    const seen = new Uint8Array(N);
+    for (let s0 = 0; s0 < N; s0++) {
+      if (!free[s0] || seen[s0]) continue;
+      const comp = [s0];
+      seen[s0] = 1;
+      for (let q = 0; q < comp.length; q++) {
+        const k = comp[q];
+        const ki = k % n;
+        const kj = (k - ki) / n;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ni = ki + di, nj = kj + dj;
+          if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
+          const m = nj * n + ni;
+          if (free[m] && !seen[m]) { seen[m] = 1; comp.push(m); }
+        }
+      }
+      if (comp.length * cell * cell < 2) continue;
+      // Cells of this patch already on a face's plane are that face's (its edges grew into the patch): leave them out of the fit.
+      const pool = comp.filter((k) => !(label[k] >= 0 && planes[label[k]] && res(planes[label[k]]!, k) <= 0.1));
+      if (pool.length * cell * cell < 1.6) continue;
+      const tol = 0.1;
+      // Planes one after another, each from what the ones before did not explain; one that is only more of a known face is set
+      // aside. A plane is kept when its points make one solid patch of 0.8 m² or more (scattered points are noise, not a roof).
+      const fits: { pl: { a: number; b: number; c: number }; cells: number[] }[] = [];
+      let rest = pool;
+      for (let round = 0; round < 4 && rest.length * cell * cell >= 0.8; round++) {
+        const fit = fitBest(rest, tol);
+        if (!fit) break;
+        rest = rest.filter((k) => res(fit.pl, k) > tol);
+        if (isKnown(fit.pl, fit.inl)) continue;
+        // Its biggest connected piece.
+        const inSet = new Set(fit.inl);
+        const done = new Set<number>();
+        let big: number[] = [];
+        for (const s1 of fit.inl) {
+          if (done.has(s1)) continue;
+          const piece = [s1];
+          done.add(s1);
+          for (let q = 0; q < piece.length; q++) {
+            const k = piece[q];
+            const ki = k % n;
+            const kj = (k - ki) / n;
+            for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+              const m = (kj + dj) * n + ki + di;
+              if (inSet.has(m) && !done.has(m)) { done.add(m); piece.push(m); }
+            }
+          }
+          if (piece.length > big.length) big = piece;
+        }
+        // A roof face: still pitched after the fit, its points close to the plane, and not a sliver (70 cm across at its narrowest).
+        const pt = pitchOf(fit.pl);
+        let ss = 0;
+        for (const k of big) ss += res(fit.pl, k) ** 2;
+        const rms = Math.sqrt(ss / Math.max(1, big.length));
+        let mx = 0, my = 0;
+        const pts = big.map((k) => P(k));
+        for (const q of pts) { mx += q.x / pts.length; my += q.y / pts.length; }
+        let sxx = 0, syy = 0, sxy = 0;
+        for (const q of pts) { sxx += (q.x - mx) ** 2 / pts.length; syy += (q.y - my) ** 2 / pts.length; sxy += ((q.x - mx) * (q.y - my)) / pts.length; }
+        const minor = Math.sqrt(Math.max(0, (sxx + syy) / 2 - Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy)));
+        // A uniform patch w across has a standard deviation of w / √12 across it.
+        const across = minor * Math.sqrt(12);
+        if (big.length * cell * cell >= 0.8 && pt >= 15 && pt <= 55 && rms <= 0.06 && across >= 0.7) fits.push({ pl: fit.pl, cells: big });
+      }
+      for (const fit of fits) {
+        const id = regions.length;
+        // Its points, and the patch's other points nearer its plane than any other found here, that lie on it.
+        const others = fits.filter((f) => f !== fit);
+        const mine = comp.filter((k) => res(fit.pl, k) <= 0.15 && others.every((f) => res(fit.pl, k) <= res(f.pl, k)) && !(label[k] >= 0 && planes[label[k]] && res(planes[label[k]]!, k) < res(fit.pl, k)));
+        if (mine.length * cell * cell < 0.6) continue;
+        regions.push(mine);
+        planes.push(fit.pl);
+        root.push(id);
+        second.add(id);
+        for (const k of mine) label[k] = id;
+      }
+    }
+  }
   for (let id = 0; id < regions.length; id++) {
     const pl = planes[id];
     if (!pl) continue;
@@ -248,7 +428,7 @@ export function detectFaces(g: Grid): Face[] {
     for (let k = 0; k < N; k++) if (label[k] === id) cells.push(k);
     const slope = Math.hypot(pl.a, pl.b);
     const pitch = (Math.atan(slope) * 180) / Math.PI;
-    if (pitch > 70 || cells.length < minCells) continue;
+    if (pitch > 70 || cells.length < (second.has(id) ? Math.round(0.6 / (cell * cell)) : minCells)) continue;
     const bearing = (((Math.atan2(-pl.a, -pl.b) * 180) / Math.PI) + 360) % 360;
     faces.push({ id: faces.length, cells, plane: pl, pitch, bearing, areaM2: (cells.length * cell * cell) / Math.cos((pitch * Math.PI) / 180) });
   }

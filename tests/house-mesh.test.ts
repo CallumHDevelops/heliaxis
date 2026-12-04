@@ -61,6 +61,22 @@ describe('windows and doors', () => {
     expect(new Set(openings(8, 2.7, false).map((x) => x.h))).toEqual(new Set([1.45]));
     expect(openings(1.2, 5, true)).toHaveLength(0);
   });
+  it('a front wall under a porch roof for part of its length: two rows under the main roof, one under the porch', () => {
+    // 9 m: the main roof's eaves at 5.2 m over the first 5 m, a porch roof's edge at 2.6 m over the rest.
+    const wall = { a: { x: 0, y: 0 }, b: { x: 9, y: 0 }, out: { x: 0, y: -1 }, tops: [{ t: 0, h: 5.2 }, { t: 5, h: 5.2 }, { t: 5, h: 2.6 }, { t: 9, h: 2.6 }] };
+    expect(wallClear(wall)).toBeCloseTo(2.6, 5);
+    expect(wallClear(wall, 0.5, 4.5)).toBeCloseTo(5.2, 5);
+    expect(wallClear(wall, 4.5, 6)).toBeCloseTo(2.6, 5);
+    const o = openings(9, (t0, t1) => wallClear(wall, t0, t1), true);
+    const upstairs = o.filter((x) => x.h > 3);
+    expect(upstairs.length).toBe(1);
+    expect(upstairs[0].t).toBeLessThan(5);
+    expect(o.filter((x) => x.kind === 'door')).toHaveLength(1);
+    // Everything fits under the roof over it.
+    for (const x of o) expect(x.h + x.tall / 2).toBeLessThan(wallClear(wall, x.t - x.w / 2, x.t + x.w / 2));
+    // Before, one height for the whole wall (its lowest) left the main part with a single row.
+    expect(openings(9, wallClear(wall), true).filter((x) => x.h > 3)).toHaveLength(0);
+  });
 });
 
 describe('tidying a traced footprint', () => {

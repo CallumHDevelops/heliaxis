@@ -270,3 +270,32 @@ describe('dormers, chimneys and higher parts of the roof (a house like Hollyberr
     expect(out.roof.planes.length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('a cross-gable (a house like 4 Pollard Close)', () => {
+  // 11 m × 8.5 m, main ridge east-west at 31 degrees, eaves 5 m. On the right of the front, a gable 4.4 m wide (x 1.1 to 5.5) with
+  // its own ridge north-south, the same pitch, running back into the main south slope: valleys either side, its gable end over
+  // the front wall. Seen from above: four roof faces, south, north, east and west.
+  const t31 = Math.tan((31 * Math.PI) / 180);
+  const on = (x: number, y: number) => Math.abs(x) <= 5.5 && Math.abs(y) <= 4.25;
+  const main = (y: number) => 5 + (4.25 - Math.abs(y)) * t31;
+  const gable = (x: number) => 5 + (2.2 - Math.abs(x - 3.3)) * t31;
+  const roof = (x: number, y: number) => (x >= 1.1 && x <= 5.5 && y < 0 ? Math.max(main(y), gable(x)) : main(y));
+
+  it('finds all four faces, the gable’s two included, and does not take the gable for something on the roof', async () => {
+    house('pollard', on, roof);
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const out = await analyseRoof(centre, null, 'k', 'https://heliaxis.co.uk');
+    if (!out.ok) throw new Error(out.why);
+    dump('pollard', out);
+    const r = out.roof;
+    const near = (b: number, want: number) => Math.min(Math.abs(b - want), 360 - Math.abs(b - want)) <= 8;
+    for (const want of [180, 0, 90, 270]) expect(r.planes.some((p) => near(p.bearing, want) && Math.abs(p.pitch - 31) <= 4)).toBe(true);
+    expect(r.objects.map((o) => o.kind)).not.toContain('raised');
+    expect(r.objects.map((o) => o.kind)).not.toContain('dormer');
+    // In 3D the gable stands up: its ridge over the front wall (5 + 2.2 × tan 31° = 6.3 m) is well above the main slope's eaves there.
+    const planes = r.planes.map((p) => ({ outer: p.outer.map(local), plane: p.plane! }));
+    const h = buildHouse([{ x: -5.5, y: -4.25 }, { x: 5.5, y: -4.25 }, { x: 5.5, y: 4.25 }, { x: -5.5, y: 4.25 }], planes);
+    expect(h.heightAt({ x: 3.3, y: -4 })).toBeGreaterThan(5 + 1.0);
+    expect(h.heightAt({ x: -3, y: -4 })).toBeLessThan(5 + 0.5);
+  });
+});

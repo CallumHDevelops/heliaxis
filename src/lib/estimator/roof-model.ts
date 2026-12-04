@@ -239,7 +239,7 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     else if (Math.min(wide, deep) < 0.5) kind = 'raised';
     else if (wide <= 1.6 && deep <= 1.6 && a <= 2.6 && ownFaces.size === 0) kind = 'chimney';
     // A dormer comes out of the roof by a storey at most; much more is a taller part of the house.
-    else if (wide >= 1.1 && deep >= 0.9) kind = h > 3.5 ? 'raised' : 'dormer';
+    else if (wide >= 1.1 && deep >= 0.9 && a >= 1.5) kind = h > 3.5 ? 'raised' : 'dormer';
     else kind = a <= 2.6 ? 'chimney' : 'raised';
     // Chimneys and dormers are drawn as tidy rectangles lined up with the roof; anything else keeps its traced outline.
     const rect = (kind === 'chimney' || kind === 'dormer') && fill(comp, n) >= 0.3
