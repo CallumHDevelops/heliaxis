@@ -21,6 +21,8 @@ let tray = null;
 let quitting = false;
 let hotkeyProblem = null;
 
+// Software drawing: on some Windows-on-ARM laptops the GPU painted pages wrongly (cards repeated down the screen, panes left blank).
+app.disableHardwareAcceleration();
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

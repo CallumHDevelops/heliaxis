@@ -640,8 +640,8 @@ export function ProjectView({
     surveys: <>Surveys{counts.surveys > 0 && <i>{counts.surveys}</i>}</>,
   };
   const shownTabs = [
-    'overview',
     'activity',
+    'overview',
     'photos',
     'docs',
     ...(ordersTab ? ['orders'] : []),
