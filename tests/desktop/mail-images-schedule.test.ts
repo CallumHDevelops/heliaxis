@@ -64,3 +64,12 @@ describe('mail search and scheduling tools', () => {
     expect(SCHEDULE_TOOLS.find((t) => t.name === 'schedule_diary_entries')!.description).toMatch(/confirmed false/);
   });
 });
+
+describe('picture note on screen', () => {
+  it('shows a short marker instead of the saved note', async () => {
+    const { showPictureNote } = await import('@/lib/assistant/thread');
+    const saved = noteFor('add the meeting', [{ mediaType: 'image/png', data: 'AAAA', name: 'image.png' }]);
+    expect(showPictureNote(saved)).toBe('add the meeting\n\n📷 Picture attached');
+    expect(showPictureNote('plain message')).toBe('plain message');
+  });
+});

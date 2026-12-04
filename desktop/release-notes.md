@@ -1,6 +1,4 @@
-New in this version:
-• Metis can read your Outlook emails: ask her to check emails from someone and list the appointment times in order.
-• Attach a picture (the + button, paste, or drag one in): give her a survey schedule and she books it in your diary after you confirm.
-• Desktop notifications for new WhatsApp messages, enquiries and tasks, even with the window closed.
-• A red unread count on the taskbar (Windows) and Dock (Mac) icon.
-• Faster, cheaper answers.
+In this update:
+• Fixes Metis sticking on "loading" after the computer wakes or the network changes: it now gives up waiting and tries again.
+• The Metis panel header in HAP is tidier on a narrow panel.
+• A picture you attach now shows as "Picture attached" rather than a note.
