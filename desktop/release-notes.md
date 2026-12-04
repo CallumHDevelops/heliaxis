@@ -1,2 +1,2 @@
 In this update:
-• Bigger documents: datasheets and specifications up to 20 MB (PDF, Word, text, CSV) can be attached to a chat.
+• PDFs and handover packs now open in their own window on top: press Esc or close it to get back to where you were.

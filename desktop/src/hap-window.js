@@ -51,9 +51,22 @@ function createHapWindow({ base, icon, openExternal, isQuitting, version }) {
       return false;
     }
   };
+  // A document (a PDF, a handover pack) opens in its own window on top, so closing it leaves you where you were: the PDF viewer has no back button.
+  const isDoc = (url) => {
+    try { return /\/api\/crm\/documents\/|\.pdf$/i.test(new URL(url).pathname); } catch { return false; }
+  };
+  const openDoc = (url) => {
+    const w = new BrowserWindow({ width: 1100, height: 900, parent: win, title: 'Document', icon, autoHideMenuBar: true, webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    w.setMenuBarVisibility(false);
+    w.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') { e.preventDefault(); w.close(); } });
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.loadURL(url);
+  };
   // Pages opened from the page: ours stay in this window, the rest go to the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (inApp(url)) {
+    if (inApp(url) && isDoc(url)) {
+      openDoc(url);
+    } else if (inApp(url)) {
       win.loadURL(url);
     } else {
       openExternal(url);
@@ -61,6 +74,11 @@ function createHapWindow({ base, icon, openExternal, isQuitting, version }) {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
+    if (inApp(url) && isDoc(url)) {
+      e.preventDefault();
+      openDoc(url);
+      return;
+    }
     if (inApp(url) || url.startsWith('about:') || url.startsWith('blob:')) return;
     e.preventDefault();
     openExternal(url);
