@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logActivity } from '@/lib/crm/server';
 import { DOCS_BUCKET, DOC_MIME, MAX_DOC_BYTES, ensureDocsBucket, safeName } from '@/lib/crm/server';
+import { askableFields, checkProposed } from '@/lib/documents/extract-answers';
+import { readFromJobDocs } from '@/lib/documents/extract-server';
 import { fillFinish, fillSave, fillView, markSubmitted, requestByToken } from '@/lib/requests/server';
 
 export const dynamic = 'force-dynamic';
@@ -55,6 +57,23 @@ export async function POST(req: Request, { params }: Ctx) {
       source: 'upload',
     });
     if (error) return json({ error: 'Could not save the design. Try again.' }, 500);
+    // Read the design for this form's design figures (flow temperature, capacity, SCoP, demand…): blank ones only, and the installer
+    // still sees and can change them. A failed read never fails the upload.
+    try {
+      const before = await fillView(db, r.project_id, r.target);
+      if (before) {
+        const fields = askableFields(before.template.sections as never).filter((f) => f.fromDesign && !String(before.answers[f.key] ?? '').trim());
+        if (fields.length) {
+          const read = await readFromJobDocs(db, r.project_id, fields, ['design']);
+          if (read.ok) {
+            const { fill } = checkProposed(fields, before.answers, read.proposed);
+            if (fill.length) await fillSave(db, r.project_id, r.target, Object.fromEntries(fill.map((f) => [f.key, f.value])), { id: null, name: 'Read from the design' });
+          }
+        }
+      }
+    } catch {
+      /* the upload is saved either way */
+    }
     const { data: p } = await db.from('crm_projects').select('enquiry_id').eq('id', r.project_id).maybeSingle();
     if (p) await logActivity({ enquiryId: String(p.enquiry_id), projectId: r.project_id, kind: 'system', body: `${r.contact_name} uploaded the design from their link`, byId: null }).catch(() => null);
   }

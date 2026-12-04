@@ -82,6 +82,15 @@ export function FormFlow({
   }, [t, view]);
   const [answers, setAnswers] = useState<Answers>(() => ({ ...view.answers, ...prefilled }));
   const [help, setHelp] = useState(false);
+  // Answers that arrive after the form opened (read from an uploaded design) fill blanks only: never over what's being typed.
+  useEffect(() => {
+    setAnswers((cur) => {
+      const next = { ...cur };
+      let changed = false;
+      for (const [k, v] of Object.entries(view.answers)) if (blank(cur[k]) && !blank(v)) { next[k] = v; changed = true; }
+      return changed ? next : cur;
+    });
+  }, [view.answers]);
   const [screen, setScreen] = useState<Screen>(view.status === 'done' || view.submitted ? { at: 'done' } : { at: 'intro' });
   const [dir, setDir] = useState<1 | -1>(1);
   const [err, setErr] = useState('');

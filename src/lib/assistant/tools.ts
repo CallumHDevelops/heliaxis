@@ -19,6 +19,7 @@ import { QUOTE_NAMES, QUOTE_TOOLS, runQuoteTool } from './quote-tools';
 import { CONTRACT_NAMES, CONTRACT_TOOLS, runContractTool } from './contract-tools';
 import { QUOTE_EDIT_NAMES, QUOTE_EDIT_TOOLS, runQuoteEditTool } from './quote-edit-tools';
 import { DIARY_NAMES, DIARY_TOOLS, runDiaryTool } from './diary-tools';
+import { FORM_NAMES, FORM_TOOLS, runFormTool } from './form-tools';
 import { GAP_NAMES, GAP_TOOLS, runGapTool } from './gap-tools';
 import { ORG_NAMES, ORG_TOOLS, runOrgTool } from './org-tools';
 import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
@@ -58,6 +59,7 @@ export const TOOLS: Anthropic.Tool[] = [
   ...MAIL_TOOLS,
   ...ORG_TOOLS,
   ...GAP_TOOLS,
+  ...FORM_TOOLS,
   ...SCHEDULE_TOOLS,
   ...CRM_EDIT_TOOLS,
   ...PREDICT_TOOLS,
@@ -223,6 +225,7 @@ export async function runTool(name: string, rawInput: Input, me: Actor, actions:
   if (CONTRACT_NAMES.has(name)) return runContractTool(name, input, me, actions);
   if (QUOTE_EDIT_NAMES.has(name)) return runQuoteEditTool(name, input, me, actions);
   if (DIARY_NAMES.has(name)) return runDiaryTool(name, input, me, actions);
+  if (FORM_NAMES.has(name)) return runFormTool(name, input, me, actions);
   if (ORG_NAMES.has(name)) return runOrgTool(name, input, me, actions);
   if (MAIL_NAMES.has(name)) return runMailTool(name, input, me);
   if (SCHEDULE_NAMES.has(name)) return runScheduleTool(name, input, me, actions);

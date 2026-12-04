@@ -554,3 +554,9 @@
 
 /* The office's note to the customer on an item. */
 .hv-note { margin: 2px 0 6px; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; font-size: 0.9rem; }
+
+.hv-needs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.6rem 0 0.2rem; }
+.hv-needs__only { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; cursor: pointer; }
+.hv-row.is-flash { animation: hv-flash 2.5s ease-out; }
+@keyframes hv-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--accent-text); background: #fff6d6; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.hv-row--missing:not(.is-flash), .hv-row--stale:not(.is-flash) { background: #fffbef; }
