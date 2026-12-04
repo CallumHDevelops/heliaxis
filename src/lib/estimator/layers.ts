@@ -528,7 +528,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         return { outer: ring(p.outer), holes: p.holes.map(ring), pitch: p.pitch, bearing: p.bearing, areaM2: p.areaM2, panels: placed.filter((x) => x.face === p.id).length, usable: isUsable(f), plane: { a: r3(p.plane.a), b: r3(p.plane.b), c: r3(p.plane.c - ground) } };
       })
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
-    const objects: MapObject[] = found.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM, ...((o as AiMarked).ai ? { ai: (o as AiMarked).ai } : {}) }));
+    const objects: MapObject[] = found.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM, ...(o.kind === 'dormer' && o.top ? { top: o.top } : {}), ...((o as AiMarked).ai ? { ai: (o as AiMarked).ai } : {}) }));
     const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, built, ground).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
     // The 3D view's low roofs: parts of the building the faces missed (a small flat-roofed extension, a lean-to), where the roof built
     // from the faces would stand metres above the heights. Never allowed to stop the analysis.

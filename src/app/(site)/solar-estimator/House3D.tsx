@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 import type { MapPlane } from '@/lib/estimator/roof';
 import { buildHouse, openings, pointIn, tidyRing, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
 import { drawnSeams, mapHouse } from '@/lib/estimator/map-house';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
@@ -281,6 +282,16 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const knob = new THREE.SphereGeometry(1, 12, 8);
       const Y = new THREE.Vector3(0, 1, 0);
       const toHex = (c: RGB, f: number) => (Math.round(c[0] * f) << 16) | (Math.round(c[1] * f) << 8) | Math.round(c[2] * f);
+      /** One run of ridge tiles (on the roof) or a valley's lead (in it), from a to b, as thick as r. */
+      const rodFrom = (a: import('three').Vector3, b: import('three').Vector3, mat: import('three').Material, valley: boolean, r = valley ? 0.055 : 0.1) => {
+        const mesh = new THREE.Mesh(rod, mat);
+        mesh.scale.set(r, a.distanceTo(b), r);
+        mesh.quaternion.setFromUnitVectors(Y, b.clone().sub(a).normalize());
+        mesh.position.copy(a).add(b).multiplyScalar(0.5).add(new THREE.Vector3(0, valley ? 0 : 0.03, 0));
+        mesh.castShadow = !valley;
+        mesh.receiveShadow = true;
+        scene.add(mesh);
+      };
       const roofLines = (h: HouseMesh, capColour: number) => {
         const cap = new THREE.MeshStandardMaterial({ color: capColour, roughness: 0.85 });
         const lead = new THREE.MeshStandardMaterial({ color: 0x4f565c, roughness: 0.6, metalness: 0.2 });
@@ -290,17 +301,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         for (const s of seams) {
           const a = V(s.a.x, s.a.y, s.a.z);
           const b = V(s.b.x, s.b.y, s.b.z);
-          const len = a.distanceTo(b);
           const valley = s.kind === 'valley';
-          const r = valley ? 0.055 : 0.1;
-          const mesh = new THREE.Mesh(rod, valley ? lead : cap);
-          mesh.scale.set(r, len, r);
-          mesh.quaternion.setFromUnitVectors(Y, b.clone().sub(a).normalize());
-          // Ridge tiles sit on the roof; a valley lies in it.
-          mesh.position.copy(a).add(b).multiplyScalar(0.5).add(new THREE.Vector3(0, valley ? 0 : 0.03, 0));
-          mesh.castShadow = !valley;
-          mesh.receiveShadow = true;
-          scene.add(mesh);
+          rodFrom(a, b, valley ? lead : cap, valley);
           if (valley) continue;
           for (const p of [a, b]) {
             const e = ends.find((q) => q.p.distanceTo(p) < 0.05);
@@ -459,6 +461,50 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         }
       }
 
+      // A window: a white frame and the glass in it, in a wall facing `out`, its middle at (p, z).
+      const frameWin = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+      const glassWin = new THREE.MeshStandardMaterial({ color: 0x33414c, roughness: 0.15, metalness: 0.3 });
+      disposables.push(frameWin, glassWin);
+      const addWindow = (p: V2, z: number, out: V2, w: number, hgt: number) => {
+        const turn = Math.atan2(out.x, -out.y);
+        for (const [m, sx, sy, sz] of [[frameWin, w + 0.1, hgt + 0.1, 0.05], [glassWin, w - 0.06, hgt - 0.06, 0.06]] as const) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
+          win.position.copy(V(p.x + out.x * 0.01, p.y + out.y * 0.01, z));
+          win.rotation.y = turn;
+          scene.add(win);
+        }
+      };
+      // Dormers come out of the slope: walls the light colour of a dormer's cheeks and front, its roof in our tiles (felt on a flat
+      // one), its ridge and valleys drawn as the main roof's are, and a window in its front.
+      const dormerWall = new THREE.MeshStandardMaterial({ color: 0xf6f3ec, roughness: 0.9, side: THREE.DoubleSide });
+      const dormerRoofs: import('three').MeshStandardMaterial[] = [];
+      disposables.push(dormerWall);
+      const addDormer = (dm: DormerMesh, flat: boolean) => {
+        const inScene = (xs: number[]) => {
+          const out: number[] = [];
+          for (let k = 0; k < xs.length; k += 3) { const v = V(xs[k], xs[k + 1], xs[k + 2]); out.push(v.x, v.y, v.z); }
+          return out;
+        };
+        const wallGeo = new THREE.BufferGeometry();
+        wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(inScene(dm.walls), 3));
+        wallGeo.computeVertexNormals();
+        const roofGeo = new THREE.BufferGeometry();
+        roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(inScene(dm.roof), 3));
+        roofGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dm.roofUv.map((x) => x / TILE_M), 2));
+        roofGeo.computeVertexNormals();
+        const roofMat = new THREE.MeshStandardMaterial({ map: flat ? ourFelt : ourTiles, roughness: 0.9, side: THREE.DoubleSide });
+        dormerRoofs.push(roofMat);
+        disposables.push(roofMat);
+        for (const mesh of [new THREE.Mesh(wallGeo, dormerWall), new THREE.Mesh(roofGeo, roofMat)]) {
+          mesh.castShadow = mesh.receiveShadow = true;
+          scene.add(mesh);
+        }
+        if (dm.ridge) rodFrom(V(dm.ridge.a.x, dm.ridge.a.y, dm.ridge.a.z), V(dm.ridge.b.x, dm.ridge.b.y, dm.ridge.b.z), ourLines.cap, false, 0.07);
+        for (const s of dm.valleys) rodFrom(V(s.a.x, s.a.y, s.a.z), V(s.b.x, s.b.y, s.b.z), ourLines.lead, true, 0.045);
+        if (dm.window) addWindow(dm.window.at, dm.window.at.z, dm.window.out, dm.window.w, dm.window.h);
+        return dm.top;
+      };
+
       // Objects on the roof: chimneys and vents at their real height; skylights and old panels flat on the roof.
       // Each label: where it is drawn, and the point that must be in sight for it to show (the thing it names, just above its top).
       const tags: { el: HTMLSpanElement; at: import('three').Vector3; seen: import('three').Vector3; hidden?: boolean }[] = [];
@@ -487,65 +533,63 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             tags.push({ el: tag, at: V(c.x, c.y, base + 0.5), seen: V(c.x, c.y, base + 0.06) });
             continue;
           }
-          const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
-          // A dormer's flat top clears the slope behind it (it meets the roof at the back); a chimney stands its measured height.
-          // A chimney stands at most 1.8 m above the roof round it in the drawing (taller readings are usually the roof behind it).
-          const top = dormer ? Math.max(base + Math.min(o.heightM, 2.4), Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.min(1.8, Math.max(0.3, o.heightM));
-          const tall = top - base;
-          const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, q.y)));
-          const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false });
-          geo.rotateX(-Math.PI / 2);
-          const colour = o.kind === 'chimney' ? 0x8a5a44 : o.kind === 'dormer' ? 0xf6f3ec : 0x3b3b3b;
-          const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
-          mesh.position.y = low;
-          mesh.castShadow = mesh.receiveShadow = true;
-          scene.add(mesh);
-          if (dormer) {
-            // A dark flat roof, a little over the walls, and a window in its front (the side facing down the slope).
-            const lip = ring.map((q) => new THREE.Vector2(q.x + Math.sign(q.x - c.x) * 0.08, q.y + Math.sign(q.y - c.y) * 0.08));
-            const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(lip), { depth: 0.12, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x3a3c3e, roughness: 0.8 }));
-            cap.geometry.rotateX(-Math.PI / 2);
-            cap.position.y = top;
-            cap.castShadow = true;
-            scene.add(cap);
-            let front: { a: V2; b: V2; h: number } | null = null;
-            for (let k = 0; k < ring.length; k++) {
-              const a = ring[k];
-              const b = ring[(k + 1) % ring.length];
-              const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-              const h = house.heightAt(mid);
-              if (Math.hypot(b.x - a.x, b.y - a.y) > 1 && (!front || h < front.h)) front = { a, b, h };
-            }
-            if (front) {
-              const len = Math.hypot(front.b.x - front.a.x, front.b.y - front.a.y);
-              const face = top - front.h;
-              const w = Math.min(1.4, len - 0.6);
-              const hgt = Math.min(1.1, face - 0.35);
-              if (w > 0.4 && hgt > 0.3) {
-                const mid = { x: (front.a.x + front.b.x) / 2, y: (front.a.y + front.b.y) / 2 };
-                // Outward: away from the dormer's middle.
-                let out = { x: (front.b.y - front.a.y) / len, y: -(front.b.x - front.a.x) / len };
-                if (out.x * (mid.x - c.x) + out.y * (mid.y - c.y) < 0) out = { x: -out.x, y: -out.y };
-                const turn = Math.atan2(out.x, -out.y);
-                const cy = front.h + 0.2 + hgt / 2;
-                for (const [m, sx, sy, sz, by] of [[0xffffff, w + 0.1, hgt + 0.1, 0.05, 0.0], [0x33414c, w - 0.06, hgt - 0.06, 0.06, 0.0]] as const) {
-                  const win = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshStandardMaterial({ color: m, roughness: m === 0xffffff ? 0.5 : 0.15, metalness: m === 0xffffff ? 0 : 0.3 }));
-                  win.position.copy(V(mid.x + out.x * (0.01 + by), mid.y + out.y * (0.01 + by), cy));
-                  win.rotation.y = turn;
-                  scene.add(win);
+          // A dormer comes out of the slope; where it cannot be built on the roof as drawn, it is a box as before.
+          const dm = dormer ? dormerMesh(ring, house.heightAt, { heightM: o.heightM, top: o.top }) : null;
+          if (dm) topH = addDormer(dm, o.top === 'flat');
+          else {
+            const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
+            // A dormer's flat top clears the slope behind it (it meets the roof at the back); a chimney stands its measured height.
+            // A chimney stands at most 1.8 m above the roof round it in the drawing (taller readings are usually the roof behind it).
+            const top = dormer ? Math.max(base + Math.min(o.heightM, 2.4), Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.min(1.8, Math.max(0.3, o.heightM));
+            const tall = top - base;
+            const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, q.y)));
+            const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false });
+            geo.rotateX(-Math.PI / 2);
+            const colour = o.kind === 'chimney' ? 0x8a5a44 : o.kind === 'dormer' ? 0xf6f3ec : 0x3b3b3b;
+            const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
+            mesh.position.y = low;
+            mesh.castShadow = mesh.receiveShadow = true;
+            scene.add(mesh);
+            if (dormer) {
+              // A dark flat roof, a little over the walls, and a window in its front (the side facing down the slope).
+              const lip = ring.map((q) => new THREE.Vector2(q.x + Math.sign(q.x - c.x) * 0.08, q.y + Math.sign(q.y - c.y) * 0.08));
+              const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(lip), { depth: 0.12, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x3a3c3e, roughness: 0.8 }));
+              cap.geometry.rotateX(-Math.PI / 2);
+              cap.position.y = top;
+              cap.castShadow = true;
+              scene.add(cap);
+              let front: { a: V2; b: V2; h: number } | null = null;
+              for (let k = 0; k < ring.length; k++) {
+                const a = ring[k];
+                const b = ring[(k + 1) % ring.length];
+                const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+                const h = house.heightAt(mid);
+                if (Math.hypot(b.x - a.x, b.y - a.y) > 1 && (!front || h < front.h)) front = { a, b, h };
+              }
+              if (front) {
+                const len = Math.hypot(front.b.x - front.a.x, front.b.y - front.a.y);
+                const face = top - front.h;
+                const w = Math.min(1.4, len - 0.6);
+                const hgt = Math.min(1.1, face - 0.35);
+                if (w > 0.4 && hgt > 0.3) {
+                  const mid = { x: (front.a.x + front.b.x) / 2, y: (front.a.y + front.b.y) / 2 };
+                  // Outward: away from the dormer's middle.
+                  let out = { x: (front.b.y - front.a.y) / len, y: -(front.b.x - front.a.x) / len };
+                  if (out.x * (mid.x - c.x) + out.y * (mid.y - c.y) < 0) out = { x: -out.x, y: -out.y };
+                  addWindow(mid, front.h + 0.2 + hgt / 2, out, w, hgt);
                 }
               }
             }
+            if (o.kind === 'chimney') {
+              // A cap on the stack.
+              const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x + (q.x - c.x) * 0.15, q.y + (q.y - c.y) * 0.15))), { depth: 0.08, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x6b6762, roughness: 0.9 }));
+              cap.geometry.rotateX(-Math.PI / 2);
+              cap.position.y = base + tall;
+              cap.castShadow = true;
+              scene.add(cap);
+            }
+            topH = base + tall;
           }
-          if (o.kind === 'chimney') {
-            // A cap on the stack.
-            const cap = new THREE.Mesh(new THREE.ExtrudeGeometry(new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x + (q.x - c.x) * 0.15, q.y + (q.y - c.y) * 0.15))), { depth: 0.08, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0x6b6762, roughness: 0.9 }));
-            cap.geometry.rotateX(-Math.PI / 2);
-            cap.position.y = base + tall;
-            cap.castShadow = true;
-            scene.add(cap);
-          }
-          topH = base + tall;
         }
         const tag = document.createElement('span');
         tag.className = 'h3d-tag';
@@ -615,6 +659,11 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         tick = 0;
         ourRoofMats.forEach((m, i) => {
           m.color.setHex(on ? (i < planes.length && planes[i].panels > 0 ? PLANE_TINTS[Math.min(i, PLANE_TINTS.length - 1)] : UNUSED_TINT) : 0xffffff);
+          m.needsUpdate = true;
+        });
+        // A dormer's roof is not one of the planes: the tint of a plane without panels.
+        dormerRoofs.forEach((m) => {
+          m.color.setHex(on ? UNUSED_TINT : 0xffffff);
           m.needsUpdate = true;
         });
         ourLines.cap.color.setHex(on ? LINE_INK : ourCapColour);

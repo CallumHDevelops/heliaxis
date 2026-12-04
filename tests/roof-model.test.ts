@@ -3,8 +3,14 @@ import { cellXY, detectFaces, packFaces, type Grid } from '@/lib/estimator/plane
 import { buildRoofModel } from '@/lib/estimator/roof-model';
 import { usableAspect } from '@/lib/estimator/roof';
 
-/** A made-up house: a 10 m × 7 m gable roof (ridge east-west, 35°), eaves 5 m above ground at 20 m, with an optional chimney and skylight. */
-function house(opts: { chimney?: boolean; skylight?: boolean } = {}) {
+/**
+ * A made-up house: a 10 m × 7 m gable roof (ridge east-west, 35°), eaves 5 m above ground at 20 m, with an optional chimney and
+ * skylight; gabled dormers on the south slope (their fronts 0.9 m up from the eaves unless `front` says where, each `w` wide and
+ * standing `tall` clear of the slope at its front, under a 40° roof); a dormer the heights show only as a smooth bump; a long low
+ * strip along the north eaves.
+ */
+type Dormer = { x: number; w: number; tall: number; front?: number };
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
@@ -18,12 +24,22 @@ function house(opts: { chimney?: boolean; skylight?: boolean } = {}) {
         g.ok[k] = 1;
         g.z[k] = 25 + (3.5 - Math.abs(y)) * t;
         if (opts.chimney && Math.abs(x - 2.5) <= 0.45 && Math.abs(y - 1) <= 0.45) g.z[k] += 1.4;
+        for (const d of opts.dormers ?? []) {
+          const front = d.front ?? FRONT;
+          if (y >= front && y < 0 && Math.abs(x - d.x) <= d.w / 2) g.z[k] = Math.max(g.z[k], 25 + (3.5 + front) * t + d.tall - Math.abs(x - d.x) * Math.tan((40 * Math.PI) / 180));
+        }
+        if (opts.bump && Math.abs(x) <= 0.9 && y >= FRONT && y <= FRONT + 1.6) g.z[k] += 1.5 * (1 - (x / 0.9) ** 2) * ((FRONT + 1.6 - y) / 1.6);
+        if (opts.strip && Math.abs(x) <= 2 && y >= 2.9) g.z[k] += 0.9;
         if (opts.skylight && Math.abs(x + 2) <= 0.5 && Math.abs(y + 1.5) <= 0.6) rgb.fill(200, k * 3, k * 3 + 3);
       } else g.z[k] = 20;
     }
   }
   return { g, rgb };
 }
+
+/** Where the dormers' fronts stand on the south slope. */
+const FRONT = -2.6;
+const three: Dormer[] = [{ x: -3, w: 1.8, tall: 1.4 }, { x: 0, w: 1.8, tall: 1.4 }, { x: 3, w: 1.8, tall: 1.4 }];
 
 describe('the roof model', () => {
   it('finds the two planes of a gable roof, its eaves and two storeys', () => {
@@ -48,6 +64,65 @@ describe('the roof model', () => {
     expect(ch[0].areaM2).toBeGreaterThan(0.5);
     const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !m.keepOut[k]) })), { panelW: 1.05, panelH: 1.76, clearance: 0.4, gap: 0.02 });
     for (const p of placed) expect(Math.hypot(p.x - 2.5, p.y - 1)).toBeGreaterThan(0.8);
+  });
+  it('finds gabled dormers part-way up a slope as dormers, not as planes of the roof', () => {
+    const { g } = house({ dormers: three });
+    const faces = detectFaces(g);
+    // Sharp heights: each half of each dormer's own roof is found as a face...
+    expect(faces.length).toBeGreaterThan(2);
+    const m = buildRoofModel(g, faces, { clearance: 0.3 });
+    // ...but the roof has only its two planes, and three dormers on it, pitched, in a row, built alike.
+    expect(m.planes).toHaveLength(2);
+    const ds = m.objects.filter((o) => o.kind === 'dormer');
+    expect(ds).toHaveLength(3);
+    expect(m.objects.filter((o) => o.kind === 'chimney')).toHaveLength(0);
+    const size = (o: (typeof ds)[number]) => {
+      const xs = o.outline.map((p) => p.x);
+      const ys = o.outline.map((p) => p.y);
+      return { x: (Math.min(...xs) + Math.max(...xs)) / 2, w: Math.max(...xs) - Math.min(...xs), front: Math.min(...ys), back: Math.max(...ys) };
+    };
+    for (const [i, o] of ds.sort((a, b) => size(a).x - size(b).x).entries()) {
+      expect(o.top).toBe('pitched');
+      expect(o.plane).toBe(m.planes.find((p) => p.bearing === 180)!.id);
+      expect(o.heightM).toBeGreaterThanOrEqual(1.1);
+      expect(o.heightM).toBeLessThanOrEqual(1.5);
+      const s = size(o);
+      expect(s.x).toBeCloseTo(three[i].x, 0);
+      expect(Math.abs(s.w - 1.8)).toBeLessThanOrEqual(0.25);
+      expect(Math.abs(s.front - FRONT)).toBeLessThanOrEqual(0.15);
+      expect(s.w).toBeCloseTo(size(ds[0]).w, 9);
+      expect(o.heightM).toBe(ds[0].heightM);
+    }
+    // Panels keep off each dormer, and off its roof where it runs back into the slope (higher than the heights show it standing
+    // clear), but the plane is not cut round that part.
+    for (const o of ds) {
+      expect(o.hidden?.length ?? 0).toBeGreaterThan(0);
+      for (const k of o.hidden!) expect(m.keepOut[k]).toBe(1);
+    }
+    const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !m.keepOut[k]) })), { panelW: 1.05, panelH: 1.76, clearance: 0.3, gap: 0.02 });
+    for (const p of placed) for (const d of three) expect(Math.abs(p.x - d.x) < 0.9 + 0.3 && p.y > FRONT - 0.3 && p.y < -0.6).toBe(false);
+  });
+  it('finds a dormer whose front stands over the wall, breaking the eaves, as a dormer too', () => {
+    const { g } = house({ dormers: [{ x: 0, w: 1.8, tall: 1.4, front: -3.5 }] });
+    const m = buildRoofModel(g, detectFaces(g));
+    const ds = m.objects.filter((o) => o.kind === 'dormer');
+    expect(ds).toHaveLength(1);
+    expect(ds[0].top).toBe('pitched');
+    expect(m.planes).toHaveLength(2);
+  });
+  it('finds a dormer the heights show only as a bump (no faces of its own) as a dormer too', () => {
+    const { g } = house({ bump: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    const ds = m.objects.filter((o) => o.kind === 'dormer');
+    expect(ds).toHaveLength(1);
+    expect(ds[0].top).toBe('pitched');
+    expect(m.planes).toHaveLength(2);
+  });
+  it('takes something long and low along the eaves as part of the roof, not a chimney', () => {
+    const { g } = house({ strip: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    expect(m.objects.filter((o) => o.kind === 'chimney')).toHaveLength(0);
+    expect(m.objects.map((o) => o.kind)).toContain('raised');
   });
   it('finds a skylight from the picture', () => {
     const { g, rgb } = house({ skylight: true });

@@ -128,7 +128,16 @@ export type MapPlane = {
   plane?: { a: number; b: number; c: number };
 };
 /** Something on the roof that panels are kept clear of. */
-export type MapObject = { kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree' | 'raised'; outline: LL[]; areaM2: number; heightM: number; /** Found or confirmed by the AI check of the picture. */ ai?: 'found' | 'confirmed' };
+export type MapObject = {
+  kind: 'chimney' | 'vent' | 'dormer' | 'skylight' | 'panels' | 'aerial' | 'tree' | 'raised';
+  outline: LL[];
+  areaM2: number;
+  heightM: number;
+  /** A dormer's own roof: flat (a box dormer) or pitched (a small gable roof). */
+  top?: 'flat' | 'pitched';
+  /** Found or confirmed by the AI check of the picture. */
+  ai?: 'found' | 'confirmed';
+};
 export type MapData = {
   centre: LL;
   panels: MapPanel[];

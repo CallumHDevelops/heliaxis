@@ -4,7 +4,8 @@
  * storeys. Pure maths on the grid, so it can be tested with made-up roofs; the colour picture is optional (skylights and old panels are
  * flush with the roof, so only the picture shows them).
  */
-import { cellXY, type Face, type Grid } from './planes';
+import { dormerShape } from './dormer';
+import { cellXY, xyCell, type Face, type Grid } from './planes';
 import { outlineOf, type Pt } from './outline';
 
 /** What can sit on a roof. The height map finds chimneys, vents and dormers; the picture skylights and old panels; the AI check can add aerials and overhanging trees. */
@@ -19,6 +20,11 @@ export type RoofObject = {
   /** The plane it sits on, or null. */
   plane: number | null;
   cells: number[];
+  /** A dormer's own roof: flat (a box dormer) or pitched (a small gable roof running back into the slope). */
+  top?: 'flat' | 'pitched';
+  /** Roof it covers that the heights do not show standing up (a dormer's roof running back to meet the slope): panels keep off it,
+   *  but the plane is not cut round it. */
+  hidden?: number[];
 };
 export type RoofPlane = {
   id: number;
@@ -52,6 +58,8 @@ const RAISED_M = 0.3;
 const STOREY_M = 2.6;
 
 const planeZ = (f: Face, x: number, y: number) => f.plane.a * x + f.plane.b * y + f.plane.c;
+/** The angle between two compass bearings, 0 to 180 degrees. */
+const turnDeg = (p: number, q: number) => { const d = Math.abs(p - q) % 360; return d > 180 ? 360 - d : d; };
 
 /** Connected groups (8-way) of the cells marked in `on`. */
 function components(on: Uint8Array, n: number): number[][] {
@@ -118,6 +126,23 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     near[k] = best;
   }
 
+  // A dormer's top, from how far its cells (each across it at u, standing r clear of the slope) stand clear across it: flat (a box
+  // dormer stands as high all across) or pitched (its own small roof, highest in the middle).
+  const topOf = (us: number[], rs: number[], u0: number, wide: number, h: number): 'flat' | 'pitched' => {
+    const bins = Math.max(1, Math.round(wide / cell));
+    const col = new Array<number>(bins).fill(-Infinity);
+    us.forEach((u, m) => { const b = Math.min(bins - 1, Math.max(0, Math.floor((u - u0) / cell))); col[b] = Math.max(col[b], rs[m]); });
+    const cols = col.filter(Number.isFinite);
+    return cols.filter((r) => r >= 0.8 * h).length >= 0.55 * cols.length ? 'flat' : 'pitched';
+  };
+  // A face's own directions on the plan: along its eaves, and down its slope.
+  const frame = (faceId: number | null) => {
+    const f = faceId !== null ? byId.get(faceId) : undefined;
+    const b = ((f?.bearing ?? 180) * Math.PI) / 180;
+    return { a: { x: Math.cos(b), y: -Math.sin(b) }, d: { x: Math.sin(b), y: Math.cos(b) } };
+  };
+  const xyOf = (k: number) => cellXY(g, k % n, (k - (k % n)) / n);
+
   // 0. Dormers built as faces of their own: a small, nearly flat face standing well above the roof all round it (a box dormer on a
   //    loft conversion). It is a dormer on the roof, not a roof plane of the house.
   const dormerFaces = new Set<number>();
@@ -151,10 +176,131 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     if (rise < 0.6 || low < -0.6) continue;
     dormerFaces.add(f.id);
     const o = outlineOf(f.cells, n, cell, { tol: cell * 0.9 });
-    if (o) objects.push({ kind: 'dormer', outline: o.outer, areaM2: Math.round(f.areaM2 * 100) / 100, heightM: Math.round(rise * 10) / 10, plane: [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null, cells: f.cells });
+    if (o) objects.push({ kind: 'dormer', outline: o.outer, areaM2: Math.round(f.areaM2 * 100) / 100, heightM: Math.round(rise * 10) / 10, plane: [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null, cells: f.cells, top: 'flat' });
     // Its sides and edges stand up from the slope too: not separate objects.
     const r2 = Math.round(0.8 / cell);
     for (const k of f.cells) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (let dj = -r2; dj <= r2; dj++) for (let di = -r2; di <= r2; di++) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni >= 0 && nj >= 0 && ni < n && nj < n) nearDormer[nj * n + ni] = 1;
+      }
+    }
+  }
+
+  // 0b. Dormers measured as faces of their own: where the heights are sharp, each half of a dormer's own small gable roof is found
+  //     as a face, and where they are blurred, a piece of its top can be. Such a face is small, not lying with the bigger face it
+  //     sits on (its host: turned well away from it, or much shallower), and stands above the host's slope: a hip end lies below
+  //     it, and so does a porch roof below the eaves. The faces on one host that touch are one dormer, with the cells round them
+  //     that stand above the host's slope (along its ridge, where neither half's plane fitted); it must come out of the slope
+  //     part-way down it, the slope carrying on above it, and not reach out past the host's eaves (a wing of the house, with a
+  //     gable roof of its own, does) or, wider than a dormer is, come down to them (a cross gable does).
+  const hostOf = new Map<number, Face>();
+  for (const f of faces) {
+    if (f.areaM2 > 4 || f.pitch < 15 || dormerFaces.has(f.id)) continue;
+    const votes = new Map<number, number>();
+    for (const k of f.cells) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (const [di, dj] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
+        const l = label[nj * n + ni];
+        if (l >= 0 && l !== f.id) votes.set(l, (votes.get(l) ?? 0) + 1);
+      }
+    }
+    let host: Face | undefined;
+    let best = 0;
+    for (const [id, v] of votes) {
+      const h = byId.get(id)!;
+      const turn = turnDeg(h.bearing, f.bearing);
+      if (h.areaM2 < Math.max(6, 2 * f.areaM2) || h.pitch < 20 || (turn < 30 && h.pitch - f.pitch < 12) || v <= best) continue;
+      best = v;
+      host = h;
+    }
+    if (!host) continue;
+    const hf = host;
+    const rs = f.cells.map((k) => { const { x, y } = xyOf(k); return g.z[k] - planeZ(hf, x, y); }).filter(Number.isFinite).sort((p, q) => p - q);
+    const at = (p: number) => rs[Math.min(rs.length - 1, Math.floor(rs.length * p))];
+    if (rs.length >= 6 && at(0.25) >= -0.1 && at(0.75) >= 0.4 && at(1) <= 3.5) hostOf.set(f.id, hf);
+  }
+  const groups: { host: Face; faces: Face[] }[] = [];
+  for (const f of faces) {
+    const host = hostOf.get(f.id);
+    if (!host) continue;
+    // Two faces touch: a cell of one within two cells (0.4 m) of a cell of the other.
+    const near2 = (a: Face, b: Face) => {
+      const cs = new Set(b.cells);
+      return a.cells.some((k) => {
+        const i = k % n;
+        const j = (k - i) / n;
+        for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) if (i + di >= 0 && i + di < n && cs.has((j + dj) * n + i + di)) return true;
+        return false;
+      });
+    };
+    const joins = groups.filter((gr) => gr.host.id === host.id && gr.faces.some((o) => near2(f, o)));
+    const into = joins[0] ?? { host, faces: [] };
+    if (!joins.length) groups.push(into);
+    into.faces.push(f);
+    for (const other of joins.slice(1)) { into.faces.push(...other.faces); groups.splice(groups.indexOf(other), 1); }
+  }
+  for (const { host, faces: fs } of groups) {
+    const cells = new Set(fs.flatMap((f) => f.cells));
+    // The cells round the halves that no face took and that stand above the host's slope: the dormer's ridge and edges.
+    let edge = [...cells];
+    for (let step = 0; step < 4 && edge.length; step++) {
+      const next: number[] = [];
+      for (const k of edge) {
+        const i = k % n;
+        const j = (k - i) / n;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ni = i + di;
+          const nj = j + dj;
+          if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
+          const m = nj * n + ni;
+          if (cells.has(m) || !g.ok[m] || label[m] >= 0 || !Number.isFinite(g.z[m])) continue;
+          const { x, y } = xyOf(m);
+          if (g.z[m] - planeZ(host, x, y) > RAISED_M) { cells.add(m); next.push(m); }
+        }
+      }
+      edge = next;
+    }
+    const all = [...cells];
+    const { a: ax, d: dx } = frame(host.id);
+    const us = all.map((k) => { const p = xyOf(k); return p.x * ax.x + p.y * ax.y; });
+    const vs = all.map((k) => { const p = xyOf(k); return p.x * dx.x + p.y * dx.y; });
+    const [u0, u1, v0, v1] = [Math.min(...us) - cell / 2, Math.max(...us) + cell / 2, Math.min(...vs) - cell / 2, Math.max(...vs) + cell / 2];
+    const rs = all.map((k) => { const { x, y } = xyOf(k); return g.z[k] - planeZ(host, x, y); });
+    const h = Math.max(...rs);
+    if (u1 - u0 < 0.9 || v1 - v0 < 0.6 || !(h >= 0.6 && h <= 3.5)) continue;
+    // The host's slope carries on above it, and its eaves (just either side of it, and below it) are not far below its front.
+    let above = 0;
+    let eave = -Infinity;
+    for (const k of host.cells) {
+      const p = xyOf(k);
+      const uu = p.x * ax.x + p.y * ax.y;
+      const vv = p.x * dx.x + p.y * dx.y;
+      if (uu > u0 && uu < u1 && vv < v0 && vv > v0 - 1) above++;
+      if (uu > u0 - 1 && uu < u1 + 1) eave = Math.max(eave, vv);
+    }
+    if (above * cell * cell < 0.25 * (u1 - u0) || v1 > eave + 0.6) continue;
+    // Come down to the eaves and wider than a dormer is: the house's own gable over its front wall (a cross gable), not a dormer.
+    if (v1 > eave - 0.3 && u1 - u0 > 2.8) continue;
+    for (const f of fs) dormerFaces.add(f.id);
+    objects.push({
+      kind: 'dormer',
+      outline: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([uu, vv]) => ({ x: uu * ax.x + vv * dx.x, y: uu * ax.y + vv * dx.y })),
+      areaM2: Math.round(all.length * cell * cell * 100) / 100,
+      heightM: Math.round(h * 10) / 10,
+      plane: host.id,
+      cells: all,
+      top: topOf(us, rs, u0, u1 - u0, h),
+    });
+    const r2 = Math.round(0.8 / cell);
+    for (const k of all) {
       const i = k % n;
       const j = (k - i) / n;
       for (let dj = -r2; dj <= r2; dj++) for (let di = -r2; di <= r2; di++) {
@@ -180,11 +326,6 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
   // Each raised patch, measured in its roof plane's own directions: across the slope (along the eaves) and down it. Dormers side
   // by side are often joined into one patch by the roof between them; where the patch has gaps along the eaves with nothing
   // standing up, it is split there.
-  const frame = (faceId: number | null) => {
-    const f = faceId !== null ? byId.get(faceId) : undefined;
-    const b = ((f?.bearing ?? 180) * Math.PI) / 180;
-    return { a: { x: Math.cos(b), y: -Math.sin(b) }, d: { x: Math.sin(b), y: Math.cos(b) } };
-  };
   const majority = (cells: number[]) => {
     const votes = new Map<number, number>();
     for (const k of cells) votes.set(near[k], (votes.get(near[k]) ?? 0) + 1);
@@ -230,6 +371,26 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     const deep = v1 - v0;
     // Planes of their own inside the patch mean a dormer (its own little roof), not a chimney.
     const ownFaces = new Set(comp.map((k) => label[k]).filter((l) => l >= 0));
+    // The roof just above it (uphill of its back, across its middle): the same slope carrying on up, as above a dormer part-way up
+    // a roof; a stack on the ridge has the ridge, or the other side of the roof, just behind it.
+    const f = plane !== null ? byId.get(plane) : undefined;
+    let up = 0;
+    let same = 0;
+    if (f) {
+      for (let s = 0.3; s <= 0.7 + 1e-9; s += 0.2) {
+        for (let q = 0.2; q <= 0.8 + 1e-9; q += 0.15) {
+          const uu = u0 + (u1 - u0) * q;
+          const vv = v0 - s;
+          const { i, j } = xyCell(g, uu * ax.x + vv * dx.x, uu * ax.y + vv * dx.y);
+          if (i < 0 || j < 0 || i >= n || j >= n) continue;
+          up++;
+          const k = j * n + i;
+          const l = label[k] >= 0 ? byId.get(label[k]) : undefined;
+          if (g.ok[k] && !raised[k] && l && Math.abs(l.pitch - f.pitch) <= 8 && turnDeg(l.bearing, f.bearing) <= 20) same++;
+        }
+      }
+    }
+    const slopeAbove = up > 0 && same >= 0.6 * up;
     // A chimney stack is small both ways; a dormer is at least a window wide and comes out from the roof; a patch too big or too
     // tall for either is a higher part of the roof the plane finding did not take as a plane.
     let kind: RoofObjectKind;
@@ -237,16 +398,86 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     else if (a > 25 || h > 4.5) kind = 'raised';
     // A thin sliver is the edge of a higher part of the roof (its wall seen from above), not a stack or a dormer.
     else if (Math.min(wide, deep) < 0.5) kind = 'raised';
+    // A dormer comes out of a pitched roof part-way up it, a window wide and a storey high at most, the slope carrying on above
+    // it. What stands clear of the slope can be small (the slope meets its roof at the back, and a pitched one is low at its sides).
+    else if ((f?.pitch ?? 0) >= 20 && slopeAbove && wide >= 1.35 && deep >= 0.8 && h >= 1 && h <= 3.5) kind = 'dormer';
     else if (wide <= 1.6 && deep <= 1.6 && a <= 2.6 && ownFaces.size === 0) kind = 'chimney';
     // A dormer comes out of the roof by a storey at most; much more is a taller part of the house.
     else if (wide >= 1.1 && deep >= 0.9 && a >= 1.5) kind = h > 3.5 ? 'raised' : 'dormer';
-    else kind = a <= 2.6 ? 'chimney' : 'raised';
+    // A stack is small both ways: something long and low (along the eaves, say) is part of the roof, not a chimney.
+    else kind = a <= 2.6 && Math.max(wide, deep) <= 2 ? 'chimney' : 'raised';
+    const top = kind === 'dormer' ? topOf(us, comp.map((k) => rise[k]), u0, wide, h) : undefined;
     // Chimneys and dormers are drawn as tidy rectangles lined up with the roof; anything else keeps its traced outline.
     const rect = (kind === 'chimney' || kind === 'dormer') && fill(comp, n) >= 0.3
       ? [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([uu, vv]) => ({ x: uu * ax.x + vv * dx.x, y: uu * ax.y + vv * dx.y }))
       : null;
     const o = rect ? { outer: rect } : outlineOf(comp, n, cell, { tol: cell * 0.9 });
-    if (o) objects.push({ kind, outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: Math.round(h * 10) / 10, plane, cells: comp });
+    if (!o) continue;
+    objects.push({ kind, outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: Math.round(h * 10) / 10, plane, cells: comp, ...(top ? { top } : {}) });
+  }
+  // Dormers in a row on one roof are built alike; what the heights give for each differs by the blur of the measurement. Where two
+  // or more on a plane are much the same size, each takes the row's middle width, depth, height and roof (where it is, its front
+  // where it was).
+  const mid = (xs: number[]) => {
+    const s = [...xs].sort((p, q) => p - q);
+    const m = (s.length - 1) / 2;
+    return (s[Math.floor(m)] + s[Math.ceil(m)]) / 2;
+  };
+  const rows = new Map<number, { o: RoofObject; uc: number; v1: number; wide: number; deep: number; h: number; ax: Pt; dx: Pt }[]>();
+  for (const o of objects) {
+    if (o.kind !== 'dormer' || o.plane === null) continue;
+    const { a: ax, d: dx } = frame(o.plane);
+    const us = o.outline.map((p) => p.x * ax.x + p.y * ax.y);
+    const vs = o.outline.map((p) => p.x * dx.x + p.y * dx.y);
+    const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+    rows.set(o.plane, [...(rows.get(o.plane) ?? []), { o, uc: (u0 + u1) / 2, v1, wide: u1 - u0, deep: v1 - v0, h: o.heightM, ax, dx }]);
+  }
+  for (const all of rows.values()) {
+    if (all.length < 2) continue;
+    const [W, D, H] = [mid(all.map((r) => r.wide)), mid(all.map((r) => r.deep)), mid(all.map((r) => r.h))];
+    const like = (x: number, m: number) => x >= m / 1.5 && x <= m * 1.5;
+    const row = all.filter((r) => like(r.wide, W) && like(r.deep, D) && like(r.h, H));
+    if (row.length < 2) continue;
+    const w = mid(row.map((r) => r.wide));
+    const d = mid(row.map((r) => r.deep));
+    const hm = Math.round(mid(row.map((r) => r.h)) * 10) / 10;
+    const flat = row.filter((r) => r.o.top === 'flat').length * 2 > row.length;
+    for (const r of row) {
+      r.o.outline = [[r.uc - w / 2, r.v1 - d], [r.uc + w / 2, r.v1 - d], [r.uc + w / 2, r.v1], [r.uc - w / 2, r.v1]].map(([uu, vv]) => ({ x: uu * r.ax.x + vv * r.dx.x, y: uu * r.ax.y + vv * r.dx.y }));
+      r.o.heightM = hm;
+      r.o.top = flat ? 'flat' : 'pitched';
+    }
+  }
+  // A dormer's roof runs on back up the slope until it meets the main roof, past the part of it that stands well clear of the
+  // slope (all the heights show of it): it covers the roof that far back, and panels keep off all of it. Behind its cheeks, a
+  // pitched dormer's roof narrows to the end of its ridge, between its two valleys.
+  for (const ob of objects) {
+    if (ob.kind !== 'dormer' || ob.plane === null) continue;
+    const pf = byId.get(ob.plane);
+    if (!pf || pf.pitch < 12) continue;
+    const { a: ax, d: dx } = frame(ob.plane);
+    const us = ob.outline.map((p) => p.x * ax.x + p.y * ax.y);
+    const vs = ob.outline.map((p) => p.x * dx.x + p.y * dx.y);
+    const [u0, u1, v1] = [Math.min(...us), Math.max(...us), Math.max(...vs)];
+    const t = Math.tan((pf.pitch * Math.PI) / 180);
+    const { front, reach } = dormerShape(u1 - u0, v1 - Math.min(...vs), t, ob.heightM, ob.top);
+    const uc = (u0 + u1) / 2;
+    const half = (u1 - u0) / 2 + 0.1;
+    const vEave = v1 - front / t;
+    const v0 = Math.min(Math.min(...vs), v1 - reach);
+    const covers = (uu: number, vv: number) => vv <= v1 && vv >= v0 && Math.abs(uu - uc) <= (vv >= vEave ? half : (half * (vv - v0)) / Math.max(1e-6, vEave - v0));
+    const corners = [[uc - half, v0], [uc + half, v0], [uc + half, v1], [uc - half, v1]].map(([uu, vv]) => xyCell(g, uu * ax.x + vv * dx.x, uu * ax.y + vv * dx.y));
+    const mine = new Set(ob.cells);
+    const hidden: number[] = [];
+    for (let j = Math.max(0, Math.min(...corners.map((q) => q.j))); j <= Math.min(n - 1, Math.max(...corners.map((q) => q.j))); j++) {
+      for (let i = Math.max(0, Math.min(...corners.map((q) => q.i))); i <= Math.min(n - 1, Math.max(...corners.map((q) => q.i))); i++) {
+        const k = j * n + i;
+        if (!g.ok[k] || mine.has(k)) continue;
+        const p = cellXY(g, i, j);
+        if (covers(p.x * ax.x + p.y * ax.y, p.x * dx.x + p.y * dx.y)) hidden.push(k);
+      }
+    }
+    if (hidden.length) ob.hidden = hidden;
   }
 
   // 2. Flush objects from the picture: a patch on a plane clearly unlike the plane around it. Bright or blue-grey and small: a skylight.
@@ -326,12 +557,12 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
   return { planes, objects: objects.map((o) => ({ ...o })), groundZ, eaveM, storeys, keepOut };
 }
 
-/** The cells panels must keep off: every object's cells and `clearance` metres round them. */
-export function keepOutOf(objects: { cells: number[] }[], n: number, cell: number, clearance: number): Uint8Array {
+/** The cells panels must keep off: every object's cells (and the roof it hides) and `clearance` metres round them. */
+export function keepOutOf(objects: { cells: number[]; hidden?: number[] }[], n: number, cell: number, clearance: number): Uint8Array {
   const keepOut = new Uint8Array(n * n);
   const c = Math.max(0, Math.round(clearance / cell));
   for (const o of objects) {
-    for (const k of o.cells) {
+    for (const k of o.hidden ? [...o.cells, ...o.hidden] : o.cells) {
       const i = k % n;
       const j = (k - i) / n;
       for (let dj = -c; dj <= c; dj++) for (let di = -c; di <= c; di++) {
