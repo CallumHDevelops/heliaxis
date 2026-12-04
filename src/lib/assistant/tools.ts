@@ -497,7 +497,8 @@ export async function runTool(name: string, input: Input, me: Actor, actions: As
       if (!(await orgsReady())) return NOT_READY;
       const orgId = s(input.organisation_id) || null;
       if (orgId && !isUuid(orgId)) return 'Unknown organisation_id: use find_organisation.';
-      const clean = cleanContact({ name: s(input.name), role: s(input.role), mobile: s(input.mobile), email: s(input.email) }, true);
+      const nz = (v: unknown) => (/^(null|none|n\/a|undefined|-)$/i.test(s(v)) ? '' : s(v)); // never save the word "null"
+      const clean = cleanContact({ name: s(input.name), role: nz(input.role), mobile: nz(input.mobile), email: nz(input.email) }, true);
       if (!clean.ok) return clean.error;
       const r = await createContact(db, clean.fields, orgId, !!orgId && input.make_primary === true, me.id);
       if (!r.ok) return r.status === 404 ? 'Unknown organisation_id: use find_organisation.' : `Not saved: ${r.error}`;

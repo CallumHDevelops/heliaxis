@@ -3,6 +3,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { CONTACT_COLS, linkJob, NOT_READY, ORG_COLS, orgsReady } from '@/lib/organisations/server';
 import { cleanContact, cleanOrganisation, ORG_TYPES } from '@/lib/organisations/shared';
+import { updateContact } from '@/lib/organisations/contacts-server';
 import { s } from './design-tools';
 import type { AssistantAction } from './tools';
 
@@ -13,6 +14,12 @@ import type { AssistantAction } from './tools';
 
 const str = { type: 'string' } as const;
 const nullable = (description: string) => ({ type: ['string', 'null'], description }) as const;
+
+/** What a model sometimes writes for "nothing": treated as empty so it is never saved as the word. */
+export const nz = (v: unknown) => {
+  const t = s(v);
+  return /^(null|none|n\/a|undefined|-)$/i.test(t) ? '' : t;
+};
 
 export const ORG_TOOLS: Anthropic.Tool[] = [
   {
@@ -50,13 +57,71 @@ export const ORG_TOOLS: Anthropic.Tool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'update_contact',
+    description:
+      'Change an existing contact’s details: name, role (job title), mobile, email, or make them their organisation’s primary contact. Only what you give is changed: pass null for anything to leave as it is. Find the contact id with find_contact or find_organisation first. Use this instead of adding the person again.',
+    input_schema: {
+      type: 'object',
+      properties: { contact_id: str, name: nullable('New name, or null.'), role: nullable('New job title, or null.'), mobile: nullable('New mobile, or null.'), email: nullable('New email, or null.'), make_primary: { type: 'boolean', description: 'true to make them the primary contact of their organisation.' } },
+      required: ['contact_id', 'name', 'role', 'mobile', 'email', 'make_primary'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_organisation',
+    description: 'Change an existing organisation’s details: name, kind, phone, email, website, address, postcode or notes. Only what you give is changed: pass null for anything to leave as it is. Find the id with find_organisation first.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        organisation_id: str,
+        name: nullable('New name, or null.'),
+        type: { type: ['string', 'null'], description: `New kind (${ORG_TYPES.map((t) => t.key).join(', ')}), or null.` },
+        phone: nullable('Phone, or null.'),
+        email: nullable('Email, or null.'),
+        website: nullable('Website, or null.'),
+        address: nullable('Address, or null.'),
+        postcode: nullable('Postcode, or null.'),
+        notes: nullable('Notes, or null.'),
+      },
+      required: ['organisation_id', 'name', 'type', 'phone', 'email', 'website', 'address', 'postcode', 'notes'],
+      additionalProperties: false,
+    },
+  },
 ];
 export const ORG_NAMES = new Set(ORG_TOOLS.map((t) => t.name));
 
 export async function runOrgTool(name: string, input: Record<string, unknown>, me: { id: string; name: string }, actions: AssistantAction[]): Promise<string> {
-  if (name !== 'create_organisation' && name !== 'link_opportunity_to_organisation') return `Unknown tool ${name}`;
+  if (!ORG_NAMES.has(name)) return `Unknown tool ${name}`;
   if (!(await orgsReady())) return NOT_READY;
   const db = createAdminClient();
+  if (name === 'update_contact') {
+    const id = s(input.contact_id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return 'Unknown contact_id: use find_contact.';
+    const b: Record<string, unknown> = {};
+    for (const k of ['name', 'role', 'mobile', 'email'] as const) if (nz(input[k])) b[k] = nz(input[k]);
+    if (!Object.keys(b).length && input.make_primary !== true) return 'Nothing to change: say what to change.';
+    const clean = cleanContact(b, false);
+    if (!clean.ok) return `Not changed: ${clean.error}`;
+    const r = await updateContact(db, id, { ...clean.fields, ...(input.make_primary === true ? { is_primary: true } : {}) }, null, me.id);
+    if (!r.ok) return `Not changed: ${r.error}`;
+    actions.push({ kind: 'contact', label: `Updated contact: ${r.contact.name}`, href: `/admin/crm/contacts/${r.contact.id}` });
+    return JSON.stringify({ updated: true, contact: { id: r.contact.id, name: r.contact.name, role: r.contact.role, mobile: r.contact.mobile, email: r.contact.email, is_primary: r.contact.is_primary } });
+  }
+  if (name === 'update_organisation') {
+    const id = s(input.organisation_id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return 'Unknown organisation_id: use find_organisation.';
+    const b: Record<string, unknown> = {};
+    for (const k of ['name', 'type', 'phone', 'email', 'website', 'address', 'postcode', 'notes'] as const) if (nz(input[k])) b[k] = nz(input[k]);
+    if (!Object.keys(b).length) return 'Nothing to change: say what to change.';
+    const clean = cleanOrganisation(b, false);
+    if (!clean.ok) return `Not changed: ${clean.error}`;
+    const { data, error } = await db.from('organisations').update({ ...clean.fields, updated_at: new Date().toISOString() }).eq('id', id).select(ORG_COLS).maybeSingle();
+    if (error) return `Not changed: ${error.message}`;
+    if (!data) return 'Unknown organisation_id: use find_organisation.';
+    actions.push({ kind: 'contact', label: `Updated organisation: ${data.name}`, href: `/admin/crm/organisations/${data.id}` });
+    return JSON.stringify({ updated: true, organisation: { id: data.id, name: data.name, type: data.type, phone: data.phone, email: data.email, postcode: data.postcode } });
+  }
   if (name === 'link_opportunity_to_organisation') {
     const r = await linkJob(db, s(input.project_id), s(input.organisation_id), s(input.contact_id) || null, me.id);
     if (!r.ok) return `Not linked: ${r.error}`;
@@ -65,10 +130,10 @@ export async function runOrgTool(name: string, input: Record<string, unknown>, m
   }
 
   const body: Record<string, unknown> = { name: s(input.name), type: s(input.type) || 'commercial' };
-  for (const k of ['phone', 'email', 'website', 'address', 'postcode', 'notes'] as const) if (s(input[k])) body[k] = s(input[k]);
+  for (const k of ['phone', 'email', 'website', 'address', 'postcode', 'notes'] as const) if (nz(input[k])) body[k] = nz(input[k]);
   const clean = cleanOrganisation(body, true);
   if (!clean.ok) return `Not created: ${clean.error}`;
-  const first = s(input.contact_name) ? cleanContact({ name: s(input.contact_name), role: s(input.contact_role), mobile: s(input.contact_mobile), email: s(input.contact_email) }, true) : null;
+  const first = nz(input.contact_name) ? cleanContact({ name: nz(input.contact_name), role: nz(input.contact_role), mobile: nz(input.contact_mobile), email: nz(input.contact_email) }, true) : null;
   if (first && !first.ok) return `Not created: ${first.error}`;
 
   // The same name already there (any case): hand that one back.

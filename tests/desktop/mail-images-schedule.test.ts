@@ -103,9 +103,19 @@ describe('organisation tools', () => {
   it('create_organisation and link_opportunity_to_organisation are registered and not strict', async () => {
     const { TOOLS } = await import('@/lib/assistant/tools');
     const { STRICT_TOOLS } = await import('@/lib/assistant/run');
-    for (const n of ['create_organisation', 'link_opportunity_to_organisation']) {
+    for (const n of ['create_organisation', 'link_opportunity_to_organisation', 'update_contact', 'update_organisation']) {
       expect(TOOLS.map((t) => t.name)).toContain(n);
       expect(STRICT_TOOLS.has(n)).toBe(false);
     }
+  });
+});
+
+describe('empty words', () => {
+  it('never saves the word null as a value', async () => {
+    const { nz } = await import('@/lib/assistant/org-tools');
+    expect(nz('null')).toBe('');
+    expect(nz(' None ')).toBe('');
+    expect(nz(null)).toBe('');
+    expect(nz('Compliance Manager')).toBe('Compliance Manager');
   });
 });
