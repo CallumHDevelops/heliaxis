@@ -104,6 +104,7 @@ input[type="email"], input[type="password"], input[type="text"], input[type="url
 .attach:hover { border-color: var(--accent); color: var(--text); }
 .pics { display: flex; gap: 8px; padding: 0 2px 8px; flex-wrap: wrap; }
 .pic { position: relative; }
+.chip { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pic img { height: 64px; border-radius: 8px; border: 1px solid var(--line); display: block; }
 .pic button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #000a; color: #fff; cursor: pointer; font-size: 12px; line-height: 20px; padding: 0; }
 .chat.dropping .composer { border-color: var(--accent); box-shadow: 0 0 0 3px #0003; }

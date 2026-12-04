@@ -10,12 +10,30 @@ import { FileButton } from '@/app/admin/crm/CrmUi';
 import '@/app/admin/crm/crm.css';
 import './assistant.css';
 
-type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean; /** Pictures sent with this message (kept only until the page is reloaded). */ pics?: string[] };
+type Line = { role: 'user' | 'assistant'; text: string; actions?: AssistantAction[]; error?: boolean; /** Pictures sent with this message (kept only until the page is reloaded). */ pics?: string[]; /** Names of documents sent with it. */ files?: string[] };
 
 /** A picture Metis is going to read: shrunk to fit a request, as a JPEG (a photo or screenshot of any size and type). */
-type Pic = { url: string; mediaType: 'image/jpeg'; data: string; name: string };
+type Pic = { url: string; mediaType: string; data: string; name: string; /** A document (PDF, Word, text) rather than a picture. */ file?: boolean };
 const MAX_PICS = 4;
 const MAX_TOTAL = 3_600_000; // base64 characters across all pictures (the server allows 4,000,000)
+
+const DOC_TYPES: Record<string, string> = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain', csv: 'text/plain', md: 'text/plain', json: 'text/plain', tsv: 'text/plain' };
+const MAX_FILE_BYTES = 2_600_000;
+
+/** A PDF, Word or text file, sent as it is (the server reads it). */
+async function prepareFile(file: File): Promise<Pic> {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const mediaType = DOC_TYPES[ext] ?? (file.type === 'application/pdf' ? 'application/pdf' : file.type.startsWith('text/') ? 'text/plain' : '');
+  if (!mediaType) throw new Error('I can read pictures, PDFs, Word (.docx) files and text or CSV files. For a spreadsheet, save it as CSV first.');
+  if (file.size > MAX_FILE_BYTES) throw new Error('That file is too big to send (the limit is about 2.5 MB). Try a smaller one, or a few pages of it.');
+  const url: string = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(new Error('I couldn’t open that file.'));
+    r.readAsDataURL(file);
+  });
+  return { url: '', mediaType, data: url.slice(url.indexOf(',') + 1), name: file.name || 'file', file: true };
+}
 
 async function preparePic(file: File): Promise<Pic> {
   if (!/^image\/(png|jpe?g|gif|webp|heic|heif|bmp)$/i.test(file.type) && !file.type.startsWith('image/')) throw new Error('That isn’t a picture I can read.');
@@ -310,22 +328,22 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     setPicErr('');
     for (const f of files) {
       try {
-        const p = await preparePic(f);
+        const p = f.type.startsWith('image/') ? await preparePic(f) : await prepareFile(f);
         let blocked = '';
         setPics((cur) => {
           if (cur.length >= MAX_PICS) {
-            blocked = `Up to ${MAX_PICS} pictures at a time.`;
+            blocked = `Up to ${MAX_PICS} files at a time.`;
             return cur;
           }
           if (cur.reduce((n, x) => n + x.data.length, p.data.length) > MAX_TOTAL) {
-            blocked = 'Those pictures are too big to send together. Try one at a time.';
+            blocked = 'Those files are too big to send together. Try one at a time.';
             return cur;
           }
           return [...cur, p];
         });
         if (blocked) setPicErr(blocked);
       } catch (e) {
-        setPicErr(e instanceof Error ? e.message : 'I couldn’t open that picture.');
+        setPicErr(e instanceof Error ? e.message : 'I couldn’t open that file.');
       }
     }
     box.current?.focus();
@@ -342,7 +360,7 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
     setText('');
     setPics([]);
     setPicErr('');
-    setLines((l) => [...l, { role: 'user', text: t || 'Here is a picture.', ...(sending.length ? { pics: sending.map((p) => p.url) } : {}) }]);
+    setLines((l) => [...l, { role: 'user', text: t || (sending.every((p) => !p.file) ? 'Here is a picture.' : 'Here is a file.'), ...(sending.some((p) => !p.file) ? { pics: sending.filter((p) => !p.file).map((p) => p.url) } : {}), ...(sending.some((p) => p.file) ? { files: sending.filter((p) => p.file).map((p) => p.name) } : {}) }]);
     setBusy(true);
     try {
       const r = await fetch('/api/assistant', {
@@ -451,6 +469,13 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
                 ))}
               </span>
             )}
+            {l.files && l.files.length > 0 && (
+              <span className="as-pics">
+                {l.files.map((n, k) => (
+                  <span key={k} className="as-attached__file">📎 {n}</span>
+                ))}
+              </span>
+            )}
             <p>{l.role === 'assistant' ? withLinks(l.text) : l.text}</p>
             {l.actions && l.actions.length > 0 && (
               <ul className="as-actions">
@@ -487,9 +512,13 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
           <div className="as-attached">
             {pics.map((p, k) => (
               <span key={k} className="as-attached__pic">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.url} alt={p.name} />
-                <button type="button" aria-label="Remove picture" onClick={() => setPics((cur) => cur.filter((_, j) => j !== k))}>
+                {p.file ? (
+                  <span className="as-attached__file">📎 {p.name}</span>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={p.url} alt={p.name} />
+                )}
+                <button type="button" aria-label="Remove attachment" onClick={() => setPics((cur) => cur.filter((_, j) => j !== k))}>
                   ×
                 </button>
               </span>
@@ -520,7 +549,7 @@ export function AssistantView({ firstName, initialText = '' }: { firstName: stri
           rows={text.length > 80 ? 4 : 1}
         />
         <span className="crm as-attach">
-          <FileButton label="Picture" accept="image/*" multiple disabled={busy} onFiles={(f) => void addPics(f)} />
+          <FileButton label="Attach" accept="image/*,.pdf,.docx,.txt,.csv,.md,.json,.tsv" multiple disabled={busy} onFiles={(f) => void addPics(f)} />
         </span>
         {canListen && (
           <button

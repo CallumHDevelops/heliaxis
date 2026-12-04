@@ -179,11 +179,18 @@
     renderPics();
     autosize();
     $('send').disabled = true;
-    const bubble = addMessage('user', text || (sending.length === 1 ? 'Here is a picture.' : 'Here are some pictures.'));
+    const bubble = addMessage('user', text || (sending.every((p) => !p.file) ? (sending.length === 1 ? 'Here is a picture.' : 'Here are some pictures.') : 'Here is a file.'));
     if (sending.length) {
       const t = document.createElement('div');
       t.className = 'thumbs';
       for (const p of sending) {
+        if (p.file) {
+          const c = document.createElement('div');
+          c.className = 'chip';
+          c.textContent = `📎 ${p.name}`;
+          t.append(c);
+          continue;
+        }
         const im = document.createElement('img');
         im.src = p.url;
         t.append(im);
@@ -191,7 +198,7 @@
       bubble.append(t);
     }
     $('working').hidden = false;
-    $('working-text').textContent = sending.length ? 'Reading the picture…' : 'Thinking…';
+    $('working-text').textContent = sending.length ? 'Reading what you attached…' : 'Thinking…';
     const r = await window.metis.send(text, threadId, sending.map((p) => ({ mediaType: p.mediaType, data: p.data, name: p.name })));
     // Success and failure inside the stream arrive as events; this only fails if the request itself did.
     if (!r.ok) finish(() => addMessage('error', r.error));
@@ -207,9 +214,18 @@
     fr.readAsDataURL(blob);
   });
   // Big pictures are shrunk (long side 1800px, JPEG) so they send quickly and stay within the size limit; small ones go as they are.
+  const DOC_TYPES = { pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain', csv: 'text/plain', md: 'text/plain', json: 'text/plain', tsv: 'text/plain' };
   async function prepare(file) {
     const types = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-    if (!types.includes(file.type)) throw new Error('Only PNG, JPEG, WebP or GIF pictures can be attached.');
+    if (!types.includes(file.type)) {
+      // A document: sent as it is, and the server reads it.
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const mediaType = DOC_TYPES[ext] || (file.type === 'application/pdf' ? 'application/pdf' : file.type.startsWith('text/') ? 'text/plain' : '');
+      if (!mediaType) throw new Error('I can read pictures, PDFs, Word (.docx) files and text or CSV files. For a spreadsheet, save it as CSV first.');
+      if (file.size > 2_600_000) throw new Error('That file is too big to send (the limit is about 2.5 MB). Try a smaller one, or a few pages of it.');
+      const u = await blobToDataUrl(file);
+      return { url: '', file: true, mediaType, data: u.slice(u.indexOf(',') + 1), name: file.name || 'file' };
+    }
     let dataUrl = await blobToDataUrl(file);
     let mediaType = file.type;
     if (file.size > 600_000) {
@@ -234,10 +250,10 @@
   }
   async function addPics(files) {
     for (const f of files) {
-      if (pics.length >= MAX_PICS) return addMessage('error', `You can attach up to ${MAX_PICS} pictures at a time.`);
+      if (pics.length >= MAX_PICS) return addMessage('error', `You can attach up to ${MAX_PICS} files at a time.`);
       try {
         const p = await prepare(f);
-        if (pics.reduce((n, x) => n + x.data.length, p.data.length) > MAX_TOTAL) return addMessage('error', 'Those pictures are too big to send together. Try one at a time.');
+        if (pics.reduce((n, x) => n + x.data.length, p.data.length) > MAX_TOTAL) return addMessage('error', 'Those files are too big to send together. Try one at a time.');
         pics.push(p);
       } catch (e) {
         addMessage('error', e.message);
@@ -253,8 +269,15 @@
     pics.forEach((p, n) => {
       const d = document.createElement('div');
       d.className = 'pic';
-      const im = document.createElement('img');
-      im.src = p.url;
+      let im;
+      if (p.file) {
+        im = document.createElement('div');
+        im.className = 'chip';
+        im.textContent = `📎 ${p.name}`;
+      } else {
+        im = document.createElement('img');
+        im.src = p.url;
+      }
       const x = document.createElement('button');
       x.type = 'button';
       x.textContent = '×';
@@ -267,14 +290,15 @@
       box.append(d);
     });
   }
-  const imageFiles = (list) => [...(list || [])].filter((f) => f.type.startsWith('image/'));
+  const imageFiles = (list) => [...(list || [])]; // pictures and documents alike; prepare() decides
+  const pastedImages = (list) => [...(list || [])].filter((f) => f.type.startsWith('image/'));
   $('attach').addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', () => {
     addPics(imageFiles($('file').files));
     $('file').value = '';
   });
   $('input').addEventListener('paste', (e) => {
-    const files = imageFiles([...(e.clipboardData?.items || [])].map((i) => (i.kind === 'file' ? i.getAsFile() : null)).filter(Boolean));
+    const files = pastedImages([...(e.clipboardData?.items || [])].map((i) => (i.kind === 'file' ? i.getAsFile() : null)).filter(Boolean));
     if (files.length) {
       e.preventDefault();
       addPics(files);
