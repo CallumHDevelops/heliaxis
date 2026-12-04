@@ -232,7 +232,8 @@ export function ProjectView({
       return false;
     }
   }, [id, loadFull]);
-  const { reload } = useLiveRefresh(load, 30_000);
+  // A quick check every 10 seconds (and the moment you come back to the window); it only reads everything again when something changed.
+  const { reload, refresh: refreshNow, busy: refreshing } = useLiveRefresh(load, 10_000);
   /** After an edit: everything again (the checklist, deadlines and dates follow from it). */
   const refresh = useCallback(() => {
     wantFull.current = true;
@@ -640,8 +641,8 @@ export function ProjectView({
     surveys: <>Surveys{counts.surveys > 0 && <i>{counts.surveys}</i>}</>,
   };
   const shownTabs = [
-    'overview',
     'activity',
+    'overview',
     'photos',
     'docs',
     ...(ordersTab ? ['orders'] : []),
@@ -776,6 +777,9 @@ export function ProjectView({
             ))}
             <button type="button" role="tab" aria-selected={tab === 'details'} className={`crmr-tab--details${tab === 'details' ? ' on' : ''}`} onClick={() => pickTab('details')}>
               Details
+            </button>
+            <button type="button" className="crmr-tabs__refresh" disabled={refreshing} onClick={() => { wantFull.current = true; void refreshNow(); }} title="Read this job again now">
+              {refreshing ? 'Refreshing…' : '↻ Refresh'}
             </button>
           </div>
           <div className="crmr-pane" role="tabpanel">

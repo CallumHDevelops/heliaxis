@@ -5,6 +5,9 @@
 
 import { accentText } from '@/lib/cms-accent-text';
 
+/** Tiles on show in the gallery grid (one big, four small); extra photos wait in a hidden pool and rotate in. */
+const GALLERY_SHOW = 5;
+
 type LooseBlock = { id?: string; t?: string; p?: Record<string, unknown> };
 
 const SPARK =
@@ -591,8 +594,10 @@ function renderBlock(b: LooseBlock): string {
     });
     if (typeof p.featuredIndex === 'number') gfi = p.featuredIndex;
     gfi = Math.max(0, Math.min(gfi, Math.max(0, items.length - 1)));
+    let others = 0;
     const cards = items
       .map((it, i) => {
+        const pool = i !== gfi && ++others > GALLERY_SHOW - 1;
         const src = imgSrc(it.img);
         let img = '';
         if (src) {
@@ -608,7 +613,7 @@ function renderBlock(b: LooseBlock): string {
         const ph = src
           ? ''
           : `<span class="ph">${GAL_CAM}${i === gfi ? `<span class="t">${esc(gfl)}</span>` : ''}</span>`;
-        return `<div class="gcard${i === gfi ? ' big' : ''}">${img}${ph}<span class="loc">${esc(it.loc)}</span></div>`;
+        return `<div class="gcard${i === gfi ? ' big' : ''}${pool ? ' gpool' : ''}">${img}${ph}<span class="loc">${esc(it.loc)}</span></div>`;
       })
       .join('');
     const subHtml = gsub ? `<p>${esc(gsub)}</p>` : '';

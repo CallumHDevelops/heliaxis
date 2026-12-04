@@ -42,6 +42,7 @@ type Sheet =
   | { kind: 'library'; model: string }
   | { kind: 'quick'; what: 'commissioned' | 'estimate' }
   | { kind: 'opensolar' }
+  | { kind: 'details' }
   | { kind: 'note'; code: SlotCode; title: string }
   | { kind: 'request'; code: SlotCode; title: string }
   | { kind: 'fill'; code: SlotCode };
@@ -128,6 +129,9 @@ export function HandoverTab({
   const [busy, setBusy] = useState<string | null>(null);
   const [mcsRead, setMcsRead] = useState<string | null>(null);
   const catching = useRef(false);
+  const [only, setOnly] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
+  const jumped = useRef(-1);
   const wide = useMedia('(min-width: 761px)');
   const today = now ? ukDayOf(now) : '';
 
@@ -183,13 +187,26 @@ export function HandoverTab({
   const hidden = v.slots.filter((s) => s.hidden);
   const pct = v.headline.total ? Math.round((v.headline.complete / v.headline.total) * 100) : 0;
   const sent = !!v.pack?.sent_at;
-  const groups = [{ key: 'cover', title: 'Cover letter' }, ...GROUPS].map((g) => ({ ...g, items: shown.filter((s) => s.group === g.key) })).filter((g) => g.items.length);
+  const needed = shown.filter((s) => s.state === 'missing' || s.state === 'stale' || s.state === 'waiting');
+  const groups = [{ key: 'cover', title: 'Cover letter' }, ...GROUPS].map((g) => ({ ...g, items: (only ? needed : shown).filter((s) => s.group === g.key) })).filter((g) => g.items.length);
+  /** Scroll to the next document that still needs something, in the order on the page, and flash it. */
+  function goNext() {
+    if (!needed.length) return;
+    const order = groups.flatMap((g) => g.items).filter((s) => needed.some((n) => n.code === s.code));
+    jumped.current = (jumped.current + 1) % order.length;
+    const target = order[jumped.current];
+    setOpened((o) => new Set(o).add(target.code));
+    setFlash(target.code);
+    setTimeout(() => document.getElementById(`hv-${target.code}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 30);
+    setTimeout(() => setFlash((f) => (f === target.code ? null : f)), 2500);
+  }
   const rowOf = (code: SlotCode) => v.slots.find((s) => s.code === code)!;
 
   /** What a row's main button does: its fix, else open the document. */
   function fix(s: SlotView, f: Fix) {
     switch (f) {
       case 'job':
+        return setSheet({ kind: 'details' });
       case 'paperwork':
         return openTab('overview');
       case 'settings':
@@ -393,7 +410,7 @@ export function HandoverTab({
     );
     if (!wide)
       return (
-        <li key={s.code} className={`hv-row hv-row--${s.state}`}>
+        <li key={s.code} id={`hv-${s.code}`} className={`hv-row hv-row--${s.state}${flash === s.code ? ' is-flash' : ''}`}>
           <button type="button" className="hv-row__tap" onClick={() => setSheet({ kind: 'row', code: s.code })}>
             {head}
           </button>
@@ -401,7 +418,7 @@ export function HandoverTab({
       );
     if (s.state === 'complete' && !opened.has(s.code))
       return (
-        <li key={s.code} className={`hv-row hv-row--${s.state} hv-row--compact`}>
+        <li key={s.code} id={`hv-${s.code}`} className={`hv-row hv-row--${s.state} hv-row--compact${flash === s.code ? ' is-flash' : ''}`}>
           <button type="button" className="hv-row__fold" onClick={() => toggle(s.code)} aria-expanded={false}>
             <Mark state="complete" />
             <b>{s.title}</b>
@@ -419,7 +436,7 @@ export function HandoverTab({
         </li>
       );
     return (
-      <li key={s.code} className={`hv-row hv-row--${s.state}`}>
+      <li key={s.code} id={`hv-${s.code}`} className={`hv-row hv-row--${s.state}${flash === s.code ? ' is-flash' : ''}`}>
         <div className="hv-row__head">{head}</div>
         {s.state === 'complete' && (
           <button type="button" className="crm-chipbtn hv-row__less" onClick={() => toggle(s.code)}>
@@ -446,6 +463,16 @@ export function HandoverTab({
             <span style={{ width: `${pct}%` }} />
           </div>
           <p className="hv-target">{v.target}</p>
+          {needed.length > 0 && (
+            <div className="hv-needs">
+              <button type="button" className="crm-btn crm-btn--solar crm-btn--small" onClick={goNext}>
+                Next one needed ({needed.length}) →
+              </button>
+              <label className="hv-needs__only">
+                <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Show only what’s needed
+              </label>
+            </div>
+          )}
           <p className="hv-packline">
             {packLine}
             {v.pack?.document_id && (
@@ -669,6 +696,19 @@ export function HandoverTab({
       )}
       {sheet?.kind === 'na' && <NotNeededSheet projectId={projectId} slot={sheet.code} reasons={rowOf(sheet.code).reasons} onClose={() => setSheet(null)} onDone={(x) => done(x, 'Marked not needed.')} />}
       {sheet?.kind === 'sign' && <SignDesignSheet projectId={projectId} me={me} declaration={v.summaryDeclaration} onClose={() => setSheet(null)} onDone={(x) => done(x, 'Design part signed.')} />}
+      {sheet?.kind === 'details' && (
+        <DetailsSheet
+          projectId={projectId}
+          fields={v.details}
+          onClose={() => setSheet(null)}
+          onSaved={() => {
+            setSheet(null);
+            setNotice('Job details saved.');
+            onChanged();
+            void reload();
+          }}
+        />
+      )}
       {sheet?.kind === 'values' && (
         <ValuesSheet
           projectId={projectId}
@@ -807,6 +847,49 @@ function TechPicker({ projectId, onSaved }: { projectId: string; onSaved: () => 
       </div>
       {err && <p className="crm-small">{err}</p>}
     </section>
+  );
+}
+
+/** The job's equipment details (models, sizes, MPAN) typed here, saved on the job: no trip to Job details. */
+function DetailsSheet({ projectId, fields, onClose, onSaved }: { projectId: string; fields: { key: string; label: string; value: string; num: boolean }[]; onClose: () => void; onSaved: () => void }) {
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, f.value])));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function save() {
+    setBusy(true);
+    setErr('');
+    try {
+      const system: Record<string, string | number> = {};
+      for (const f of fields) {
+        const t = (vals[f.key] ?? '').trim();
+        if (!t || t === f.value) continue;
+        if (f.num && !Number.isFinite(Number(t))) throw new Error(`${f.label} needs a number.`);
+        system[f.key] = f.num ? Number(t) : t;
+      }
+      if (!Object.keys(system).length) return onClose();
+      await send(`/api/crm/projects/${projectId}`, 'PATCH', { system });
+      onSaved();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Not saved');
+      setBusy(false);
+    }
+  }
+  return (
+    <PlainSheet label="Job details" onClose={onClose}>
+      <h2>Job details</h2>
+      <p className="crm-muted crm-small">What was fitted. The product manuals, the summary and the certificates read these. Fill in what you know: blanks are left as they are.</p>
+      {fields.map((f) => (
+        <div key={f.key}>
+          <label className="crm-label" htmlFor={`hv-d-${f.key}`}>{f.label}</label>
+          <input id={`hv-d-${f.key}`} className="crm-input" inputMode={f.num ? 'decimal' : undefined} value={vals[f.key] ?? ''} onChange={(e) => setVals((x) => ({ ...x, [f.key]: e.target.value }))} />
+        </div>
+      ))}
+      {err && <p className="crm-banner crm-banner--err">{err}</p>}
+      <div className="crm-actions">
+        <button type="button" className="crm-btn crm-btn--solar" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="crm-btn crm-btn--ghost" onClick={onClose}>Cancel</button>
+      </div>
+    </PlainSheet>
   );
 }
 

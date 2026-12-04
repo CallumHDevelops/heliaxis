@@ -103,6 +103,9 @@ export type Entry = {
   body: string | null;
   meta: Record<string, unknown> | null;
   by: string | null;
+  /** Who did it: their profile id (for the avatar colour), or none for the customer or something automatic. */
+  by_id?: string | null;
+  who?: 'staff' | 'customer' | 'auto';
   at: string;
   /** Logged on another of the customer's jobs. */
   other_project?: string | null;
@@ -220,8 +223,10 @@ export type Area = 'crm' | 'projects';
 
 /** The tab a job opens on (spec 4.3): Overview for projects, Activity for opportunities (and Lost jobs). */
 export function defaultTab(stage: string, area: Area): Tab {
-  if (stage === 'lost') return 'activity';
-  return isProjectStage(stage) || area === 'projects' ? 'overview' : 'activity';
+  // Activity first, for every job: what's been said and done is what the office opens a job for.
+  void area;
+  void stage;
+  return 'activity';
 }
 
 /** 'Tue 3 Nov, 11:45' in UK time. */

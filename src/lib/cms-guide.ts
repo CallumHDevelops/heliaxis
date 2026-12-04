@@ -7,11 +7,27 @@
  * CMS changes, change the lesson that names it. Last checked: November 2026.
  */
 
+import { CMS_LEARN } from './cms-guide-learn';
+
 export type GuideLink = { label: string; href: string };
 export type Step = { text: string; open?: GuideLink; adminOnly?: boolean };
 export type Callout = { kind: 'watch' | 'tip'; title: string; text: string };
 export type Question = { q: string; options: string[]; answer: number; why: string };
 export type Table = { head: [string, string]; rows: [string, string][] };
+/** One part of a lesson's teaching, read before the steps: what the screen is, how to use it, how to read it, what goes wrong. */
+export type Section = {
+  title: string;
+  /** Where in HAP this happens, e.g. "CMS > Manage CMS". */
+  where?: string;
+  /** Paragraphs. */
+  body: string[];
+  /** A numbered walk-through: do this, then this. */
+  how?: string[];
+  /** Bullets: things to look for, or common mistakes. */
+  points?: string[];
+  /** A worked example, in a box. */
+  example?: string;
+};
 
 export type Lesson = {
   id: string;
@@ -22,7 +38,10 @@ export type Lesson = {
   table?: Table;
   stepsTitle: string;
   steps: Step[];
+  /** The teaching: read this before the steps. Filled in from the course's learn file. */
+  learn?: Section[];
   callouts: Callout[];
+  /** Asked together in the final quiz at the end of the course, not inside the lesson. */
   quiz: Question[];
   help: GuideLink[];
 };
@@ -505,6 +524,8 @@ export const LESSONS: Lesson[] = [
   },
 ];
 
+for (const l of LESSONS) l.learn = CMS_LEARN[l.id];
+
 /* ── Progress (kept in the browser) ──────────────────────────────────────────────── */
 
 export type Progress = {
@@ -548,25 +569,31 @@ export type LessonCounts = { steps: number; stepsDone: number; quiz: number; qui
 export function lessonCounts(l: Lesson, p: Progress): LessonCounts {
   const stepsDone = l.steps.filter((_, i) => p.steps[itemKey(l.id, i)]).length;
   const quizDone = l.quiz.filter((_, i) => p.quiz[itemKey(l.id, i)]).length;
-  return { steps: l.steps.length, stepsDone, quiz: l.quiz.length, quizDone, done: stepsDone === l.steps.length && quizDone === l.quiz.length, started: stepsDone + quizDone > 0 };
+  // A lesson is done when its steps are ticked. The quiz is taken once, at the end of the course.
+  return { steps: l.steps.length, stepsDone, quiz: l.quiz.length, quizDone, done: stepsDone === l.steps.length, started: stepsDone + quizDone > 0 };
 }
 
-export function totals(p: Progress, lessons: Lesson[] = LESSONS): { done: number; total: number; pct: number; lessonsDone: number; lessons: number } {
+export function totals(p: Progress, lessons: Lesson[] = LESSONS): { done: number; total: number; pct: number; lessonsDone: number; lessons: number; quizDone: number; quizTotal: number; quizPassed: boolean } {
   let done = 0;
   let total = 0;
   let lessonsDone = 0;
+  let quizDone = 0;
+  let quizTotal = 0;
   for (const l of lessons) {
     const c = lessonCounts(l, p);
+    quizDone += c.quizDone;
+    quizTotal += c.quiz;
     done += c.stepsDone + c.quizDone;
     total += c.steps + c.quiz;
     if (c.done) lessonsDone++;
   }
-  return { done, total, pct: total ? Math.round((done / total) * 100) : 0, lessonsDone, lessons: lessons.length };
+  return { done, total, pct: total ? Math.round((done / total) * 100) : 0, lessonsDone, lessons: lessons.length, quizDone, quizTotal, quizPassed: quizTotal > 0 && quizDone === quizTotal };
 }
 
 /** Records the day everything was first finished (and forgets it if something is unticked later). */
 function withFinish(p: Progress, today: string, lessons: Lesson[]): Progress {
-  const all = totals(p, lessons).lessonsDone === lessons.length;
+  const t = totals(p, lessons);
+  const all = t.lessonsDone === lessons.length && t.quizDone === t.quizTotal;
   return { ...p, finishedAt: all ? p.finishedAt || today : '' };
 }
 
@@ -607,20 +634,25 @@ function printWindow(title: string, body: string): string {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${PRINT_CSS}</style></head><body>${body}<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},250)})</script></body></html>`;
 }
 
+function sectionHtml(sec: Section): string {
+  return `<h3>${esc(sec.title)}${sec.where ? ` <span class="help">(${esc(sec.where)})</span>` : ''}</h3>${sec.body.map((t) => `<p>${esc(t)}</p>`).join('')}${sec.how?.length ? `<ol class="how">${sec.how.map((h, i) => `<li>${i + 1}. ${esc(h)}</li>`).join('')}</ol>` : ''}${sec.points?.length ? `<ul>${sec.points.map((h) => `<li>- ${esc(h)}</li>`).join('')}</ul>` : ''}${sec.example ? `<div class="note"><b>Example</b>${esc(sec.example)}</div>` : ''}`;
+}
+
 /** The whole guide as one printable page: empty tick boxes, quiz questions, and the answers on the last page for whoever is training. */
 export function guideHtml(course: Course = CMS_COURSE): string {
   const LESSONS_ = course.lessons;
   const lessons = LESSONS_.map((l, n) => {
     const table = l.table ? `<table><tr><th>${esc(l.table.head[0])}</th><th>${esc(l.table.head[1])}</th></tr>${l.table.rows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</table>` : '';
     return `<section><h2>Lesson ${n + 1}: ${esc(l.title)} <span class="badge">${l.minutes} min</span></h2>
-<p class="goal">${esc(l.goal)}</p>${l.read.map((t) => `<p>${esc(t)}</p>`).join('')}${table}
+<p class="goal">${esc(l.goal)}</p>${l.read.map((t) => `<p>${esc(t)}</p>`).join('')}${(l.learn ?? []).map(sectionHtml).join('')}${table}
 <h3>${esc(l.stepsTitle)}</h3><ol>${l.steps.map((s) => `<li class="step"><span class="box"></span><span>${esc(s.text)}${s.adminOnly ? '<span class="badge">Admins only</span>' : ''}${s.open ? ` <span class="help">(${esc(s.open.href)})</span>` : ''}</span></li>`).join('')}</ol>
 ${l.callouts.map((c) => `<div class="note ${c.kind}"><b>${c.kind === 'watch' ? 'Watch out: ' : 'Good to know: '}${esc(c.title)}</b>${esc(c.text)}</div>`).join('')}
-<h3>Check yourself</h3>${l.quiz.map((q, qi) => `<div class="q"><b>${qi + 1}. ${esc(q.q)}</b>${q.options.map((o, oi) => `<div class="opt">${LETTERS[oi]}. ${esc(o)}</div>`).join('')}</div>`).join('')}
+
 <p class="help">More detail: ${l.help.map((h) => `${esc(h.label)} (${esc(h.href)})`).join('; ')}</p></section>`;
   }).join('');
+  const quiz = LESSONS_.map((l, n) => `<h3>Lesson ${n + 1}: ${esc(l.title)}</h3>${l.quiz.map((q, qi) => `<div class="q"><b>${qi + 1}. ${esc(q.q)}</b>${q.options.map((o, oi) => `<div class="opt">${LETTERS[oi]}. ${esc(o)}</div>`).join('')}</div>`).join('')}`).join('');
   const answers = LESSONS_.map((l, n) => `<p><b>Lesson ${n + 1}.</b> ${l.quiz.map((q, qi) => `${qi + 1}: ${LETTERS[q.answer]}`).join(', ')}</p>`).join('');
-  const body = `<h1>Heliaxis ${esc(course.title)}</h1><p class="sub">${esc(course.intro)} ${LESSONS_.length} lessons, about ${LESSONS_.reduce((a, l) => a + l.minutes, 0)} minutes in all. The interactive version is in HAP: ${esc(course.where)}. Last checked ${esc(course.checked)}.</p>${lessons}<section class="key"><h2>Answers (for whoever is training)</h2>${answers}</section>`;
+  const body = `<h1>Heliaxis ${esc(course.title)}</h1><p class="sub">${esc(course.intro)} ${LESSONS_.length} lessons, about ${LESSONS_.reduce((a, l) => a + l.minutes, 0)} minutes in all. The interactive version is in HAP: ${esc(course.where)}. Last checked ${esc(course.checked)}.</p>${lessons}<section><h2>Final quiz</h2><p>Do this once every lesson is finished.</p>${quiz}</section><section class="key"><h2>Answers (for whoever is training)</h2>${answers}</section>`;
   return printWindow(`Heliaxis ${course.title}`, body);
 }
 
@@ -631,7 +663,7 @@ export function completionHtml(p: Progress, course: Course = CMS_COURSE): string
   const body = `<h1>${esc(course.title)} completed</h1><p class="sub">Heliaxis, heliaxis.co.uk</p>
 <p><b>${esc(p.name || 'Name not entered')}</b> has worked through the Heliaxis ${esc(course.title)}${when ? ` (completed ${esc(when)})` : ''}.</p>
 <p>${t.lessonsDone} of ${t.lessons} lessons, ${t.done} of ${t.total} steps and quiz questions.</p>
-<table><tr><th>Lesson</th><th>Steps</th><th>Quiz</th></tr>${course.lessons.map((l) => {
+<table><tr><th>Lesson</th><th>Steps</th><th>Final quiz</th></tr>${course.lessons.map((l) => {
     const c = lessonCounts(l, p);
     return `<tr><td>${esc(l.title)}</td><td>${c.stepsDone} of ${c.steps}</td><td>${c.quizDone} of ${c.quiz}</td></tr>`;
   }).join('')}</table>

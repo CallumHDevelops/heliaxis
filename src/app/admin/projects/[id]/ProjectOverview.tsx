@@ -1056,6 +1056,9 @@ function InstallRequest({ rec, actions }: { rec: RecordData; actions: OverviewAc
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   if (!asked && !confirmed && !isProjectStage(p.stage)) return null;
+  // Once it's been installed there is nothing left to ask for: no date, no pin.
+  const installed = ['commissioning', 'handover', 'complete'].includes(p.stage);
+  if (installed && !asked && !confirmed) return null;
   const words = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
   const post = async (what: string, body: Record<string, unknown>) => {
@@ -1124,12 +1127,12 @@ function InstallRequest({ rec, actions }: { rec: RecordData; actions: OverviewAc
         ) : (
           <p className="crm-muted">No date asked for yet. Set the install date under Dates and team, or send them the link to pick one.</p>
         )}
-        <p className="crmr-lines">
+        {!installed && <p className="crmr-lines">
           <span>
             <b>Pin:</b> {hasPin ? 'confirmed by the customer' : 'not confirmed yet'}
           </span>
-        </p>
-        {!hasPin && (
+        </p>}
+        {!hasPin && !installed && (
           <div className="crm-actions">
             <button type="button" className="crm-btn crm-btn--ghost crm-btn--small" disabled={!!busy} onClick={() => void post('pin', { action: 'ask_pin' })}>
               {busy === 'pin' ? 'Sending…' : 'Ask them to confirm the pin'}

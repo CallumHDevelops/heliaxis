@@ -1,0 +1,19 @@
+{
+  "id": "aai-transcript-1",
+  "status": "completed",
+  "speech_model_used": "assemblyai-stt-3-7",
+  "language_code": "en_uk",
+  "audio_duration": 372,
+  "text": "Good afternoon, Heliaxis, Cory speaking. Hi Cory, it's Sarah Jones, you came out to survey last week. ...",
+  "utterances": [
+    { "speaker": "A", "start": 400, "end": 2900, "text": "Good afternoon, Heliaxis, Cory speaking.", "confidence": 0.95 },
+    { "speaker": "B", "start": 3100, "end": 9000, "text": "Hi Cory, it's Sarah Jones, you came out to survey last week about the solar and the battery.", "confidence": 0.93 },
+    { "speaker": "A", "start": 42000, "end": 52000, "text": "So for the six kilowatt system with the ten kilowatt hour battery it comes to eight thousand nine hundred and fifty.", "confidence": 0.94 },
+    { "speaker": "B", "start": 130000, "end": 136000, "text": "Okay. And can we spread the cost at all?", "confidence": 0.92 },
+    { "speaker": "B", "start": 200000, "end": 204000, "text": "Will the scaffolding be extra?", "confidence": 0.95 },
+    { "speaker": "A", "start": 205000, "end": 209000, "text": "No, the scaffolding is included in that price.", "confidence": 0.95 },
+    { "speaker": "A", "start": 295000, "end": 300000, "text": "I'll get the written quote over to you by Friday.", "confidence": 0.96 },
+    { "speaker": "B", "start": 310000, "end": 314000, "text": "Lovely. I'll have a chat with my husband.", "confidence": 0.94 },
+    { "speaker": "B", "start": 330000, "end": 336000, "text": "My email is jones dot family at example dot com.", "confidence": 0.9 }
+  ]
+}

@@ -14,13 +14,16 @@ export async function currentThread(userId: string) {
   return data?.[0] as { id: string; messages: Msg[] } | undefined;
 }
 
+/** The note saved in place of an attached picture (see images.ts) reads as a short marker on screen, not as the model's instruction. */
+export const showPictureNote = (text: string) => text.replace(/\s*\[The user attached [^\]]*\]\s*$/, '\n\n📎 Attachment').trim();
+
 /** What to show: the user's words and Metis's replies (tool calls and thinking left out). */
 export function visibleMessages(messages: Msg[]) {
   const out: { role: 'user' | 'assistant'; text: string }[] = [];
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue;
     if (typeof m.content === 'string') {
-      if (m.content.trim()) out.push({ role: m.role, text: m.content });
+      if (m.content.trim()) out.push({ role: m.role, text: m.role === 'user' ? showPictureNote(m.content) : m.content });
       continue;
     }
     const text = m.content
@@ -31,7 +34,7 @@ export function visibleMessages(messages: Msg[]) {
     // Several assistant steps in one answer read as one bubble.
     const prev = out[out.length - 1];
     if (m.role === 'assistant' && prev?.role === 'assistant') prev.text += `\n\n${text}`;
-    else out.push({ role: m.role, text });
+    else out.push({ role: m.role, text: m.role === 'user' ? showPictureNote(text) : text });
   }
   return out;
 }

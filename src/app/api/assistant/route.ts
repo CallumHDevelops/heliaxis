@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { crmSession, json } from '@/lib/crm/server';
 import { assistantConfigured, runAssistant } from '@/lib/assistant/run';
 import { validateImages } from '@/lib/assistant/images';
+import { loadUploads } from '@/lib/assistant/uploads';
 import { currentThread as thread, visibleMessages as visible } from '@/lib/assistant/thread';
 
 export const dynamic = 'force-dynamic';
@@ -24,8 +25,11 @@ export async function POST(req: Request) {
   if (!assistantConfigured()) return json({ error: 'Add ANTHROPIC_API_KEY in Vercel to switch the assistant on.' }, 400);
   const b = await req.json().catch(() => ({}));
   const text = typeof b.text === 'string' ? b.text.trim().slice(0, 8000) : '';
-  const pics = validateImages(b.images);
-  if (!pics.ok) return json({ error: pics.error }, 400);
+  const small = validateImages(b.images);
+  if (!small.ok) return json({ error: small.error }, 400);
+  const big = await loadUploads(s.user.id, b.files);
+  if (!big.ok) return json({ error: big.error }, 400);
+  const pics = { ok: true as const, images: [...small.images, ...big.images].slice(0, 4) };
   if (!text && !pics.images.length) return json({ error: 'Say something first.' }, 400);
 
   const db = createAdminClient();

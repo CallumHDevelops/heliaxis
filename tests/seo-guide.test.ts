@@ -41,7 +41,7 @@ describe('Search course content', () => {
   });
 
   it('makes no claim the portal cannot back, and uses no emoji', () => {
-    const all = SEO_LESSONS.flatMap((l) => [l.title, l.goal, ...l.read, ...l.steps.map((s) => s.text), ...l.callouts.flatMap((c) => [c.title, c.text]), ...l.quiz.flatMap((q) => [q.q, ...q.options, q.why]), ...(l.table ? l.table.rows.flat() : [])]);
+    const all = SEO_LESSONS.flatMap((l) => [l.title, l.goal, ...l.read, ...l.steps.map((s) => s.text), ...l.callouts.flatMap((c) => [c.title, c.text]), ...l.quiz.flatMap((q) => [q.q, ...q.options, q.why]), ...(l.table ? l.table.rows.flat() : []), ...(l.learn ?? []).flatMap((x) => [x.title, ...x.body, ...(x.how ?? []), ...(x.points ?? []), x.example ?? ''])]);
     for (const t of all) expect(/\p{Extended_Pictographic}/u.test(t), t).toBe(false);
     const text = all.join(' ');
     // Thresholds the lessons quote, which must match the code.
@@ -74,5 +74,14 @@ describe('courses share one engine', () => {
     expect(guideHtml(SEO_COURSE)).toContain('Search and content course');
     expect(guideHtml(SEO_COURSE)).toContain('Academy › Search and content course');
     expect(completionHtml({ ...emptyProgress(), name: 'Sam' }, SEO_COURSE)).toContain('Search and content course completed');
+  });
+});
+
+describe('SEO course teaching', () => {
+  it('teaches every lesson in depth before the quiz', () => {
+    for (const l of SEO_LESSONS) {
+      expect((l.learn ?? []).length, l.id).toBeGreaterThanOrEqual(4);
+      for (const x of l.learn ?? []) expect(x.body.length + (x.how?.length ?? 0) + (x.points?.length ?? 0) + (x.example ? 1 : 0), x.title).toBeGreaterThan(0);
+    }
   });
 });

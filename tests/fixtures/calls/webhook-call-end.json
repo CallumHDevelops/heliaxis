@@ -1,0 +1,10 @@
+{
+  "id": "1c8b83a7c690084224ec3984515bc1a2",
+  "datetime": "2026-12-03T14:38:24.969Z",
+  "to": "+441633000000",
+  "from": "+447700900123",
+  "cause": "ANSWERED",
+  "callRecordingUrl": "https://api.rinkel.com/v1/call-recordings/64a7e60337ee34ea78e5325c/stream",
+  "voicemailUrl": null,
+  "users": ["507f1f77bcf86cd799439011"]
+}

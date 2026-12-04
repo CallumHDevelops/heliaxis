@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { cookies } from 'next/headers';
 import type { ReactNode } from 'react';
+import { DialBar } from '@/components/admin/dialler/DialBar';
 import { MetisFloat } from '@/components/admin/MetisFloat';
 import { SearchHotkey } from '@/components/admin/GlobalSearch';
 import { DockFrame } from '@/components/admin/whatsapp/DockFrame';
@@ -38,6 +39,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     >
       {children}
       {(canAccess(profile, 'enquiries') || canAccess(profile, 'crm')) && <SearchHotkey />}
+      {canAccess(profile, 'crm') && <DialBar />}
       {canAccess(profile, 'crm') && <MetisFloat firstName={(profile?.full_name || profile?.email || '').split(/[\s@]/)[0]} />}
     </DockFrame>
   );

@@ -26,6 +26,8 @@ export type FlowView = {
   who?: string;
   note?: string | null;
   submitted?: boolean;
+  /** Whether the job has a design uploaded. */
+  design?: { uploaded: boolean };
 };
 
 type Q = TemplateField & { section: string };
@@ -55,6 +57,7 @@ export function FormFlow({
   finish,
   onClose,
   who,
+  uploadDesign,
 }: {
   view: FlowView;
   /** Save these answers (returns the view as it now is). */
@@ -64,6 +67,8 @@ export function FormFlow({
   onClose?: () => void;
   /** Whose name to suggest for the signature. */
   who?: string;
+  /** Upload the job's design (offered on the figures that come from it, when none has been uploaded). */
+  uploadDesign?: (file: File) => Promise<void>;
 }) {
   const t = view.template;
   // Pre-filled answers from the job ({{customer}}, {{commissioned}}…), only where nothing is answered yet; saved like any answer.
@@ -77,6 +82,15 @@ export function FormFlow({
   }, [t, view]);
   const [answers, setAnswers] = useState<Answers>(() => ({ ...view.answers, ...prefilled }));
   const [help, setHelp] = useState(false);
+  // Answers that arrive after the form opened (read from an uploaded design) fill blanks only: never over what's being typed.
+  useEffect(() => {
+    setAnswers((cur) => {
+      const next = { ...cur };
+      let changed = false;
+      for (const [k, v] of Object.entries(view.answers)) if (blank(cur[k]) && !blank(v)) { next[k] = v; changed = true; }
+      return changed ? next : cur;
+    });
+  }, [view.answers]);
   const [screen, setScreen] = useState<Screen>(view.status === 'done' || view.submitted ? { at: 'done' } : { at: 'intro' });
   const [dir, setDir] = useState<1 | -1>(1);
   const [err, setErr] = useState('');
@@ -133,7 +147,7 @@ export function FormFlow({
     if (screen.at !== 'q') return;
     const q = questions[screen.i];
     if (q?.required && blank(answers[q.key])) return setErr('This one’s needed. Answer it to carry on.');
-    if (q?.kind === 'number' && !blank(answers[q.key]) && !isNa(answers[q.key]) && !Number.isFinite(Number(answers[q.key]))) return setErr('That needs to be a number, or Not applicable.');
+    if (q?.kind === 'number' && !blank(answers[q.key]) && !isNa(answers[q.key]) && !Number.isFinite(Number(answers[q.key])) && !(q.openEnded && /^[<>]\s*\d+(\.\d+)?$/.test(String(answers[q.key]).trim()))) return setErr('That needs to be a number, or Not applicable.');
     if (q && !q.required && blank(answers[q.key])) return setErr('Answer it, or choose Not applicable.');
     go(screen.i + 1 < questions.length ? { at: 'q', i: screen.i + 1 } : { at: 'review' });
   };
@@ -280,6 +294,19 @@ export function FormFlow({
                 />
                 {q.kind === 'number' && q.unit && <span className="ff-unit">{q.unit}</span>}
               </div>
+            )}
+            {q.suggest && q.suggest.length > 0 && (
+              <div className="ff-suggest" role="group" aria-label="Recommended answers">
+                <span>Typical:</span>
+                {q.suggest.map((x) => (
+                  <button key={x} type="button" className={`ff-chip${String(val) === x ? ' is-on' : ''}`} onClick={() => { set(q.key, x); setErr(''); input.current?.focus(); }}>
+                    {x}{q.kind === 'number' && q.unit ? ` ${q.unit}` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+            {q.fromDesign && uploadDesign && view.design && (
+              <DesignUpload uploaded={view.design.uploaded} upload={uploadDesign} />
             )}
             {q.kind === 'long' && (
               <textarea ref={input} className="ff-input ff-long" rows={4} value={val} onChange={(e) => set(q.key, e.target.value)} placeholder="Type your answer here…" aria-label={q.label} />
@@ -429,6 +456,44 @@ function Left({ left, questions, go }: { left: Q[]; questions: Q[]; go: (i: numb
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** Under a figure that comes from the design: upload the design now if the job has none (then it is on the job, for everyone). */
+function DesignUpload({ uploaded, upload }: { uploaded: boolean; upload: (file: File) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+  if (uploaded || done) return <p className="ff-lede">✓ The design is uploaded to this job.</p>;
+  return (
+    <div className="ff-design">
+      <p className="ff-lede">No design has been uploaded for this job yet. If you have it, upload it here and it goes on the job.</p>
+      <label className="ff-btn ff-design__btn">
+        {busy ? 'Uploading…' : 'Upload the design'}
+        <input
+          type="file"
+          hidden
+          disabled={busy}
+          accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,application/pdf,image/*"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            setBusy(true);
+            setErr('');
+            try {
+              await upload(f);
+              setDone(true);
+            } catch (x) {
+              setErr(x instanceof Error ? x.message : 'The upload did not finish. Try again.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </label>
+      {err && <p className="ff-help" role="alert">{err}</p>}
     </div>
   );
 }

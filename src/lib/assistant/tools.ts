@@ -19,6 +19,9 @@ import { QUOTE_NAMES, QUOTE_TOOLS, runQuoteTool } from './quote-tools';
 import { CONTRACT_NAMES, CONTRACT_TOOLS, runContractTool } from './contract-tools';
 import { QUOTE_EDIT_NAMES, QUOTE_EDIT_TOOLS, runQuoteEditTool } from './quote-edit-tools';
 import { DIARY_NAMES, DIARY_TOOLS, runDiaryTool } from './diary-tools';
+import { FORM_NAMES, FORM_TOOLS, runFormTool } from './form-tools';
+import { GAP_NAMES, GAP_TOOLS, runGapTool } from './gap-tools';
+import { ORG_NAMES, ORG_TOOLS, runOrgTool } from './org-tools';
 import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
 import { SCHEDULE_NAMES, SCHEDULE_TOOLS, runScheduleTool } from './schedule-tools';
 import { PREDICT_NAMES, PREDICT_TOOLS, runPredictTool } from './predict-tools';
@@ -54,6 +57,9 @@ export const TOOLS: Anthropic.Tool[] = [
   ...QUOTE_EDIT_TOOLS,
   ...DIARY_TOOLS,
   ...MAIL_TOOLS,
+  ...ORG_TOOLS,
+  ...GAP_TOOLS,
+  ...FORM_TOOLS,
   ...SCHEDULE_TOOLS,
   ...CRM_EDIT_TOOLS,
   ...PREDICT_TOOLS,
@@ -203,13 +209,24 @@ async function project(id: string) {
   return data;
 }
 
-export async function runTool(name: string, input: Input, me: Actor, actions: AssistantAction[]): Promise<string> {
+/** A model sometimes writes the word "null" (or "none") for nothing; it must never be saved as a value (an email of "null"). */
+export function noNullWords(input: Input): Input {
+  const out: Input = {};
+  for (const [k, v] of Object.entries(input ?? {})) out[k] = typeof v === 'string' && /^\s*(null|none|n\/a|undefined)\s*$/i.test(v) ? '' : v;
+  return out;
+}
+
+export async function runTool(name: string, rawInput: Input, me: Actor, actions: AssistantAction[]): Promise<string> {
+  const input = noNullWords(rawInput);
+  if (GAP_NAMES.has(name)) return runGapTool(name, input, me);
   if (LOOKUP_NAMES.has(name)) return runLookup(name, input, me);
   if (DESIGN_NAMES.has(name)) return runDesignTool(name, input, me);
   if (QUOTE_NAMES.has(name)) return runQuoteTool(name, input, me, actions);
   if (CONTRACT_NAMES.has(name)) return runContractTool(name, input, me, actions);
   if (QUOTE_EDIT_NAMES.has(name)) return runQuoteEditTool(name, input, me, actions);
   if (DIARY_NAMES.has(name)) return runDiaryTool(name, input, me, actions);
+  if (FORM_NAMES.has(name)) return runFormTool(name, input, me, actions);
+  if (ORG_NAMES.has(name)) return runOrgTool(name, input, me, actions);
   if (MAIL_NAMES.has(name)) return runMailTool(name, input, me);
   if (SCHEDULE_NAMES.has(name)) return runScheduleTool(name, input, me, actions);
   if (PREDICT_NAMES.has(name)) return runPredictTool(name, input);
@@ -494,7 +511,8 @@ export async function runTool(name: string, input: Input, me: Actor, actions: As
       if (!(await orgsReady())) return NOT_READY;
       const orgId = s(input.organisation_id) || null;
       if (orgId && !isUuid(orgId)) return 'Unknown organisation_id: use find_organisation.';
-      const clean = cleanContact({ name: s(input.name), role: s(input.role), mobile: s(input.mobile), email: s(input.email) }, true);
+      const nz = (v: unknown) => (/^(null|none|n\/a|undefined|-)$/i.test(s(v)) ? '' : s(v)); // never save the word "null"
+      const clean = cleanContact({ name: s(input.name), role: nz(input.role), mobile: nz(input.mobile), email: nz(input.email) }, true);
       if (!clean.ok) return clean.error;
       const r = await createContact(db, clean.fields, orgId, !!orgId && input.make_primary === true, me.id);
       if (!r.ok) return r.status === 404 ? 'Unknown organisation_id: use find_organisation.' : `Not saved: ${r.error}`;

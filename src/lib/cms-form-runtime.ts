@@ -330,6 +330,9 @@ type GallerySlide = { src: string; style: string; loc: string };
  * does nothing for people who ask for reduced motion or when a gallery has fewer than three photos. A block can opt out with
  * data-rotate="0". Returns a function that stops it.
  */
+/** Tiles on show in the gallery grid: one big and four small. Extra photos rotate in from the pool. */
+export const GALLERY_SHOW = 5;
+
 export function initGalleryRotation(root?: ParentNode | Document | null, every = 5000): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return () => {};
@@ -338,11 +341,27 @@ export function initGalleryRotation(root?: ParentNode | Document | null, every =
   scope.querySelectorAll<HTMLElement>('.pv-gallery .gallery').forEach((g) => {
     const block = g.closest<HTMLElement>('.pv-gallery');
     if (!block || block.dataset.rotate === '0' || block.classList.contains('is-edit') || g.dataset.rotBound) return;
-    const cards = Array.from(g.querySelectorAll<HTMLElement>(':scope > .gcard'));
+    const all = Array.from(g.querySelectorAll<HTMLElement>(':scope > .gcard'));
+    // The tiles on show are the featured one plus the next four. Any further photos wait in the pool and rotate in.
+    const bigAt = Math.max(0, all.findIndex((c) => c.classList.contains('big')));
+    let shown = 0;
+    const cards: HTMLElement[] = [];
+    all.forEach((c, i) => {
+      if (i === bigAt || shown < GALLERY_SHOW - 1) {
+        if (i !== bigAt) shown++;
+        c.classList.remove('gpool');
+        cards.push(c);
+      } else c.classList.add('gpool');
+    });
     const slides: GallerySlide[] = [];
-    for (const c of cards) {
+    const slideOf = new Map<HTMLElement, number>();
+    for (const c of all) {
       const img = c.querySelector<HTMLImageElement>('img');
-      if (!img || !img.getAttribute('src')) return; // a frame with no photo yet: leave the whole gallery alone
+      if (!img || !img.getAttribute('src')) {
+        if (cards.includes(c)) return; // a tile on show with no photo yet: leave the whole gallery alone
+        continue; // an empty frame in the pool is just skipped
+      }
+      slideOf.set(c, slides.length);
       slides.push({ src: img.getAttribute('src') || '', style: img.getAttribute('style') || '', loc: c.querySelector('.loc')?.textContent || '' });
     }
     const n = slides.length;
@@ -380,7 +399,7 @@ export function initGalleryRotation(root?: ParentNode | Document | null, every =
     const tick = () => {
       if (hold || !onScreen || document.hidden) return;
       offset = (offset + 1) % n;
-      cards.forEach((c, i) => window.setTimeout(() => swap(c, slides[(i + offset) % n]), i * 180));
+      cards.forEach((c, i) => window.setTimeout(() => swap(c, slides[((slideOf.get(c) ?? i) + offset) % n]), i * 180));
     };
     const timer = window.setInterval(tick, every);
     const pause = () => {

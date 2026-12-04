@@ -34,6 +34,8 @@ export type FillView = {
   job: { ref: string | null; address: string; customer: string };
   /** A form's first signature line: the person who did the work signs it to finish. */
   signLine: { key: string; label: string } | null;
+  /** Whether the job has a design uploaded (the form offers to upload one when it hasn't). */
+  design?: { uploaded: boolean };
 };
 
 const productsOf = async (db: Db, projectId: string) => {
@@ -66,23 +68,30 @@ async function withoutKnown(db: Db, projectId: string, t: Target['template']): P
   return { ...t, sections: t.sections.map((s) => (s.type === 'fields' ? { ...s, fields: s.fields.filter((f) => !drop.has(f.key)) } : s)) };
 }
 
+/** Has a design been uploaded to this job (a document filed as a design)? */
+export async function hasDesign(db: Db, projectId: string): Promise<boolean> {
+  const { count } = await db.from('crm_documents').select('id', { count: 'exact', head: true }).eq('project_id', projectId).eq('category', 'design').is('archived_at', null);
+  return (count ?? 0) > 0;
+}
+
 export async function fillView(db: Db, projectId: string, code: string): Promise<FillView | null> {
   const t = targetOf(code, await productsOf(db, projectId));
   const job = await jobHeadFor(db, projectId);
   if (!t || !job) return null;
   const merge = { ...mergeValues(job), ...(await jobMerge(db, projectId)) };
   const head = { ref: job.ref, address: job.address.join(', '), customer: job.customer };
+  const design = { uploaded: await hasDesign(db, projectId) };
   if (code === 'HX-HO-02') t.template = await withoutKnown(db, projectId, t.template);
   if (t.kind === 'form') {
     const row = await supabaseStore(db).live(projectId, t.code);
     const v = formView(t.template, row);
     const first = t.template.sections.flatMap((s) => (s.type === 'sign' ? s.signers : []))[0] ?? null;
-    return { code, kind: 'form', title: t.title, template: t.template, answers: v.answers, merge, status: v.status === 'signed' ? 'done' : 'open', job: head, signLine: first };
+    return { code, kind: 'form', title: t.title, template: t.template, answers: v.answers, merge, status: v.status === 'signed' ? 'done' : 'open', job: head, signLine: first, design };
   }
   const { data } = await db.from('handover_slots').select('data').eq('project_id', projectId).eq('slot', code).maybeSingle();
   const values = ((data?.data as { values?: Record<string, string> } | null)?.values ?? {}) as Record<string, string>;
   const answers: Answers = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, valueLabelOf(code, k, v)]));
-  return { code, kind: 'values', title: t.title, template: t.template, answers, merge, status: 'open', job: head, signLine: null };
+  return { code, kind: 'values', title: t.title, template: t.template, answers, merge, status: 'open', job: head, signLine: null, design };
 }
 
 /** Save some answers. */

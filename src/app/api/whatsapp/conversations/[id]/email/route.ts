@@ -33,7 +33,8 @@ export async function POST(req: Request, { params }: Ctx) {
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return json({ error: 'This customer has no email address on file. Add one on their record first.' }, 400);
 
   const mailbox = process.env.MS_MAILBOX || '';
-  const full = `${text}\n\n${emailFooter(mailbox)}`;
+  // { direct: true }: written on purpose (the enquiry panel), not because WhatsApp failed, so no "we tried WhatsApp" line.
+  const full = `${text}\n\n${emailFooter(mailbox, b.direct !== true)}`;
   let graphId: string;
   try {
     graphId = await sendMail({ to, subject, text: full });

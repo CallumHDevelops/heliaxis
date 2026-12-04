@@ -47,6 +47,10 @@ export type TemplateField = {
   unit?: string;
   /** A choice's options, in order. */
   options?: string[];
+  /** One-tap recommended answers shown under the box on the step-by-step screen (typical or expected readings). */
+  suggest?: string[];
+  /** A number that may be written as a limit: ">500" (a meter's over-range) or "<1". */
+  openEnded?: boolean;
   /** A short line under the label, in small type. */
   hint?: string;
   /** Printed in the answer already, from the job: "{{customer}}". */
@@ -61,6 +65,8 @@ export type TemplateField = {
   help?: string;
   /** Worked out for the person filling it in: the product of these earlier numeric answers (they can change it). */
   calc?: string[];
+  /** Comes from the job's design: when no design has been uploaded yet, the step offers to upload it. */
+  fromDesign?: boolean;
 };
 
 export type FieldsSection = {

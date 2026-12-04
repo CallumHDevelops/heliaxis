@@ -13,4 +13,9 @@ describe('WhatsApp to email fallback', () => {
     expect(emailFooter('hello@heliaxis.co.uk')).toContain('hello@heliaxis.co.uk');
     expect(emailSubjectFor('David Morgan')).toBe('David, a message from Heliaxis');
   });
+  it('says WhatsApp was tried only for a real fallback, not an email written from the enquiry panel', () => {
+    expect(emailFooter('hello@heliaxis.co.uk')).toContain('tried to reach you on WhatsApp');
+    expect(emailFooter('hello@heliaxis.co.uk', false)).not.toContain('WhatsApp');
+    expect(emailFooter('hello@heliaxis.co.uk', false)).toContain('reply to this email');
+  });
 });

@@ -48,6 +48,7 @@ export function checkAnswer(f: TemplateField, v: unknown): Checked {
       return s.length > max ? { ok: false, why: `${name} is too long (${max} characters at most).` } : { ok: true, value: s };
     }
     case 'number': {
+      if (f.openEnded && typeof v === 'string' && /^[<>]\s*\d+(\.\d+)?$/.test(v.trim())) return { ok: true, value: v.trim().replace(/\s+/g, '') };
       const n = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v.trim()) : NaN;
       return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, why: `${name} needs a number.` };
     }

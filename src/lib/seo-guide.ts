@@ -5,6 +5,7 @@
  * (src/content/help/search). If a screen, a threshold or the schedule changes, change the lesson that names it.
  */
 import { CMS_COURSE, type Course, type GuideLink, type Lesson } from './cms-guide';
+import { SEO_LEARN } from './seo-guide-learn';
 
 const H = (slug: string, label: string): GuideLink => ({ label, href: `/admin/help/search/${slug}` });
 const S = (path: string, label: string): GuideLink => ({ label, href: `/admin/search${path}` });
@@ -128,9 +129,9 @@ export const SEO_LESSONS: Lesson[] = [
     },
     stepsTitle: 'Practise reading it',
     steps: [
-      { text: 'Open Rankings. Sort by Opportunity. The searches at the top are where reaching number one would bring the most.', open: S('/rankings', 'Open Rankings') },
+      { text: 'Open Rankings and read down the Opportunity column. The searches with the biggest figures are where reaching number one would bring the most.', open: S('/rankings', 'Open Rankings') },
       { text: 'Click any row. The drawer shows the position history over the last 26 runs, the map pack, and the full top 100 with our row highlighted. Look at who sits above us.' },
-      { text: 'Filter to two pages. For one of those searches write down the two pages. Which one should win? Decide, then leave it for the Plan to fix.' },
+      { text: 'Find a search with the two pages chip. Write down the two pages. Which one should win? Decide, then leave it for the Plan to fix.' },
       { text: 'Find Untracked wins. These are searches Google says we rank for that we are not tracking. They come from an estimate that can lag by weeks. Click Track on one worth watching.' },
       { text: 'Find the button Check now, about $0.02. It is a live check of one search, once per 24 hours per person and search, and only admins can press it. Do not press it unless you need today’s answer.', adminOnly: true },
     ],
@@ -403,7 +404,7 @@ export const SEO_LESSONS: Lesson[] = [
       rows: [
         ['DataForSEO', 'A monthly cap, $40 by default, set in Settings › Budget (owner only). Every paid button refuses if spend plus its estimate would pass the cap. Needs you warns at 80%, and the Overview flags a balance under $10.'],
         ['AI writing', 'Drafts and teardown write-ups stop when the month’s AI spend reaches the AI cap set under Social › Costs.'],
-        ['Run now', 'About $0.0072 per tracked search. Admins and owners only, and refused if a run is still waiting.'],
+        ['Run now', 'A small cost per tracked search, shown before you confirm. Admins and owners only, and refused if a run is still waiting.'],
         ['Check now', 'About $0.02 for one live search, once per 24 hours per person and search.'],
       ],
     },
@@ -435,6 +436,8 @@ export const SEO_LESSONS: Lesson[] = [
     help: [H('settings', 'Settings'), H('reports', 'Reports')],
   },
 ];
+
+for (const l of SEO_LESSONS) l.learn = SEO_LEARN[l.id];
 
 export const SEO_COURSE: Course = {
   id: 'seo',

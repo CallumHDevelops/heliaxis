@@ -121,14 +121,14 @@ function moveGalItem(id,key,i,dir){
  (arr||[]).forEach(function(it,ix){it.featured=ix===bl.p.featuredIndex;});
  renderPreview();renderBuild();save();
 }
-function gcardHtml(it,i,big,edit,id,featLabel){
+function gcardHtml(it,i,big,edit,id,featLabel,pool){
  var m=imgResolve(it.img);
  var hasImg=!!m.src;
  var imgPath=id+'.items.'+i+'.img';
  var img=hasImg?mediaFrameHtml(it.img,edit,imgPath):'';
  var fl=(featLabel!=null&&String(featLabel).trim()!=='')?featLabel:'Featured install';
  var ph=hasImg?'':('<span class="ph gcard-pick"'+(edit?' onclick="pvGalImgClick(event,\''+imgPath+'\')" title="Click to add photo"':'')+'>'+GAL_CAM+(big?('<span class="t"'+ce(id+'.featuredLabel',edit)+'>'+esc(fl)+'</span>'):'')+'</span>');
- return '<div class="gcard'+(big?' big':'')+'">'+img+ph+'<span class="loc"'+ce(id+'.items.'+i+'.loc',edit)+'>'+esc(it.loc)+'</span></div>';
+ return '<div class="gcard'+(big?' big':'')+(pool?' gpool':'')+'">'+img+ph+'<span class="loc"'+ce(id+'.items.'+i+'.loc',edit)+'>'+esc(it.loc)+'</span></div>';
 }
 function pvGalImgClick(ev,path){
  ev.stopPropagation();
@@ -511,7 +511,7 @@ function renderBlock(b,edit){
    var gfl=p.featuredLabel!=null?p.featuredLabel:'Featured install';
    var items=Array.isArray(p.items)?p.items:[];
    var gfi=galleryFeaturedIndex(p);
-   var cards=items.map(function(it,i){return gcardHtml(it,i,i===gfi,edit,id,gfl);}).join('');
+   var gOthers=0;var cards=items.map(function(it,i){var gp=!edit&&i!==gfi&&(++gOthers>4);return gcardHtml(it,i,i===gfi,edit,id,gfl,gp);}).join('');
    var subHtml=gsub?('<p'+ce(id+'.sub',edit)+'>'+esc(gsub)+'</p>'):'';
    var gfnHtml=gfn?('<p class="pv-gal-note"'+ce(id+'.footnote',edit)+'>'+esc(gfn)+'</p>'):'';
    return '<div class="pv-gallery"><div class="wrap"><div class="shead center">'+eyebrow(geb,id+'.eyebrow',edit)+'<h2'+ce(id+'.title',edit)+'>'+accentText(gtl)+'</h2>'+subHtml+'</div><div class="gallery">'+cards+'</div>'+gfnHtml+'</div></div>';}

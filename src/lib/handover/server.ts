@@ -1,3 +1,4 @@
+import { detailsFor } from './job-details';
 import 'server-only';
 import { addWorkingDays, ukBankHolidays, ukDay } from '@/lib/bank-holidays';
 import { CRM_BUCKET, DOCS_BUCKET, ensureDocsBucket, ensurePortalToken, logActivity, portalUrl, safeName, siteUrl } from '@/lib/crm/server';
@@ -361,6 +362,8 @@ export type HandoverView = {
   library: { id: string; name: string; kind: string | null; models: string[]; slot: string | null }[];
   gaps: string[];
   models: string[];
+  /** The equipment details for this job's technologies, editable on the pack. */
+  details: { key: string; label: string; value: string; num: boolean }[];
   designDocs: { id: string; name: string }[];
   /** The office's data sheets for the DNO's forms (not in the pack). */
   helpers: { g99Sheet: string | null; g98Sheet: string | null };
@@ -478,6 +481,7 @@ export async function handoverView(db: Db, projectId: string): Promise<HandoverV
     library: f.library.map((x) => ({ id: x.id, name: x.name, kind: x.kind, models: x.models, slot: x.slot })),
     gaps: libraryGapsOf(l),
     models: modelsOf(f),
+    details: detailsFor(f.job.products).map((d) => ({ key: d.key, label: d.label, value: ((x) => (x == null ? '' : String(x)))((f.system as Record<string, unknown>)[d.key]), num: !!d.num })),
     designDocs: l.docs.filter((d) => d.category === 'design' && !d.archived_at && !d.handover_slot).map((d) => ({ id: d.id, name: d.name })),
     helpers: { g99Sheet: l.docs.find((d) => d.generated_key === 'HX-HO-16-SHEET' && !d.archived_at)?.id ?? null, g98Sheet: l.docs.find((d) => d.generated_key === 'HX-HO-15-SHEET' && !d.archived_at)?.id ?? null },
     invoice: { prompted: !!l.pack?.invoice_prompted_at, uploaded: l.docs.some((d) => d.handover_slot === 'HX-HO-18' && !d.archived_at && d.generated_key !== 'HX-HO-18-RECEIPT'), paid: l.invoicePaid },

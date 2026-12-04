@@ -96,6 +96,8 @@ type Org = { id: string; name: string; type: string | null };
 // Your style is learnt once this much of your Sent folder has been read (the whole folder is read, to know what's answered).
 const STYLE_AFTER_DAYS = 180;
 const TRIAGE_AT_ONCE = 4;
+/** Older than this, an email never needs you: it's stored with no reply needed. */
+const STALE_DAYS = 60;
 const ALERT_WITHIN_HOURS = 48;
 const PAGES_PER_RUN = 6;
 const TRIAGE_PER_RUN = 16;
@@ -923,8 +925,16 @@ const THREAD_COLS = 'id, conversation_id, subject, who_name, who_address, enquir
 
 async function triage(ctx: Context, until: number): Promise<number> {
   const { db, box } = ctx;
-  // Everything in the inbox, newest first. While your sent emails are still being read, only conversations as recent
-  // as what's been read so far: an older one might look unanswered when the reply just hasn't been read yet.
+  // Over two months old: nothing's waiting on you any more (you said so). Stored, no AI needed.
+  const stale = new Date(Date.now() - STALE_DAYS * 86_400_000).toISOString();
+  await db
+    .from('mail_threads')
+    .update({ needs_reply: false, state: 'fyi', triaged_for: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq('box_id', box.id)
+    .eq('state', 'new')
+    .lt('last_in_at', stale);
+  // Everything else in the inbox, newest first. While your sent emails are still being read, only conversations as
+  // recent as what's been read so far: an older one might look unanswered when the reply just hasn't been read yet.
   let q = db.from('mail_threads').select(THREAD_COLS).eq('box_id', box.id).eq('state', 'new');
   if (box.sent_before) q = q.gte('last_in_at', box.sent_before);
   const { data: todo } = await q.order('last_in_at', { ascending: false }).limit(TRIAGE_PER_RUN);

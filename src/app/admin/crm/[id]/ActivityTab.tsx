@@ -6,8 +6,11 @@ import { MediaBubble } from '@/components/admin/whatsapp/MediaBubble';
 import { ACTIVITY_LABEL } from '@/lib/crm/stages';
 import { classifyActivity } from '@/lib/projects/feed';
 import { captionOf, type MediaFields } from '@/lib/whatsapp/media-shared';
+import type { CallListItem } from '@/lib/calls/views';
+import { Avatar } from '../Avatar';
+import { CallRow } from '../calls/CallRow';
 import { WaIcon } from '../CrmUi';
-import { dayLabel, firstName, initials, ukDayOf, ukTime } from '../crm-shared';
+import { dayLabel, firstName, ukDayOf, ukTime } from '../crm-shared';
 import { openDock } from '../dock-link';
 import { send, type Entry, type OtherJob } from './record-shared';
 
@@ -97,6 +100,37 @@ export function ActivityTab({
 
   const titleOf = (id: string) => others.find((o) => o.id === id)?.title ?? 'another job';
 
+  // Recorded calls (Rinkel) on this page: their player, transcript and summary come from the calls API.
+  const callIds = useMemo(() => page.map((e) => (e.kind === 'call' && typeof e.meta?.call_id === 'string' ? (e.meta.call_id as string) : null)).filter((x): x is string => !!x), [page]);
+  const [calls, setCalls] = useState<Record<string, CallListItem>>({});
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [callsTick, setCallsTick] = useState(0);
+  const callKey = callIds.join(',');
+  useEffect(() => {
+    if (!callKey) return;
+    let live = true;
+    const load = () =>
+      fetch(`/api/crm/calls?ids=${callKey}`)
+        .then((r) => r.json())
+        .then((j) => {
+          if (!live) return;
+          setCalls(j.calls ?? {});
+          if (typeof j.isAdmin === 'boolean') setIsAdmin(j.isAdmin);
+        })
+        .catch(() => null);
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [callKey, callsTick]);
+  // While any call is still being worked on, look again every 20 seconds.
+  const pending = Object.values(calls).some((c) => !['linked', 'failed', 'skipped', 'analysed'].includes(c.status) && c.kind !== 'missed');
+  useEffect(() => {
+    if (!pending) return;
+    const t = setInterval(() => setCallsTick((n) => n + 1), 20_000);
+    return () => clearInterval(t);
+  }, [pending]);
+
   const scrolled = useRef(false);
   useEffect(() => {
     if (!entry || scrolled.current) return;
@@ -138,7 +172,18 @@ export function ActivityTab({
               it.type === 'wa' ? (
                 <WaRun key={it.run[0].id} run={it.run} highlight={entry} projectId={projectId} onChanged={onChanged} />
               ) : (
-                <Act key={it.e.id} e={it.e} highlight={entry === it.e.id} other={it.e.other_project ? { id: it.e.other_project, title: titleOf(it.e.other_project), base } : null} />
+                <Act
+                  key={it.e.id}
+                  e={it.e}
+                  highlight={entry === it.e.id}
+                  other={it.e.other_project ? { id: it.e.other_project, title: titleOf(it.e.other_project), base } : null}
+                  call={typeof it.e.meta?.call_id === 'string' ? (calls[it.e.meta.call_id as string] ?? null) : null}
+                  isAdmin={isAdmin}
+                  onCallChanged={() => {
+                    setCallsTick((n) => n + 1);
+                    onChanged();
+                  }}
+                />
               )
             )}
           </div>
@@ -153,22 +198,66 @@ export function ActivityTab({
   );
 }
 
-function Act({ e, highlight, other }: { e: Entry; highlight: boolean; other: { id: string; title: string; base: string } | null }) {
+function Act({
+  e,
+  highlight,
+  other,
+  call,
+  isAdmin,
+  onCallChanged,
+}: {
+  e: Entry;
+  highlight: boolean;
+  other: { id: string; title: string; base: string } | null;
+  call?: CallListItem | null;
+  isAdmin?: boolean;
+  onCallChanged?: () => void;
+}) {
   const system = e.kind === 'system' || e.kind === 'stage' || e.kind === 'photo';
   const label =
     e.kind === 'email' && e.meta?.direction === 'in' ? 'Email received' : e.kind === 'email' && e.meta?.synced ? 'Email sent' : ACTIVITY_LABEL[e.kind] || 'Update';
+  // The avatar: whoever did it (a call: who answered or rang, +1 if it was transferred), the customer
+  // for what they sent, the spark for anything automatic, a dashed circle for a call nobody answered.
+  const auto = e.who === 'auto' || (!e.by_id && !e.by && e.who !== 'customer');
+  const avatar = call ? (
+    call.staff.length ? (
+      <Avatar id={call.staff[0]!.id} name={call.staff[0]!.name} more={call.staff.length - 1} title={call.staff.map((s) => s.name).join(', then ')} />
+    ) : call.kind === 'missed' ? (
+      <Avatar empty />
+    ) : (
+      <Avatar auto />
+    )
+  ) : e.who === 'customer' ? (
+    <Avatar name={e.by} title={e.by ?? undefined} />
+  ) : auto ? (
+    <Avatar auto />
+  ) : (
+    <Avatar id={e.by_id ?? null} name={e.by} />
+  );
+  const author = call ? call.staff.map((s) => s.name).join(' → ') || null : e.by;
   return (
-    <div id={`entry-${e.id}`} className={`crmr-act k-${e.kind}${system ? ' is-sys' : ''}${highlight ? ' is-hl' : ''}`}>
-      <span className="crmr-act__ic" aria-hidden="true">
-        {system ? '•' : e.kind === 'email' ? '✉' : initials(e.by)}
-      </span>
+    <div id={`entry-${e.id}`} className={`crmr-act crmr-card k-${e.kind}${system ? ' is-sys' : ''}${highlight ? ' is-hl' : ''}`}>
+      <span className="crmr-act__av">{avatar}</span>
       <div className="crmr-act__b">
-        <div className="crmr-act__h">
-          <b>{system ? e.body : label}</b>
-          {e.by && !system && <span className="crm-muted crm-small">{e.by}</span>}
-          <time>{ukTime(e.at)}</time>
-        </div>
-        {!system && e.body && <p>{e.body}</p>}
+        {call ? (
+          <>
+            <div className="crmr-act__h crmr-act__h--call">
+              {author && <span className="crm-small crmr-act__by">{author}</span>}
+              <time>{ukTime(e.at)}</time>
+            </div>
+            <CallRow call={call} isAdmin={!!isAdmin} onChanged={onCallChanged} />
+          </>
+        ) : (
+          <>
+            <div className="crmr-act__h">
+              <b>{system ? e.body : label}</b>
+              {author && !system && <span className="crm-muted crm-small">{author}</span>}
+              {system && <span className="crm-muted crm-small">{auto ? 'Automatic' : author}</span>}
+              <time>{ukTime(e.at)}</time>
+            </div>
+            {!system && e.body && <p>{e.body}</p>}
+          </>
+        )}
         {other && (
           <Link href={`${other.base}/${other.id}`} className="crmr-act__other">
             Other project: {other.title}
@@ -202,7 +291,7 @@ function WaRun({ run, highlight, projectId, onChanged }: { run: Entry[]; highlig
   };
   return (
     <>
-      <div className="crmr-act k-whatsapp crmr-warun">
+      <div className="crmr-act crmr-card k-whatsapp crmr-warun">
         <span className="crmr-act__ic" aria-hidden="true">
           <WaIcon size={15} />
         </span>

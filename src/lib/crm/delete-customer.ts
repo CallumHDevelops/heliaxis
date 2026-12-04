@@ -7,6 +7,7 @@ import { mediaFilesOf } from '@/lib/whatsapp/media';
 import { isOrdered } from '@/lib/purchase-orders/money';
 import { CRM_BUCKET, DOCS_BUCKET, thumbPath } from './server';
 import { aliasContacts } from './aliases';
+import { eraseCallsFor } from '@/lib/calls/retention';
 
 /**
  * Deleting a customer for good: the enquiry and everything about it. Their opportunities and
@@ -390,6 +391,16 @@ async function deleteSome(db: Db, ids: string[], includeSigned: boolean, out: De
     await deleteListNotifications(db, going, goingIds);
   } catch (e) {
     return fail(going, e);
+  }
+
+  // 2b. Their recorded calls: audio, transcripts, analyses and Rinkel events (calls only point at the
+  //     enquiry with on delete set null, so they would otherwise outlive the customer).
+  for (const c of going) {
+    try {
+      await eraseCallsFor({ enquiryId: c.id }, null);
+    } catch (e) {
+      console.error('delete customer: calls not erased', c.id, errorText(e));
+    }
   }
 
   // 3. The customers. Everything that references them goes in the same statement.

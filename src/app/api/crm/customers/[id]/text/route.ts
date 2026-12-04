@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { crmSession, isUuid, json } from '@/lib/crm/server';
 import { sendSms, smsConfigured, toMsisdn } from '@/lib/sms';
 import { markFirstContact } from '@/lib/whatsapp/inbox';
+import { chatSession } from '@/lib/whatsapp/routes';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,9 +12,10 @@ export const dynamic = 'force-dynamic';
  * chat as "Text message: …" (so the whole conversation is in one place) and counts as first contact. { text } → { ok }
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const s = await crmSession();
-  if (!s) return json({ error: 'unauthorized' }, 401);
   const { id } = await params;
+  // CRM staff, or Enquiries staff texting from a lead's side panel (same access as that lead's chat).
+  const s = (await crmSession()) ?? (await chatSession(id));
+  if (!s) return json({ error: 'unauthorized' }, 401);
   if (!isUuid(id)) return json({ error: 'Not found' }, 404);
   const b = await req.json().catch(() => ({}));
   const text = String(b.text || '').replace(/\r/g, '').trim().slice(0, 600);

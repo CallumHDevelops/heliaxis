@@ -89,7 +89,8 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [note, setNote] = useState('');
   const panel = useRef<HTMLElement>(null);
-  const lesson = LESSONS[idx];
+  const isQuiz = idx >= LESSONS.length;
+  const lesson = LESSONS[Math.min(idx, LESSONS.length - 1)];
   const t = totals(progress, LESSONS);
   const counts = lessonCounts(lesson, progress);
 
@@ -97,7 +98,7 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
   function go(i: number) {
     setIdx(i);
     setNote('');
-    change({ ...progress, last: LESSONS[i].id });
+    change({ ...progress, last: LESSONS[Math.min(i, LESSONS.length - 1)].id });
     requestAnimationFrame(() => panel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
   function answer(l: Lesson, qi: number, oi: number) {
@@ -117,7 +118,7 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
   }
 
   const lastIdx = LESSONS.findIndex((l) => l.id === progress.last);
-  const finished = t.lessonsDone === t.lessons;
+  const finished = t.lessonsDone === t.lessons && t.quizPassed;
 
   return (
     <div className="cg">
@@ -125,7 +126,7 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
         <div>
           <h1>{course.title}</h1>
           <p>
-            {course.intro} {LESSONS.length} short lessons, about {LESSONS.reduce((a, l) => a + l.minutes, 0)} minutes in all: tick off each step on the real screens, then answer a quick quiz.
+            {course.intro} {LESSONS.length} lessons, about {LESSONS.reduce((a, l) => a + l.minutes, 0)} minutes in all. Each lesson teaches the screen first, then you try it for real and tick off the steps. The quiz comes once, at the end.
             Last checked {course.checked}.
           </p>
         </div>
@@ -170,6 +171,17 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
                   </li>
                 );
               })}
+              <li>
+                <button type="button" className={`cg-nav__item${isQuiz ? ' is-on' : ''}${t.quizPassed ? ' is-done' : ''}`} aria-current={isQuiz ? 'step' : undefined} onClick={() => go(LESSONS.length)}>
+                  <span className="cg-dot" aria-hidden="true">
+                    {t.quizPassed ? '✓' : '?'}
+                  </span>
+                  <span className="cg-nav__t">
+                    Final quiz
+                    <small>{t.quizPassed ? 'Done' : t.lessonsDone < t.lessons ? 'Opens after the lessons' : `${t.quizDone} of ${t.quizTotal} right`}</small>
+                  </span>
+                </button>
+              </li>
             </ol>
           </nav>
 
@@ -190,6 +202,110 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
         </aside>
 
         <section className="cg-lesson" ref={panel} aria-labelledby="cg-title">
+          {isQuiz ? (
+            <>
+              <p className="cg-kicker">Final quiz · {t.quizTotal} questions</p>
+              <h2 id="cg-title">Final quiz</h2>
+              {t.lessonsDone < t.lessons ? (
+                <>
+                  <p className="cg-goal">The quiz opens once every lesson is finished, so you have seen all the screens first.</p>
+                  <p>Still to finish:</p>
+                  <ul className="cg-points">
+                    {LESSONS.map((l, i) =>
+                      lessonCounts(l, progress).done ? null : (
+                        <li key={l.id}>
+                          <button type="button" className="crm-link" onClick={() => go(i)}>
+                            {i + 1}. {l.title}
+                          </button>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                </>
+              ) : (
+                <>
+                  <p className="cg-goal">One question at a time, grouped by lesson. Pick an answer; a wrong one lets you try again.</p>
+                  {LESSONS.map((l, li) => (
+                    <div key={l.id} className="cg-sec">
+                      <div className="cg-sec__head">
+                        <h3>
+                          Lesson {li + 1}: {l.title}
+                        </h3>
+                        <span className="cg-count">
+                          {lessonCounts(l, progress).quizDone} of {l.quiz.length} right
+                        </span>
+                      </div>
+                      {l.quiz.map((q, qi) => {
+                        const k = itemKey(l.id, qi);
+                        const right = !!progress.quiz[k];
+                        const choice = picked[k];
+                        const wrong = choice !== undefined && choice !== q.answer && !right;
+                        return (
+                          <fieldset key={k} className="cg-q">
+                            <legend>
+                              {qi + 1}. {q.q}
+                            </legend>
+                            <div className="cg-opts">
+                              {q.options.map((o, oi) => {
+                                const isRight = oi === q.answer;
+                                const cls = right && isRight ? ' is-right' : !right && choice === oi && !isRight ? ' is-wrong' : '';
+                                return (
+                                  <button key={oi} type="button" className={`cg-opt${cls}`} disabled={right} aria-pressed={choice === oi || (right && isRight)} onClick={() => answer(l, qi, oi)}>
+                                    <span className="cg-letter" aria-hidden="true">
+                                      {LETTERS[oi]}
+                                    </span>
+                                    <span>{o}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <p className="cg-feedback" role="status" aria-live="polite">
+                              {right ? (
+                                <>
+                                  <b className="cg-ok">Correct.</b> {q.why}
+                                </>
+                              ) : wrong ? (
+                                <b className="cg-bad">Not quite: have another go.</b>
+                              ) : null}
+                            </p>
+                          </fieldset>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  <div className={`cg-foot${t.quizPassed ? ' is-done' : ''}`}>
+                    {t.quizPassed ? (
+                      <p>
+                        <b>Quiz complete.</b> That is the whole course.
+                      </p>
+                    ) : (
+                      <p className="cg-muted">
+                        {t.quizDone} of {t.quizTotal} right so far. Answer every question correctly to finish the course.
+                      </p>
+                    )}
+                    <div className="cg-foot__btns">
+                      <button type="button" className="crm-btn crm-btn--ghost" onClick={() => go(LESSONS.length - 1)}>
+                        Back to the last lesson
+                      </button>
+                    </div>
+                  </div>
+                  {finished && (
+              <div className="cg-finish" role="status">
+                <h3>You have finished the {course.title}</h3>
+                <p>
+                  {progress.name ? `${progress.name}, you` : 'You'} have worked through all {t.lessons} lessons{progress.finishedAt ? ` (${new Date(`${progress.finishedAt}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })})` : ''}.
+                  {course.finishNote}
+                </p>
+                <button type="button" className="crm-btn crm-btn--solar" onClick={() => print('done')}>
+                  Print the completion sheet
+                </button>
+              </div>
+            )}
+                </>
+              )}
+            </>
+          ) : (
+            <>
           <p className="cg-kicker">
             Lesson {idx + 1} of {LESSONS.length} · about {lesson.minutes} minutes
           </p>
@@ -197,6 +313,36 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
           <p className="cg-goal">{lesson.goal}</p>
           {lesson.read.map((r, i) => (
             <p key={i}>{r}</p>
+          ))}
+
+          {(lesson.learn ?? []).map((sec) => (
+            <div key={sec.title} className="cg-learn">
+              <h3>{sec.title}</h3>
+              {sec.where && <p className="cg-where">Where: {sec.where}</p>}
+              {sec.body.map((b, i) => (
+                <p key={i}>{b}</p>
+              ))}
+              {sec.how && (
+                <ol className="cg-how">
+                  {sec.how.map((h, i) => (
+                    <li key={i}>{h}</li>
+                  ))}
+                </ol>
+              )}
+              {sec.points && (
+                <ul className="cg-points">
+                  {sec.points.map((h, i) => (
+                    <li key={i}>{h}</li>
+                  ))}
+                </ul>
+              )}
+              {sec.example && (
+                <aside className="cg-example">
+                  <b>Worked example</b>
+                  <p>{sec.example}</p>
+                </aside>
+              )}
+            </div>
           ))}
 
           {lesson.table && (
@@ -222,7 +368,7 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
 
           <div className="cg-sec">
             <div className="cg-sec__head">
-              <h3>{lesson.stepsTitle}</h3>
+              <h3>Now try it: {lesson.stepsTitle}</h3>
               <span className="cg-count">
                 {counts.stepsDone} of {counts.steps} ticked
               </span>
@@ -260,59 +406,14 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
             </aside>
           ))}
 
-          <div className="cg-sec">
-            <div className="cg-sec__head">
-              <h3>Check yourself</h3>
-              <span className="cg-count">
-                {counts.quizDone} of {counts.quiz} right
-              </span>
-            </div>
-            {lesson.quiz.map((q, qi) => {
-              const k = itemKey(lesson.id, qi);
-              const right = !!progress.quiz[k];
-              const choice = picked[k];
-              const wrong = choice !== undefined && choice !== q.answer && !right;
-              return (
-                <fieldset key={k} className="cg-q">
-                  <legend>
-                    {qi + 1}. {q.q}
-                  </legend>
-                  <div className="cg-opts">
-                    {q.options.map((o, oi) => {
-                      const isRight = oi === q.answer;
-                      const cls = right && isRight ? ' is-right' : !right && choice === oi && !isRight ? ' is-wrong' : '';
-                      return (
-                        <button key={oi} type="button" className={`cg-opt${cls}`} disabled={right} aria-pressed={choice === oi || (right && isRight)} onClick={() => answer(lesson, qi, oi)}>
-                          <span className="cg-letter" aria-hidden="true">
-                            {LETTERS[oi]}
-                          </span>
-                          <span>{o}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="cg-feedback" role="status" aria-live="polite">
-                    {right ? (
-                      <>
-                        <b className="cg-ok">Correct.</b> {q.why}
-                      </>
-                    ) : wrong ? (
-                      <b className="cg-bad">Not quite: have another go.</b>
-                    ) : null}
-                  </p>
-                </fieldset>
-              );
-            })}
-          </div>
-
           <div className={`cg-foot${counts.done ? ' is-done' : ''}`}>
             {counts.done ? (
               <p>
-                <b>Lesson complete.</b> {idx < LESSONS.length - 1 ? 'On to the next one.' : finished ? 'That is the whole course.' : 'Go back and finish the lessons still marked in the list.'}
+                <b>Lesson complete.</b> {idx < LESSONS.length - 1 ? 'On to the next one.' : 'The final quiz is next.'}
               </p>
             ) : (
               <p className="cg-muted">
-                To finish this lesson: tick every step and answer every question correctly ({counts.stepsDone + counts.quizDone} of {counts.steps + counts.quiz} so far).
+                To finish this lesson: tick every step ({counts.stepsDone} of {counts.steps} so far).
               </p>
             )}
             <div className="cg-foot__btns">
@@ -321,26 +422,11 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
                   Previous lesson
                 </button>
               )}
-              {idx < LESSONS.length - 1 && (
-                <button type="button" className={`crm-btn ${counts.done ? 'crm-btn--solar' : 'crm-btn--ghost'}`} onClick={() => go(idx + 1)}>
-                  Next lesson
-                </button>
-              )}
-            </div>
-          </div>
-
-          {finished && (
-            <div className="cg-finish" role="status">
-              <h3>You have finished the {course.title}</h3>
-              <p>
-                {progress.name ? `${progress.name}, you` : 'You'} have worked through all {t.lessons} lessons{progress.finishedAt ? ` (${new Date(`${progress.finishedAt}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })})` : ''}.
-                {course.finishNote}
-              </p>
-              <button type="button" className="crm-btn crm-btn--solar" onClick={() => print('done')}>
-                Print the completion sheet
+              <button type="button" className={`crm-btn ${counts.done ? 'crm-btn--solar' : 'crm-btn--ghost'}`} onClick={() => go(idx + 1)}>
+                {idx < LESSONS.length - 1 ? 'Next lesson' : 'On to the final quiz'}
               </button>
             </div>
-          )}
+          </div>
 
           <p className="cg-help">
             Want the detail?{' '}
@@ -353,6 +439,8 @@ export function CourseGuide({ course, admin }: { course: Course; admin: boolean 
               </span>
             ))}
           </p>
+            </>
+          )}
         </section>
       </div>
     </div>

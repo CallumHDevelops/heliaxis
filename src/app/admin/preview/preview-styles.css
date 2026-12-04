@@ -252,6 +252,7 @@ footer .base{margin-top:34px;padding-top:20px;border-top:1px solid var(--line-d)
 .gallery{display:grid;grid-template-columns:2fr 1fr 1fr;grid-template-rows:1fr 1fr;gap:12px;margin-top:34px}
 .gcard{position:relative;border-radius:4px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(135deg,#26324c,#171d2b);min-height:150px;display:grid;place-items:center}
 .gcard.big{grid-column:1;grid-row:1 / span 2;min-height:312px}
+.gcard.gpool{display:none}
 .gcard .ph{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--muted-d)}
 .gcard .ph svg{width:38px;height:38px}
 .gcard .ph .t{font-family:var(--mono);font-size:.64rem;letter-spacing:.08em;text-transform:uppercase}

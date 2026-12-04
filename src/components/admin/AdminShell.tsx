@@ -426,6 +426,7 @@ export async function AdminShell({
         { href: '/admin/crm', label: 'Opportunities', icon: icons.crm, show: can('crm'), tab: true, section: 'Customers' },
         { href: '/admin/crm/organisations', label: 'Organisations', icon: <svg {...ICON}><path d="M4 21V4l9-1v18M13 8h7v13M7.5 8h2M7.5 12h2M7.5 16h2M16 12h1.5M16 16h1.5M2 21h20" /></svg>, show: can('crm'), section: 'Customers' },
         { href: '/admin/crm/contacts', label: 'Contacts', icon: <svg {...ICON}><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" /></svg>, show: can('crm'), section: 'Customers' },
+        { href: '/admin/crm/calls', label: 'Calls', icon: <svg {...ICON}><path d="M6.5 3h3l1.5 5-2 1.5a12 12 0 0 0 5 5l1.5-2 5 1.5v3a2 2 0 0 1-2 2A17 17 0 0 1 4.5 5a2 2 0 0 1 2-2" /></svg>, show: can('crm'), section: 'Enquiries and messages' },
         { href: '/admin/enquiries', label: 'Enquiries', icon: icons.enquiries, active: active === 'enquiries', show: can('enquiries'), tab: enquiriesIsTab, section: 'Enquiries and messages' },
         { href: '/admin/reviews', label: 'Reviews', icon: icons.reviews, active: active === 'reviews', show: can('crm'), section: 'Diary and insight' },
         { href: '/admin/surveys', label: 'Surveys and diary', icon: icons.surveys, active: active === 'surveys', show: can('crm'), section: 'Diary and insight' },

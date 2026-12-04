@@ -20,6 +20,20 @@ class ApiError extends Error {
   }
 }
 
+/**
+ * fetch that gives up if no answer starts within `ms`. Without it a request hangs for ever after the network changes (waking from
+ * sleep, switching Wi-Fi) and the app sits on "loading". Only the wait for the reply is timed: a long answer can keep streaming.
+ */
+async function tfetch(url, init = {}, ms = 20000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function net(fn) {
   try {
     return await fn();
@@ -31,7 +45,7 @@ async function net(fn) {
 
 async function config() {
   if (cfg) return cfg;
-  const r = await net(() => fetch(`${base()}/api/desktop/config`));
+  const r = await net(() => tfetch(`${base()}/api/desktop/config`));
   if (!r.ok) throw new ApiError(`HAP didn’t answer correctly (${r.status}). Is the server address right?`, r.status, 'config');
   const j = await r.json();
   if (!j.supabaseUrl || !j.supabaseAnonKey) throw new ApiError('HAP isn’t set up for Metis Desktop yet.', 500, 'config');
@@ -47,7 +61,7 @@ function adopt(j) {
 async function tokenGrant(grant, body) {
   const c = await config();
   const r = await net(() =>
-    fetch(`${c.supabaseUrl}/auth/v1/token?grant_type=${grant}`, { method: 'POST', headers: { apikey: c.supabaseAnonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    tfetch(`${c.supabaseUrl}/auth/v1/token?grant_type=${grant}`, { method: 'POST', headers: { apikey: c.supabaseAnonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   );
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError(j.error_description || j.msg || 'Sign-in failed', r.status, 'auth');
@@ -95,7 +109,7 @@ async function logout(expired = false) {
 
 /** An authenticated request. A 401 gets one refresh-and-retry, then counts as an expired session. */
 async function hap(pathname, init = {}) {
-  const call = async () => fetch(`${base()}${pathname}`, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' } });
+  const call = async () => tfetch(`${base()}${pathname}`, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' } });
   let r = await net(call);
   if (r.status === 401 && session) {
     session.expires_at = 0;
@@ -141,9 +155,22 @@ async function downloadDocument(id) {
   return { name, bytes: Buffer.from(await r.arrayBuffer()) };
 }
 
+/** Upload a big file (a datasheet) for Metis to read: asks HAP for a one-off address, then sends the file straight to storage. Returns the path to name in the message. */
+async function upload(name, bytes) {
+  const r = await hap('/api/desktop/upload', { method: 'POST', body: JSON.stringify({ name, size: bytes.length }) });
+  const slot = await r.json().catch(() => ({}));
+  if (!r.ok || !slot.uploadUrl) throw new ApiError(slot.error || 'Could not start the upload.', r.status, 'server');
+  const form = new FormData();
+  form.append('cacheControl', '3600');
+  form.append('', new Blob([bytes]));
+  const up = await net(() => tfetch(slot.uploadUrl, { method: 'PUT', body: form, headers: { 'x-upsert': 'false' } }, 120000));
+  if (!up.ok) throw new ApiError('The upload did not finish. Try again.', up.status, 'server');
+  return slot.path;
+}
+
 /** Send a message and call back with each server-sent event: tool, done or error. */
 async function send(text, threadId, images, emit) {
-  const r = await hap('/api/desktop/chat', { method: 'POST', body: JSON.stringify({ text, threadId: threadId || undefined, ...(images?.length ? { images } : {}) }) });
+  const r = await hap('/api/desktop/chat', { method: 'POST', body: JSON.stringify({ text, threadId: threadId || undefined, ...(images?.some((i) => !i.path) ? { images: images.filter((i) => !i.path) } : {}), ...(images?.some((i) => i.path) ? { files: images.filter((i) => i.path).map((i) => ({ path: i.path, name: i.name })) } : {}) }) });
   if (!r.ok) throw await readError(r);
   const reader = r.body.getReader();
   const dec = new TextDecoder();
@@ -166,10 +193,10 @@ async function send(text, threadId, images, emit) {
 /** Where updates are published and the oldest version HAP still supports (both from HAP, so they can change without a new build). */
 async function updateInfo() {
   // Always asked fresh (not from the copy kept for signing in): a new address or a new minimum takes effect at the next check.
-  const r = await net(() => fetch(`${base()}/api/desktop/config`, { cache: 'no-store' }));
+  const r = await net(() => tfetch(`${base()}/api/desktop/config`, { cache: 'no-store' }));
   if (!r.ok) throw new ApiError(`HAP didn’t answer correctly (${r.status}).`, r.status, 'config');
   const c = await r.json();
   return { url: c.updateUrl || null, minVersion: c.minDesktopVersion || null };
 }
 
-module.exports = { updateInfo, login, logout, restore, history, listThreads, newThread, patchThread, downloadDocument, send, hapBase: base, isSignedIn: () => !!session, setOnExpired: (f) => (onExpired = f), ApiError };
+module.exports = { updateInfo, login, logout, restore, history, listThreads, newThread, patchThread, downloadDocument, upload, send, hapBase: base, isSignedIn: () => !!session, setOnExpired: (f) => (onExpired = f), ApiError };

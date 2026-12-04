@@ -430,3 +430,10 @@
 .ff-left li button:hover {
   background: var(--danger-soft);
 }
+
+.ff-design { margin-top: 1rem; }
+.ff-design__btn { display: inline-block; cursor: pointer; }
+
+.ff-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.9rem 0 0; font-size: 0.9rem; opacity: 0.9; }
+.ff-chip { border: 1.5px solid currentColor; border-radius: 999px; background: transparent; padding: 0.3rem 0.85rem; font: inherit; cursor: pointer; }
+.ff-chip.is-on, .ff-chip:hover { background: #e8bb48; border-color: #e8bb48; color: #22221a; }
