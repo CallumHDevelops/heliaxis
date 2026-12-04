@@ -1,0 +1,20 @@
+{
+  "id": "64a7e60337ee34ea78e53000",
+  "callId": "1c8b83a7c690084224ec3984515bc1a2",
+  "date": "2026-12-03T14:32:12.000Z",
+  "direction": "inbound",
+  "externalNumber": { "anonymous": false, "localized": "07700 900123", "e164": "+447700900123", "isOnClientBlacklist": false, "isOnGlobalBlacklist": false },
+  "internalNumber": { "id": "n1", "label": "Main line", "number": "+441633000000", "localizedNumber": "01633 000000" },
+  "duration": 372,
+  "status": "ANSWERED",
+  "missedReason": null,
+  "menuOption": null,
+  "user": { "id": "507f1f77bcf86cd799439011", "fullName": "Cory Test", "firstName": "Cory", "lastName": "Test" },
+  "users": [{ "id": "507f1f77bcf86cd799439011", "fullName": "Cory Test", "firstName": "Cory", "lastName": "Test" }],
+  "contact": null,
+  "voicemail": null,
+  "callRecording": { "id": "64a7e60337ee34ea78e5325c", "availableUntil": "2027-02-01T14:38:24.000Z", "playUrl": "https://api.rinkel.com/v1/audio/call-recording/64a7e60337ee34ea78e5325c" },
+  "notes": [],
+  "hasNotes": false,
+  "insights": null
+}

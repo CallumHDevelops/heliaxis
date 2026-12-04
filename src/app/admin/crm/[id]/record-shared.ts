@@ -103,6 +103,9 @@ export type Entry = {
   body: string | null;
   meta: Record<string, unknown> | null;
   by: string | null;
+  /** Who did it: their profile id (for the avatar colour), or none for the customer or something automatic. */
+  by_id?: string | null;
+  who?: 'staff' | 'customer' | 'auto';
   at: string;
   /** Logged on another of the customer's jobs. */
   other_project?: string | null;

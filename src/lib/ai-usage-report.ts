@@ -17,6 +17,8 @@ export const FEATURE_LABEL: Record<string, string> = {
   mail_triage: 'Email: sorting and spotting what needs a reply',
   mail_draft: 'Email: drafting replies',
   mail_style: 'Email: learning your writing style',
+  call_transcription: 'Calls: transcribing recordings (AssemblyAI)',
+  call_analysis: 'Calls: analysing transcripts',
 };
 
 export type FeatureTotal = { feature: string; label: string; calls: number; costUsd: number; inputTokens: number; outputTokens: number };
