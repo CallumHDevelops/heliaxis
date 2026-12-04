@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formView, type FormRow } from '@/lib/templates/forms';
 import { CYLINDER_COMMISSIONING, HEAT_PUMP_COMMISSIONING } from '@/lib/templates/seed/heat-pump';
 import { templateByCode, templatesForProducts } from '@/lib/templates/registry';
+import { knownJobRef } from '@/lib/templates/job-ref';
 
 vi.mock('server-only', () => ({}));
 
@@ -31,6 +32,28 @@ describe('the SimpliHeat shared secret', () => {
   it('lets the right key through', async () => {
     vi.stubEnv('SIMPLIHEAT_API_KEY', KEY);
     expect(await call(`Bearer ${KEY}`)).toBeNull();
+  });
+});
+
+describe('the job reference the forms API is addressed by', () => {
+  // Every one of these was refused with 400 before: the API matched only the
+  // scheme project-refs.sql replaced, so SimpliHeat could not name a single
+  // current job.
+  it('takes a project reference as they are issued today', () => {
+    expect(knownJobRef('HX-0198HP')).toBe(true);
+    expect(knownJobRef('HX-0198PVBS')).toBe(true);
+    expect(knownJobRef('HX-0198PV2')).toBe(true);
+    expect(knownJobRef('hx-0198hp')).toBe(true);
+  });
+  it('still takes the old ones, because jobs still carry them', () => {
+    expect(knownJobRef('HX-0042')).toBe(true);
+    expect(knownJobRef('HX-0042-2')).toBe(true);
+  });
+  it('refuses anything that is not a reference', () => {
+    expect(knownJobRef('')).toBe(false);
+    expect(knownJobRef('0198HP')).toBe(false);
+    expect(knownJobRef('HX-0198HP; drop table')).toBe(false);
+    expect(knownJobRef('HX-019')).toBe(false);
   });
 });
 
