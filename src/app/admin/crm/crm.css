@@ -5726,3 +5726,6 @@ button.crmb-rail {
   height: 18px;
   accent-color: var(--solar);
 }
+
+.crmr-tabs .crmr-tabs__refresh { margin-left: auto; font-weight: 600; opacity: 0.75; }
+.crmr-tabs .crmr-tabs__refresh:hover { opacity: 1; }
