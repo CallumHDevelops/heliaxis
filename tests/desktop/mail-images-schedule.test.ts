@@ -119,3 +119,16 @@ describe('empty words', () => {
     expect(nz('Compliance Manager')).toBe('Compliance Manager');
   });
 });
+
+describe('gap log and null words', () => {
+  it('turns the word null into nothing for every tool', async () => {
+    const { noNullWords } = await import('@/lib/assistant/tools');
+    expect(noNullWords({ email: 'null', role: ' None ', name: 'Luke', n: 3, x: null })).toEqual({ email: '', role: '', name: 'Luke', n: 3, x: null });
+  });
+  it('log_gap is registered and not strict', async () => {
+    const { TOOLS } = await import('@/lib/assistant/tools');
+    const { STRICT_TOOLS } = await import('@/lib/assistant/run');
+    expect(TOOLS.map((t) => t.name)).toContain('log_gap');
+    expect(STRICT_TOOLS.has('log_gap')).toBe(false);
+  });
+});

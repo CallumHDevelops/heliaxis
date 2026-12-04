@@ -19,6 +19,7 @@ import { QUOTE_NAMES, QUOTE_TOOLS, runQuoteTool } from './quote-tools';
 import { CONTRACT_NAMES, CONTRACT_TOOLS, runContractTool } from './contract-tools';
 import { QUOTE_EDIT_NAMES, QUOTE_EDIT_TOOLS, runQuoteEditTool } from './quote-edit-tools';
 import { DIARY_NAMES, DIARY_TOOLS, runDiaryTool } from './diary-tools';
+import { GAP_NAMES, GAP_TOOLS, runGapTool } from './gap-tools';
 import { ORG_NAMES, ORG_TOOLS, runOrgTool } from './org-tools';
 import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
 import { SCHEDULE_NAMES, SCHEDULE_TOOLS, runScheduleTool } from './schedule-tools';
@@ -56,6 +57,7 @@ export const TOOLS: Anthropic.Tool[] = [
   ...DIARY_TOOLS,
   ...MAIL_TOOLS,
   ...ORG_TOOLS,
+  ...GAP_TOOLS,
   ...SCHEDULE_TOOLS,
   ...CRM_EDIT_TOOLS,
   ...PREDICT_TOOLS,
@@ -205,7 +207,16 @@ async function project(id: string) {
   return data;
 }
 
-export async function runTool(name: string, input: Input, me: Actor, actions: AssistantAction[]): Promise<string> {
+/** A model sometimes writes the word "null" (or "none") for nothing; it must never be saved as a value (an email of "null"). */
+export function noNullWords(input: Input): Input {
+  const out: Input = {};
+  for (const [k, v] of Object.entries(input ?? {})) out[k] = typeof v === 'string' && /^\s*(null|none|n\/a|undefined)\s*$/i.test(v) ? '' : v;
+  return out;
+}
+
+export async function runTool(name: string, rawInput: Input, me: Actor, actions: AssistantAction[]): Promise<string> {
+  const input = noNullWords(rawInput);
+  if (GAP_NAMES.has(name)) return runGapTool(name, input, me);
   if (LOOKUP_NAMES.has(name)) return runLookup(name, input, me);
   if (DESIGN_NAMES.has(name)) return runDesignTool(name, input, me);
   if (QUOTE_NAMES.has(name)) return runQuoteTool(name, input, me, actions);
