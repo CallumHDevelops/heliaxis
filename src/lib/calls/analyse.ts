@@ -2,7 +2,7 @@ import 'server-only';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { z } from 'zod';
 import { recordAi } from '@/lib/ai-usage';
 import { CallAnalysisSchema, parseAnalysis, tidyAnalysis, type CallAnalysis } from './analysis-schema';
 import { transcriptForPrompt, type Segment } from './speakers';
@@ -63,6 +63,21 @@ export function buildUserMessage(ctx: AnalysisContext, segments: Segment[]): str
   ].join('\n');
 }
 
+/**
+ * The answer's shape, given as a plain JSON Schema in the prompt (checked after with parseAnalysis). The API's strict
+ * "structured output" grammar refuses a schema this large ("compiled grammar is too large"), and the answer is validated here anyway.
+ */
+const FORMAT_NOTE = `Reply with exactly one JSON object and nothing else: no code fences, no commentary. It must match this JSON Schema, with every property present (use null or an empty list where there is nothing):
+${JSON.stringify(z.toJSONSchema(CallAnalysisSchema))}`;
+
+/** The JSON object in a reply, even if it came wrapped in a code fence or a sentence. */
+export function jsonOf(text: string): string {
+  const t = text.trim();
+  const a = t.indexOf('{');
+  const b = t.lastIndexOf('}');
+  return a >= 0 && b > a ? t.slice(a, b + 1) : t;
+}
+
 export type AnalysisOutcome =
   | { ok: true; result: CallAnalysis; model: string; promptVersion: string }
   | { ok: false; error: string; promptVersion: string };
@@ -79,8 +94,10 @@ export async function analyseCall(ctx: AnalysisContext, segments: Segment[], ref
           model: CALL_ANALYSIS_MODEL,
           max_tokens: 16000,
           // The prompt is the same for every call: cached.
-          system: [{ type: 'text', text: prompt.text, cache_control: { type: 'ephemeral' } }],
-          output_config: { effort: 'medium', format: betaZodOutputFormat(CallAnalysisSchema) },
+          system: [{ type: 'text', text: `${prompt.text}
+
+${FORMAT_NOTE}`, cache_control: { type: 'ephemeral' } }],
+          output_config: { effort: 'medium' },
           betas: ['server-side-fallback-2026-07-01'],
           fallbacks: 'default',
           messages: [
@@ -102,7 +119,7 @@ export async function analyseCall(ctx: AnalysisContext, segments: Segment[], ref
         continue;
       }
       const text = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').at(-1)?.text ?? '';
-      const parsed = parseAnalysis(text);
+      const parsed = parseAnalysis(jsonOf(text));
       if (!parsed.ok) {
         lastError = parsed.error;
         continue;
