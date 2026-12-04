@@ -56,6 +56,8 @@ const nextConfig: NextConfig = {
       { source: '/auth/:path*', headers: sensitiveHeaders },
       // SAMEORIGIN, not DENY: the CMS previews pages in same-origin iframes.
       { source: '/admin/:path*', headers: [...sensitiveHeaders, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }] },
+      // The dialler (calls placed from the browser) needs the microphone on staff pages; later entries win.
+      { source: '/admin/:path*', headers: [{ key: 'Permissions-Policy', value: 'camera=(), microphone=(self), geolocation=(), payment=()' }] },
     ];
   },
   transpilePackages: ['heatmap.js'],

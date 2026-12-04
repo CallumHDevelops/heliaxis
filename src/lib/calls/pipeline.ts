@@ -108,6 +108,59 @@ export async function ingestCall(callId: string, hint: { cause?: string | null; 
   return { id: again!.id as string, created: false };
 }
 
+/**
+ * A call placed from our own dialler (Twilio): the recording is already in hand, so the call goes in at "fetched",
+ * with the number dialled, who dialled and (when they dialled from a job) which job. It joins the same steps as any call from there.
+ */
+export async function ingestOwnCall(o: { callId: string; to: string; callerId: string | null; staffId: string | null; projectId: string | null; durationS: number; audio: Uint8Array }): Promise<{ id: string; created: boolean }> {
+  const client = db();
+  const rinkelCallId = `tw:${o.callId}`;
+  const { data: have } = await client.from('calls').select('id').eq('rinkel_call_id', rinkelCallId).maybeSingle();
+  if (have) return { id: have.id as string, created: false };
+  const { mp3, peaks, durationMs } = await processAudio(o.audio);
+  const startedAt = new Date(Date.now() - Math.max(o.durationS, Math.round(durationMs / 1000)) * 1000).toISOString();
+  const path = audioPathFor(rinkelCallId, startedAt);
+  const up = await client.storage.from(BUCKET).upload(path, mp3, { contentType: 'audio/mpeg', upsert: true });
+  if (up.error) throw new Error(`could not store the recording: ${up.error.message}`);
+  const match = await matchPatch(o.to);
+  const patch: Record<string, unknown> = { ...match };
+  if (o.projectId) {
+    const { data: p } = await client.from('crm_projects').select('id, enquiry_id').eq('id', o.projectId).maybeSingle();
+    if (p) Object.assign(patch, { project_id: p.id, enquiry_id: p.enquiry_id ?? patch.enquiry_id ?? null, match_method: 'dialled', match_note: 'Dialled from this job', needs_review: false });
+  }
+  const { data, error } = await client
+    .from('calls')
+    .upsert(
+      {
+        rinkel_call_id: rinkelCallId,
+        direction: 'outbound',
+        kind: 'call',
+        cause: 'ANSWERED',
+        external_e164: o.to,
+        external_raw: o.to,
+        internal_number: o.callerId,
+        staff_ids: o.staffId ? [o.staffId] : [],
+        staff_id: o.staffId,
+        started_at: startedAt,
+        duration_s: o.durationS || Math.round(durationMs / 1000),
+        audio_path: path,
+        audio_bytes: mp3.length,
+        audio_ms: durationMs,
+        peaks,
+        ...patch,
+        status: 'fetched',
+        next_attempt_at: now(),
+      },
+      { onConflict: 'rinkel_call_id', ignoreDuplicates: true }
+    )
+    .select('id')
+    .maybeSingle();
+  if (error) throw new Error(`could not save the call: ${error.message}`);
+  if (data) return { id: data.id as string, created: true };
+  const { data: again } = await client.from('calls').select('id').eq('rinkel_call_id', rinkelCallId).single();
+  return { id: again!.id as string, created: false };
+}
+
 /* ── 2. Fetch: the call detail record, the audio, the match ─────────────────────────────────────── */
 
 let usersCache: { at: number; users: RinkelUser[] } | null = null;

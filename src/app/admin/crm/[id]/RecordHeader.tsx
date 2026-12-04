@@ -1,5 +1,6 @@
 'use client';
 
+import { startDial } from '@/lib/calls/dial-client';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { DELIVERY_STAGES, isProjectStage, money, portalMode, SALES_STAGES, stageLabel } from '@/lib/crm/stages';
@@ -88,6 +89,11 @@ export function RecordHeader({
 
   const base = area === 'projects' ? '/admin/projects' : '/admin/crm';
   const phone = phoneShown(customer, waNumber);
+  // With the dialler set up the call is placed from here (nothing rings your mobile first); otherwise the phone link does it.
+  const dialOrCall = (e: React.MouseEvent) => {
+    if (phone && startDial({ to: phone, name: customer.name, projectId: project.id })) e.preventDefault();
+    else onCall();
+  };
   const days = daysSince(project.stage_changed_at || project.created_at, now);
   const customerRef = customer.customer_ref || null;
   const dupe = duplicates[0] ?? null;
@@ -211,7 +217,7 @@ export function RecordHeader({
         <dl className="crmr-glance" aria-label={`${customer.name}’s details`}>
           <div>
             <dt>Mobile</dt>
-            <dd>{phone ? <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} onClick={onCall}>{phone}</a> : <span className="crm-muted">No mobile yet</span>}</dd>
+            <dd>{phone ? <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} onClick={dialOrCall}>{phone}</a> : <span className="crm-muted">No mobile yet</span>}</dd>
           </div>
           <div>
             <dt>Email</dt>
@@ -233,7 +239,7 @@ export function RecordHeader({
 
         <div className="crmr-contact">
           {phone ? (
-            <a className="crm-btn crm-btn--ghost" href={`tel:${phone.replace(/[^\d+]/g, '')}`} onClick={onCall}>
+            <a className="crm-btn crm-btn--ghost" href={`tel:${phone.replace(/[^\d+]/g, '')}`} onClick={dialOrCall}>
               <PhoneIcon />
               <span>
                 Call<span className="crmr-contact__num"> {phone}</span>
