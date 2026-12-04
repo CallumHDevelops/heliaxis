@@ -6,9 +6,11 @@ import { buildingOutline } from '@/lib/estimator/osm';
 import { osBuildingBlock } from '@/lib/estimator/os-buildings';
 import { place, postcodeAddresses } from '@/lib/estimator/address-lookup';
 import { matchHouse } from '@/lib/estimator/house-match';
-import { analyseRoof, type RoofPicture } from '@/lib/estimator/layers';
+import { analyseRoof, rawLayers, type RoofPicture } from '@/lib/estimator/layers';
 import { reviewRoof, roofAiOn } from '@/lib/estimator/roof-ai';
 import { plotAt } from '@/lib/estimator/parcels';
+import { gzipSync } from 'node:zlib';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
 import { readEstimatorSettings } from '@/lib/estimator/settings';
@@ -148,7 +150,11 @@ export async function GET(req: Request) {
   const panel = { w: est.panelWidthM, h: est.panelHeightM };
   const partyGap = est.partyWallGapM;
   const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}|ai${roofAiOn() ? 1 : 0}`;
-  const hit = cache.get(ck);
+  // Preview builds only (behind the Vercel login): ?debug=raw also saves Google's raw layers for this address, for offline work on
+  // the roof analysis. Never on the live site.
+  const dumpRaw = process.env.VERCEL_ENV === 'preview' && u.searchParams.get('debug') === 'raw';
+  let dumpCtx: { address: string; centre: { lat: number; lng: number }; at: { lat: number; lng: number }; outline: unknown; block: unknown; plot: unknown } | null = null;
+  const hit = dumpRaw ? undefined : cache.get(ck);
   if (hit && Date.now() - hit.at < 86400_000) {
     note(hit.value, pc);
     return json(hit.value);
@@ -181,6 +187,7 @@ export async function GET(req: Request) {
         const outline = os?.outline ?? (await buildingOutline(at));
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
         const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap, plot: plot?.ring ?? null, ...(roofAiOn() ? { review: (pic: RoofPicture) => reviewRoof(pic, geo.address) } : {}) });
+        if (dumpRaw) dumpCtx = { address: geo.address, centre, at, outline, block: os?.block ?? null, plot: plot?.ring ?? null };
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
           const mf = mine.roof.main;
@@ -204,6 +211,12 @@ export async function GET(req: Request) {
   }
   // A picked address is known even when its roof is not: the survey form then does not ask for it again.
   if (!result.found && picked) result = { ...result, address: picked.address, postcode: picked.postcode };
+  if (dumpCtx) {
+    const ctx = dumpCtx;
+    const layers = await rawLayers(ctx.centre, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk').catch(() => null);
+    const data = gzipSync(Buffer.from(JSON.stringify({ ...ctx, result, layers }))).toString('base64');
+    await createAdminClient().from('estimator_debug_dumps').insert({ address: ctx.address, data }).then(() => null, () => null);
+  }
   // Only a good answer is remembered: a failure is tried again next time, so fixing a setting works at once.
   if (result.found) cache.set(ck, { at: Date.now(), value: result });
   if (cache.size > 2000) cache.clear();

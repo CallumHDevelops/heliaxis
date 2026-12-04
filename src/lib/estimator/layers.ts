@@ -148,6 +148,35 @@ async function readLayer(url: string, key: string, referer: string): Promise<Lay
 
 type Rgb = { w: number; h: number; e0: number; n0: number; sx: number; sy: number; bands: ArrayLike<number>[] };
 
+/**
+ * Google's layers for a point as they come (height, building mask, yearly sun, picture) at the finest size asked for, so the roof
+ * analysis can be re-run offline on a real house while it is being improved. Used only by preview builds (see the roof route).
+ */
+export async function rawLayers(centre: LngLat, key: string, referer: string, pixel = 0.1) {
+  const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
+  u.searchParams.set('location.latitude', String(centre.lat));
+  u.searchParams.set('location.longitude', String(centre.lng));
+  u.searchParams.set('radiusMeters', String(RADIUS_M + 5));
+  u.searchParams.set('view', 'IMAGERY_AND_ANNUAL_FLUX_LAYERS');
+  u.searchParams.set('requiredQuality', 'MEDIUM');
+  u.searchParams.set('pixelSizeMeters', String(pixel));
+  u.searchParams.set('key', key);
+  const r = await fetch(u, { headers: { Referer: referer }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) return null;
+  const d = (await r.json()) as { dsmUrl?: string; maskUrl?: string; annualFluxUrl?: string; rgbUrl?: string; imageryQuality?: string; imageryDate?: unknown };
+  if (!d.dsmUrl) return null;
+  const [dsm, mask, flux, rgb] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, d.rgbUrl ? readRgb(d.rgbUrl, key, referer).catch(() => null) : null]);
+  const pack = (l: Layer | null) => (l ? { w: l.w, h: l.h, e0: l.e0, n0: l.n0, sx: l.sx, sy: l.sy, zone: l.zone, data: Buffer.from(new Float32Array(Array.from(l.data)).buffer).toString('base64') } : null);
+  return {
+    quality: d.imageryQuality ?? null,
+    imageryDate: d.imageryDate ?? null,
+    dsm: pack(dsm),
+    mask: pack(mask),
+    flux: pack(flux),
+    rgb: rgb ? { w: rgb.w, h: rgb.h, e0: rgb.e0, n0: rgb.n0, sx: rgb.sx, sy: rgb.sy, bands: rgb.bands.slice(0, 3).map((b) => Buffer.from(Uint8Array.from(Array.from(b))).toString('base64')) } : null,
+  };
+}
+
 /** The aerial picture as three colour bands (skylights and panels already fitted are found from it). */
 async function readRgb(url: string, key: string, referer: string): Promise<Rgb | null> {
   const r = await fetch(`${url}${url.includes('?') ? '&' : '?'}key=${key}`, { headers: { Referer: referer }, signal: AbortSignal.timeout(12000) }).catch(() => null);
