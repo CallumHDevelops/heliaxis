@@ -1,4 +1,5 @@
 import 'server-only';
+import { compressPdf } from '../compress-pdf';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import type { Group, SlotCode } from '@/lib/handover/slots';
 import { A4 } from '../pdf-kit';
@@ -74,7 +75,7 @@ function isSigned(doc: PDFDocument): boolean {
 type Ready = { part: PackPart; doc: PDFDocument; pages: number } | { part: PackPart; separate: NonNullable<PackEntry['separate']> };
 
 /** One part as pages to merge, or why it stays a separate file. */
-async function prepare(part: PackPart): Promise<Ready> {
+async function prepare(part: PackPart, deadline: number): Promise<Ready> {
   if (!part.bytes) return { part, separate: 'missing' };
   const mime = part.mime ?? '';
   if (JPEG.test(mime) || PNG.test(mime)) {
@@ -92,9 +93,17 @@ async function prepare(part: PackPart): Promise<Ready> {
   }
   if (mime !== 'application/pdf') return { part, separate: 'not_pdf' };
   try {
-    const doc = await PDFDocument.load(part.bytes, { ignoreEncryption: true, updateMetadata: false });
+    let doc = await PDFDocument.load(part.bytes, { ignoreEncryption: true, updateMetadata: false });
     if (doc.isEncrypted) return { part, separate: 'protected' };
     if (isSigned(doc)) return { part, separate: 'signed' };
+    // Big pictures inside a manual are shrunk (same look, much lighter), so more manuals fit in the pack and the ZIP.
+    if (part.bytes.length > 300 * 1024) {
+      const c = await compressPdf(part.bytes, { deadline: Math.min(deadline, Date.now() + 15_000) });
+      if (c.images) {
+        doc = await PDFDocument.load(c.bytes, { ignoreEncryption: true, updateMetadata: false });
+        part = { ...part, bytes: c.bytes };
+      }
+    }
     const pages = doc.getPageCount();
     return pages ? { part, doc, pages } : { part, separate: 'damaged' };
   } catch {
@@ -109,7 +118,7 @@ export async function buildPack(p: PackInput): Promise<PackResult> {
   for (const part of [...p.parts].sort((a, b) => a.order - b.order)) {
     if (Date.now() > deadline) throw new Error('Building the pack took too long. Try again.');
     const kept = p.separate?.get(part.docId);
-    ready.push(kept ? { part, separate: kept } : await prepare(part));
+    ready.push(kept ? { part, separate: kept } : await prepare(part, deadline));
   }
 
   // Too big for a phone: the largest manuals stay separate first, then anything else that's huge.

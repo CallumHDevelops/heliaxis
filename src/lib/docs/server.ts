@@ -1,4 +1,5 @@
 import 'server-only';
+import { compressPdf } from '@/lib/documents/compress-pdf';
 import { DOCS_BUCKET } from '@/lib/crm/server';
 import { HANDOVER_STAGES } from '@/app/admin/crm/[id]/record-shared';
 import { handoverSummary, handoverView } from '@/lib/handover/server';
@@ -121,6 +122,7 @@ export async function packZip(db: Db, projectId: string, key: PackKey): Promise<
   const used = new Set<string>();
   let total = 0;
   const LIMIT = 80 * 1024 * 1024;
+  const zipDeadline = Date.now() + 40_000;
   for (const item of items) {
     if (item.form) {
       const r = await formPdf(db, projectId, item.code);
@@ -135,7 +137,9 @@ export async function packZip(db: Db, projectId: string, key: PackKey): Promise<
       if (!row?.storage_path) continue;
       const dl = await db.storage.from(DOCS_BUCKET).download(row.storage_path);
       if (dl.error || !dl.data) continue;
-      const data = new Uint8Array(await dl.data.arrayBuffer());
+      let data: Uint8Array<ArrayBuffer> = new Uint8Array(await dl.data.arrayBuffer());
+      // Big pictures inside a PDF are shrunk (same look, much lighter); other files go in as they are.
+      if (data.length > 300 * 1024 && data[0] === 0x25 && data[1] === 0x50 && Date.now() < zipDeadline) data = new Uint8Array((await compressPdf(data, { deadline: zipDeadline })).bytes);
       total += data.length;
       if (total > LIMIT) return { ok: false, status: 413, error: 'These files are too big to zip in one go (80 MB at most). Download them one by one.' };
       const orig = row.storage_path as string;
