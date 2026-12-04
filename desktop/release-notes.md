@@ -1,4 +1,3 @@
 In this update:
-• Fixes Metis sticking on "loading" after the computer wakes or the network changes: it now gives up waiting and tries again.
-• The Metis panel header in HAP is tidier on a narrow panel.
-• A picture you attach now shows as "Picture attached" rather than a note.
+• Attach documents to a chat: PDFs, Word (.docx) files and text or CSV files, as well as pictures (the + button, or drop them in).
+• Metis can create organisations and their contacts, and link a job to an organisation.

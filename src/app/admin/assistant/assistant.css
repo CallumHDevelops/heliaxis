@@ -215,3 +215,6 @@
 .as-compose { flex-wrap: wrap; }
 .as-compose textarea { flex: 1 1 8rem; }
 .as-attach { display: inline-flex; align-self: center; background: none; }
+
+.as-attached__file { display: inline-flex; align-items: center; gap: 0.3rem; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.35rem 0.6rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 0.8rem; }
+.as-pics .as-attached__file { margin: 0 0.3rem 0.3rem 0; }

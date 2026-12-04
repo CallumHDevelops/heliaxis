@@ -15,7 +15,7 @@ export async function currentThread(userId: string) {
 }
 
 /** The note saved in place of an attached picture (see images.ts) reads as a short marker on screen, not as the model's instruction. */
-export const showPictureNote = (text: string) => text.replace(/\s*\[The user attached [^\]]*\]\s*$/, '\n\n📷 Picture attached').trim();
+export const showPictureNote = (text: string) => text.replace(/\s*\[The user attached [^\]]*\]\s*$/, '\n\n📎 Attachment').trim();
 
 /** What to show: the user's words and Metis's replies (tool calls and thinking left out). */
 export function visibleMessages(messages: Msg[]) {
