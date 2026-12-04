@@ -33,6 +33,17 @@ export function InstallerForm({ token }: { token: string }) {
     <FormFlow
       view={view}
       who={view.who}
+      uploadDesign={async (file) => {
+        const mime = file.type || 'application/pdf';
+        const slot = await fetch(`/api/f/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'design-prepare', name: file.name, mime, size: file.size }) }).then((r) => r.json().catch(() => ({})));
+        if (!slot.uploadUrl) throw new Error(slot.error || 'Could not start the upload. Try again.');
+        const form = new FormData();
+        form.append('cacheControl', '3600');
+        form.append('', file);
+        const up = await fetch(slot.uploadUrl, { method: 'PUT', body: form, headers: { 'x-upsert': 'false' } });
+        if (!up.ok) throw new Error('The upload did not finish. Try again.');
+        setView(await call(token, { action: 'design-save', path: slot.path, name: file.name, mime }));
+      }}
       save={(answers: Answers) => call(token, { answers })}
       finish={(sign) => call(token, { finish: true, ...(sign ?? {}) })}
     />

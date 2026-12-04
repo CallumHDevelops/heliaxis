@@ -430,3 +430,6 @@
 .ff-left li button:hover {
   background: var(--danger-soft);
 }
+
+.ff-design { margin-top: 1rem; }
+.ff-design__btn { display: inline-block; cursor: pointer; }

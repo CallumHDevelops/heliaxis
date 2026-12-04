@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { logActivity } from '@/lib/crm/server';
+import { DOCS_BUCKET, DOC_MIME, MAX_DOC_BYTES, ensureDocsBucket, safeName } from '@/lib/crm/server';
 import { fillFinish, fillSave, fillView, markSubmitted, requestByToken } from '@/lib/requests/server';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,36 @@ export async function POST(req: Request, { params }: Ctx) {
   if (!r) return json({ error: GONE }, 404);
   const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const who = { id: null, name: `${r.contact_name} (by link)` };
+  // The installer uploads the job's design from the form (a heat pump certificate asks for its figures): to this job's documents.
+  if (b.action === 'design-prepare') {
+    const mime = String(b.mime || '');
+    if (!DOC_MIME.includes(mime)) return json({ error: 'Upload a PDF, photo, Word or Excel file.' }, 400);
+    if (!(Number(b.size) > 0) || Number(b.size) > MAX_DOC_BYTES) return json({ error: 'Files must be under 25 MB.' }, 400);
+    await ensureDocsBucket();
+    const path = `projects/${r.project_id}/${Date.now()}-${safeName(String(b.name || 'design'))}`;
+    const { data, error } = await db.storage.from(DOCS_BUCKET).createSignedUploadUrl(path);
+    if (error || !data) return json({ error: 'Could not prepare the upload. Try again.' }, 500);
+    return json({ uploadUrl: data.signedUrl, path });
+  }
+  if (b.action === 'design-save') {
+    const path = String(b.path || '');
+    if (!path.startsWith(`projects/${r.project_id}/`) || path.includes('..')) return json({ error: 'Bad file' }, 400);
+    const { data: file } = await db.storage.from(DOCS_BUCKET).download(path);
+    if (!file) return json({ error: 'That file did not upload. Try again.' }, 400);
+    const { error } = await db.from('crm_documents').insert({
+      project_id: r.project_id,
+      category: 'design',
+      name: String(b.name || '').trim().slice(0, 140) || 'Design',
+      storage_path: path,
+      mime: String(b.mime || '') || null,
+      size: file.size || null,
+      visible: false,
+      source: 'upload',
+    });
+    if (error) return json({ error: 'Could not save the design. Try again.' }, 500);
+    const { data: p } = await db.from('crm_projects').select('enquiry_id').eq('id', r.project_id).maybeSingle();
+    if (p) await logActivity({ enquiryId: String(p.enquiry_id), projectId: r.project_id, kind: 'system', body: `${r.contact_name} uploaded the design from their link`, byId: null }).catch(() => null);
+  }
   if (b.answers && typeof b.answers === 'object' && !Array.isArray(b.answers)) {
     const s = await fillSave(db, r.project_id, r.target, b.answers as Record<string, unknown>, who);
     if (!s.ok) return json({ error: s.why }, 409);

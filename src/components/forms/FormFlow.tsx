@@ -26,6 +26,8 @@ export type FlowView = {
   who?: string;
   note?: string | null;
   submitted?: boolean;
+  /** Whether the job has a design uploaded. */
+  design?: { uploaded: boolean };
 };
 
 type Q = TemplateField & { section: string };
@@ -55,6 +57,7 @@ export function FormFlow({
   finish,
   onClose,
   who,
+  uploadDesign,
 }: {
   view: FlowView;
   /** Save these answers (returns the view as it now is). */
@@ -64,6 +67,8 @@ export function FormFlow({
   onClose?: () => void;
   /** Whose name to suggest for the signature. */
   who?: string;
+  /** Upload the job's design (offered on the figures that come from it, when none has been uploaded). */
+  uploadDesign?: (file: File) => Promise<void>;
 }) {
   const t = view.template;
   // Pre-filled answers from the job ({{customer}}, {{commissioned}}…), only where nothing is answered yet; saved like any answer.
@@ -281,6 +286,9 @@ export function FormFlow({
                 {q.kind === 'number' && q.unit && <span className="ff-unit">{q.unit}</span>}
               </div>
             )}
+            {q.fromDesign && uploadDesign && view.design && (
+              <DesignUpload uploaded={view.design.uploaded} upload={uploadDesign} />
+            )}
             {q.kind === 'long' && (
               <textarea ref={input} className="ff-input ff-long" rows={4} value={val} onChange={(e) => set(q.key, e.target.value)} placeholder="Type your answer here…" aria-label={q.label} />
             )}
@@ -429,6 +437,44 @@ function Left({ left, questions, go }: { left: Q[]; questions: Q[]; go: (i: numb
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** Under a figure that comes from the design: upload the design now if the job has none (then it is on the job, for everyone). */
+function DesignUpload({ uploaded, upload }: { uploaded: boolean; upload: (file: File) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+  if (uploaded || done) return <p className="ff-lede">✓ The design is uploaded to this job.</p>;
+  return (
+    <div className="ff-design">
+      <p className="ff-lede">No design has been uploaded for this job yet. If you have it, upload it here and it goes on the job.</p>
+      <label className="ff-btn ff-design__btn">
+        {busy ? 'Uploading…' : 'Upload the design'}
+        <input
+          type="file"
+          hidden
+          disabled={busy}
+          accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,application/pdf,image/*"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            setBusy(true);
+            setErr('');
+            try {
+              await upload(f);
+              setDone(true);
+            } catch (x) {
+              setErr(x instanceof Error ? x.message : 'The upload did not finish. Try again.');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </label>
+      {err && <p className="ff-help" role="alert">{err}</p>}
     </div>
   );
 }

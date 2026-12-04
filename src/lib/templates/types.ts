@@ -61,6 +61,8 @@ export type TemplateField = {
   help?: string;
   /** Worked out for the person filling it in: the product of these earlier numeric answers (they can change it). */
   calc?: string[];
+  /** Comes from the job's design: when no design has been uploaded yet, the step offers to upload it. */
+  fromDesign?: boolean;
 };
 
 export type FieldsSection = {
