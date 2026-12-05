@@ -19,7 +19,7 @@ import { usableAspect } from '@/lib/estimator/roof';
  */
 type Dormer = { x: number; w: number; tall: number; front?: number };
 type Block = { x0: number; x1: number; y0: number; y1: number; clear: number };
-function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; soft?: boolean; gablet?: boolean; next?: 'same' | 'taller'; beside?: boolean; cap?: boolean; parapet?: 'stack' | 'finial'; coping?: boolean; tall?: boolean; broad?: boolean; eaves?: boolean; across?: { over: number; from: number; to: number }; block?: Block } = {}) {
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; soft?: boolean; gablet?: boolean; next?: 'same' | 'taller'; beside?: boolean; cap?: boolean; parapet?: 'stack' | 'finial'; coping?: boolean; tall?: boolean; broad?: boolean; eaves?: boolean; across?: { over: number; from: number; to: number }; block?: Block; low?: 'alone' | 'swell' } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
@@ -73,6 +73,10 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
         if (opts.across && Math.abs(x - 2.6) <= 0.4 && y >= opts.across.from && y <= opts.across.to) g.z[k] = 25 + 3.5 * t + opts.across.over;
         // A block on the south slope with a level top, `clear` m over the slope at its uphill side.
         if (opts.block && x >= opts.block.x0 && x <= opts.block.x1 && y >= opts.block.y0 && y <= opts.block.y1) g.z[k] = 25 + (3.5 + opts.block.y1) * t + opts.block.clear;
+        // A low patch on the north slope, 0.8 m by 0.6 m and 0.34 m over it: alone (a low vent, or a hatch), or where the top
+        // 1.2 m of the slope swells 0.26 m off the flat for 3 m along the ridge and the patch is only the most of that.
+        if (opts.low === 'swell' && Math.abs(x - 1) <= 1.5 && y > 0 && y <= 1.2) g.z[k] += 0.26;
+        if (opts.low && Math.abs(x - 1) <= 0.4 && y >= 0.2 && y <= 0.8) g.z[k] += opts.low === 'swell' ? 0.08 : 0.34;
         // A gablet over a window: 1.4 m by 1.2 m part-way down the north slope, standing 0.8 m clear of it.
         if (opts.gablet && Math.abs(x + 2.5) <= 0.7 && Math.abs(y - 1.7) <= 0.6) g.z[k] += 0.8;
         for (const d of opts.dormers ?? []) {
@@ -292,6 +296,17 @@ describe('the roof model', () => {
     const ch = buildRoofModel(stack.g, detectFaces(stack.g)).objects.filter((o) => o.kind === 'chimney');
     expect(ch).toHaveLength(1);
     expect(ch[0].outline.every((p) => p.x > 4 && Math.abs(p.y + 1.6) < 0.7)).toBe(true);
+  });
+  it('lists nothing where the slope itself swells: a thing on the roof stands higher than the roof right round it', () => {
+    // The planes as they are fitted to the two whole slopes; the heights then show a low patch on the north one.
+    const slopes = () => detectFaces(house().g);
+    const alone = buildRoofModel(house({ low: 'alone' }).g, slopes());
+    expect(alone.objects.map((o) => o.kind)).toEqual(['vent']);
+    expect(alone.objects[0].areaM2).toBeCloseTo(0.48, 2);
+    // The same patch, as far over the plane, where the roof round it is nearly as far over it: the slope, and nothing on it.
+    const swell = buildRoofModel(house({ low: 'swell' }).g, slopes());
+    expect(swell.objects).toHaveLength(0);
+    expect(swell.planes).toHaveLength(2);
   });
   it('takes something long and low along the eaves as part of the roof, not a chimney', () => {
     const { g } = house({ strip: true });

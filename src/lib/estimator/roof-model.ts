@@ -55,6 +55,8 @@ export type RoofModel = {
 export type Rgb = Uint8Array;
 
 const RAISED_M = 0.3;
+/** And it stands at least this far (m) over the roof right round it: less, and the patch is the slope itself, swelling off its plane. */
+const PROUD_M = 0.15;
 /** Something standing up from the roof, not just lifted a little by the blur of what stands beside it, stands this far (m) clear of it. */
 const STANDS_M = 0.8;
 /** What stands this far (m) over the highest of the slope it is on is on the ridge or the wall at its top, not out of the slope: no
@@ -553,10 +555,30 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     }
     return count * cell * cell;
   };
+  /** How far the roof right round some cells (within 0.4 m of them, and not raised itself) stands over its planes: the middle of it. */
+  const riseAround = (comp: number[]) => {
+    const own = new Set(comp);
+    const ring = new Set<number>();
+    for (const k of comp) {
+      const i = k % n, j = (k - i) / n;
+      for (let dj = -2; dj <= 2; dj++) {
+        for (let di = -2; di <= 2; di++) {
+          const q = (j + dj) * n + i + di;
+          if (i + di >= 0 && j + dj >= 0 && i + di < n && j + dj < n && !own.has(q) && g.ok[q] && !raised[q]) ring.add(q);
+        }
+      }
+    }
+    const rs = [...ring].map((q) => rise[q]).sort((p, q) => p - q);
+    return rs.length ? rs[Math.floor(rs.length / 2)] : 0;
+  };
   for (const comp of pieces) {
     const a = area(comp);
     if (a < 0.1) continue;
     const h = Math.max(...comp.map((k) => rise[k]));
+    // Something on the roof stands higher than the roof right round it. A plane is fitted to a whole slope and no slope is quite
+    // flat: where one swells to just over what counts as raised, the roof round the patch is nearly as far over the plane as the
+    // patch is. That is the slope itself, with nothing standing on it.
+    if (h - riseAround(comp) < PROUD_M) continue;
     const plane = majority(comp);
     const { a: ax, d: dx } = frame(plane);
     const us: number[] = [];
