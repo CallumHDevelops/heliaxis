@@ -7,10 +7,12 @@ import { usableAspect } from '@/lib/estimator/roof';
  * A made-up house: a 10 m × 7 m gable roof (ridge east-west, 35°), eaves 5 m above ground at 20 m, with an optional chimney and
  * skylight; gabled dormers on the south slope (their fronts 0.9 m up from the eaves unless `front` says where, each `w` wide and
  * standing `tall` clear of the slope at its front, under a 40° roof), the slope round them `lift`ed as the blur of a measurement
- * lifts it; a dormer the heights show only as a smooth bump; a long low strip along the north eaves; a long stack across the ridge.
+ * lifts it; a dormer the heights show only as a smooth bump; a long low strip along the north eaves; a long stack across the ridge;
+ * our half of a shared stack on the ridge at the east party wall; a flue the same size part-way down the north slope; and next
+ * door to the east either the same roof carrying on with the rest of that stack, or a house two metres taller.
  */
 type Dormer = { x: number; w: number; tall: number; front?: number };
-function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean } = {}) {
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; next?: 'same' | 'taller' } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
@@ -28,6 +30,10 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
         if (opts.chimney && Math.abs(x - 2.5) <= 0.45 && Math.abs(y - 1) <= 0.45) g.z[k] += 1.4;
         // A stack across the ridge, 1.2 m by 2 m, standing 1.5 m over it under a row of pots.
         if (opts.stack && Math.abs(x - 2.6) <= 0.55 && Math.abs(y) <= 0.95) g.z[k] = 25 + 3.5 * t + 1.5 + 0.3 * ((i + j) % 2);
+        // Our half of a shared stack on the party wall: 0.4 m by 0.8 m at the east end of the ridge, standing 0.9 m over it.
+        if (opts.half && Math.abs(x - 4.8) <= 0.15 && Math.abs(y) <= 0.45) g.z[k] = 25 + 3.5 * t + 0.9;
+        // A flue the same size part-way down the north slope, standing 0.9 m clear of it.
+        if (opts.flue && Math.abs(x + 2.4) <= 0.15 && Math.abs(y - 1.8) <= 0.45) g.z[k] += 0.9;
         for (const d of opts.dormers ?? []) {
           const front = d.front ?? FRONT;
           if (y >= front && y < 0 && Math.abs(x - d.x) <= d.w / 2) g.z[k] = Math.max(g.z[k], 25 + (3.5 + front) * t + d.tall - Math.abs(x - d.x) * Math.tan((40 * Math.PI) / 180));
@@ -35,7 +41,13 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
         if (opts.bump && Math.abs(x) <= 0.9 && y >= FRONT && y <= FRONT + 1.6) g.z[k] += 1.5 * (1 - (x / 0.9) ** 2) * ((FRONT + 1.6 - y) / 1.6);
         if (opts.strip && Math.abs(x) <= 2 && y >= 2.9) g.z[k] += 0.9;
         if (opts.skylight && Math.abs(x + 2) <= 0.5 && Math.abs(y + 1.5) <= 0.6) rgb.fill(200, k * 3, k * 3 + 3);
-      } else g.z[k] = 20;
+      } else {
+        g.z[k] = 20;
+        // Next door to the east (not our roof): the same roof carrying on, or a house two metres taller...
+        if (opts.next && x > 5 && Math.abs(y) <= 3.5) g.z[k] = 25 + (3.5 - Math.abs(y)) * t + (opts.next === 'taller' ? 2 : 0);
+        // ...and the rest of the shared stack, on their side of the party wall.
+        if (opts.next === 'same' && x > 5 && x <= 5.9 && Math.abs(y) <= 0.45) g.z[k] = 25 + 3.5 * t + 0.9;
+      }
     }
   }
   return { g, rgb };
@@ -154,6 +166,28 @@ describe('the roof model', () => {
     expect(ch[0].areaM2).toBeGreaterThan(2);
     expect(ch[0].heightM).toBeGreaterThan(1.5);
     expect(m.planes).toHaveLength(2);
+  });
+  it('takes something small standing over the ridge as a chimney (our half of a shared stack), and the same thing down the slope as a vent', () => {
+    const { g } = house({ half: true, flue: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    // Both are under the size a stack is told by; only one stands over the top of the roof.
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    expect(ch[0].areaM2).toBeLessThan(0.35);
+    expect(ch[0].outline.every((p) => p.x > 4.4 && Math.abs(p.y) < 0.7)).toBe(true);
+    const vents = m.objects.filter((o) => o.kind === 'vent');
+    expect(vents).toHaveLength(1);
+    expect(vents[0].outline.every((p) => p.x < -2 && p.y > 1)).toBe(true);
+    expect(m.planes).toHaveLength(2);
+  });
+  it('still takes it as a chimney with the rest of the stack next door, but not where what stands that high is a taller house', () => {
+    const terrace = house({ half: true, next: 'same' });
+    const shared = buildRoofModel(terrace.g, detectFaces(terrace.g)).objects.filter((o) => o.kind === 'chimney');
+    expect(shared).toHaveLength(1);
+    expect(shared[0].outline.every((p) => p.x > 4.4 && Math.abs(p.y) < 0.7)).toBe(true);
+    // The same heights on our side, by the wall of a taller house: the foot of that wall, not a stack.
+    const by = house({ half: true, next: 'taller' });
+    expect(buildRoofModel(by.g, detectFaces(by.g)).objects.filter((o) => o.kind === 'chimney')).toHaveLength(0);
   });
   it('takes something long and low along the eaves as part of the roof, not a chimney', () => {
     const { g } = house({ strip: true });

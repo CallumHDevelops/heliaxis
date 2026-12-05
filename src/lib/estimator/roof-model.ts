@@ -57,6 +57,10 @@ export type Rgb = Uint8Array;
 const RAISED_M = 0.3;
 /** What stands this far (m) over the highest of the slope it is on is on the ridge or the wall at its top, not out of the slope. */
 const OVER_RIDGE_M = 1;
+/** What is too small to be told from a vent by its size is a chimney stack if it stands this far (m) over the top of its slope. */
+const OVER_RIDGE_SMALL_M = 0.5;
+/** The most (m²) that can stand as high as our part of a shared stack close by it: the rest of the stack, over the party wall. */
+const REST_OF_STACK_M2 = 2.5;
 const STOREY_M = 2.6;
 
 const planeZ = (f: Face, x: number, y: number) => f.plane.a * x + f.plane.b * y + f.plane.c;
@@ -372,6 +376,24 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     if (parts.every((pt) => area(pt) >= 1)) pieces.push(...parts);
     else pieces.push(comp);
   }
+  /** How much (m²) of what lies within a metre and a half of some cells, and is not raised from the roof itself, stands at a height or over it. */
+  const highAround = (comp: number[], level: number) => {
+    const own = new Set(comp);
+    const r = Math.ceil(1.5 / cell);
+    let i0 = n, i1 = -1, j0 = n, j1 = -1;
+    for (const k of comp) {
+      const i = k % n, j = (k - i) / n;
+      i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j);
+    }
+    let count = 0;
+    for (let j = Math.max(0, j0 - r); j <= Math.min(n - 1, j1 + r); j++) {
+      for (let i = Math.max(0, i0 - r); i <= Math.min(n - 1, i1 + r); i++) {
+        const k = j * n + i;
+        if (!own.has(k) && !raised[k] && Number.isFinite(g.z[k]) && g.z[k] >= level) count++;
+      }
+    }
+    return count * cell * cell;
+  };
   for (const comp of pieces) {
     const a = area(comp);
     if (a < 0.1) continue;
@@ -416,8 +438,15 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     const onRidge = !!f && f.pitch >= 20 && Math.min(wide, deep) <= 1.6 && Math.max(...comp.map((k) => g.z[k])) - ridgeOf(f.id) >= OVER_RIDGE_M;
     // A chimney stack is small both ways; a dormer is at least a window wide and comes out from the roof; a patch too big or too
     // tall for either is a higher part of the roof the plane finding did not take as a plane.
+    // Something small that still stands half a metre over the top of a pitched roof is a stack too: a slender one, or the part
+    // of a shared one on our side of the party wall. No vent or flue stands over the ridge.
+    // Nothing round it stands as high but the rest of the stack next door: something by a higher wall or roof (at the top of a
+    // lean-to, say) is the foot of that, not a stack.
+    const peak = Math.max(...comp.map((k) => g.z[k]));
+    const stackTop = !!f && f.pitch >= 20 && a >= 0.2 && a < 0.35 && h >= 0.6 && peak - ridgeOf(f.id) >= OVER_RIDGE_SMALL_M && highAround(comp, peak - 0.25) <= REST_OF_STACK_M2;
     let kind: RoofObjectKind;
-    if (a < 0.35 || h < 0.45) kind = 'vent';
+    if (stackTop) kind = 'chimney';
+    else if (a < 0.35 || h < 0.45) kind = 'vent';
     else if (a > 25 || h > 4.5) kind = 'raised';
     // A thin sliver is the edge of a higher part of the roof (its wall seen from above), not a stack or a dormer.
     else if (Math.min(wide, deep) < 0.5) kind = 'raised';
