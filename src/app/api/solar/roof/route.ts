@@ -225,7 +225,15 @@ export async function GET(req: Request) {
   // Only a good answer is remembered: a failure is tried again next time, so fixing a setting works at once.
   if (result.found) cache.set(ck, { at: Date.now(), value: result });
   if (cache.size > 2000) cache.clear();
-  note(result, pc, line);
+  // A test lookup on a preview build (?debug=raw) is not put on the follow-up list: nobody at that address asked. With &brief=1 it
+  // answers in a line (what was found, and that the raw layers were saved) instead of with the whole roof.
+  if (!dumpRaw) note(result, pc, line);
+  if (dumpRaw && u.searchParams.get('brief') === '1') {
+    const brief = result.found
+      ? { found: true, address: result.address, lat: result.lat, lng: result.lng, layers: result.layers ?? null, planes: result.map?.planes?.length ?? 0, storeys: result.map?.storeys ?? null, neighbours: result.map?.neighbours?.length ?? 0, saved: !!dumpCtx }
+      : { found: false, address: result.address ?? null, reason: result.reason, detail: result.detail ?? null, saved: !!dumpCtx };
+    return NextResponse.json(brief, { headers: { 'Cache-Control': 'no-store' } });
+  }
   return json(result, 200, timings && { ...timings, total: Math.round(performance.now() - began) });
 }
 
