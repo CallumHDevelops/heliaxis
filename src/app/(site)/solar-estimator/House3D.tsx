@@ -6,7 +6,7 @@ import type { MapPlane } from '@/lib/estimator/roof';
 import { doorWall, openings, pointIn, ringArea, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
 import { buildNextDoor, drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
-import { edgeFade, firstView, fitPlane, FLAT_ROOF, gableWindows, hexColour, inTheWay, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, viewDistance, type PanelSeat, type RGB, type Turned } from './house-finish';
+import { edgeFade, firstView, fitPlane, FLAT_ROOF, gableWindows, hexColour, inTheWay, movedStackDrawn, nextDoorInWay, panelGlass, panelSeat, panelsFace, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, tiltedTo, viewDistance, type PanelSeat, type RGB, type Turned } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -23,6 +23,8 @@ const WALL_TUCK_M = 0.03;
 const VIEW_OUT = 2.7;
 const VIEW_UP = 1.3;
 const VIEW_ANGLE = 34;
+/** How low the camera can be brought: to this angle from straight above the point it looks at (radians), a little short of level with it. */
+const VIEW_LOWEST = Math.PI * 0.47;
 /** The points our house is watched by, to see what next door hides of it: one every so many metres (m) of wall and of roof. */
 const MARK_M = 2;
 
@@ -842,25 +844,30 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           });
         return { seen: sum(turned), hid: theirShells.map((shell) => sum(shell.length ? behind(shell) : [])) };
       };
-      /** How many houses next door stand in the way of a camera at a compass bearing. */
+      /**
+       * What next door does to the view from a compass bearing: looked at from where the camera would first stand, and again from
+       * as low as it can be brought. The first thing people do is tilt the picture down to look at the walls, and a place from
+       * which next door then has to be taken out is a poor place to start.
+       */
       const inTheWayFrom = (bearing: number) => {
-        const { seen, hid } = hiddenFrom(standAt(bearing));
-        return hid.filter((h) => inTheWay(seen, h, false)).length;
+        const high = standAt(bearing);
+        const low = tiltedTo(bearing, high.distanceTo(lookAt), VIEW_LOWEST);
+        return nextDoorInWay([high, lookAt.clone().add(V(low.x, low.y, low.z))].map(hiddenFrom));
       };
-      // The first view: from the side the panels face (the plane with the most of them), turned to show two sides of the house.
-      const most = [...planes].filter((p) => p.panels > 0 && Math.hypot(p.plane.a, p.plane.b) > Math.tan((8 * Math.PI) / 180)).sort((p, q) => q.panels - p.panels || q.areaM2 - p.areaM2)[0];
-      const faces = most ? (Math.atan2(-most.plane.a, -most.plane.b) * 180) / Math.PI : null;
-      camera.position.copy(standAt(firstView(faces, inTheWayFrom)));
+      // The first view: from the side the panels shown face (those drawn, of the number asked for), see firstView.
+      const first = firstView(panelsFace(map.panels.slice(0, panels).flatMap((m, i) => (all[i] ? [{ az: m.az, pt: m.pt ?? 30 }] : []))), inTheWayFrom);
+      camera.position.copy(standAt(first.bearing));
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.target.copy(lookAt);
       controls.enableDamping = true;
       controls.enablePan = false;
       controls.minDistance = span * 1.2;
       controls.maxDistance = Math.max(span * 5, camera.position.distanceTo(lookAt) * 1.5);
-      controls.maxPolarAngle = Math.PI * 0.47;
+      controls.maxPolarAngle = VIEW_LOWEST;
       const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       controls.autoRotate = !still;
-      controls.autoRotateSpeed = 0.7;
+      // For a speed above nought, three carries the camera round the house as a compass is read.
+      controls.autoRotateSpeed = 0.7 * first.turn;
       controls.addEventListener('start', () => (controls.autoRotate = false));
 
       let planesOn = planesView;

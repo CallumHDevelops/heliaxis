@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, hexColour, IN_THE_WAY, inTheWay, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, hexColour, IN_THE_WAY, inTheWay, movedStackDrawn, nextDoorInWay, panelGlass, panelSeat, panelsFace, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, tiltedTo, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -739,28 +739,101 @@ describe('the glass of a panel', () => {
   });
 });
 
+describe('the way the panels shown face', () => {
+  const on = (az: number, n: number, pt = 30) => Array.from({ length: n }, () => ({ az, pt }));
+  it('is the way most of them face, not the side of the roof with room for the most', () => {
+    // 2 Ty Brith Gardens: room for six on either side of the ridge, and seven shown: six to the west-south-west, one to the
+    // east-north-east. The picture opened on the side with the one.
+    expect(panelsFace([...on(245, 6), ...on(65, 1)])).toBeCloseTo(245, 6);
+    expect(panelsFace([...on(65, 1), ...on(245, 6)])).toBeCloseTo(245, 6);
+    expect(panelsFace(on(123, 6))).toBeCloseTo(123, 6);
+  });
+  it('is the way of the better panel where as many face one way as another', () => {
+    expect(panelsFace([...on(245, 6), ...on(65, 6)])).toBeCloseTo(245, 6);
+    expect(panelsFace([...on(65, 6), ...on(245, 6)])).toBeCloseTo(65, 6);
+    // One more on the other side, and that side has it.
+    expect(panelsFace([...on(245, 6), ...on(65, 7)])).toBeCloseTo(65, 6);
+  });
+  it('takes slopes a few degrees apart as one side of the roof, and gives the middle of them', () => {
+    // Two parts of one front, measured 4 degrees apart, against four panels on the side: the front has five.
+    expect(panelsFace([...on(90, 4), ...on(178, 3), ...on(182, 2)])).toBeCloseTo(179.6, 1);
+    // Either side of north, the middle is north and not south.
+    const north = panelsFace([...on(350, 2), ...on(10, 2)])!;
+    expect(Math.min(north, 360 - north)).toBeLessThan(1e-6);
+    // The two sides of a hipped corner are not one side.
+    expect(panelsFace([...on(180, 3), ...on(270, 2)])).toBeCloseTo(180, 6);
+  });
+  it('leaves out a panel lying flat, which faces no way, and is nothing with no panel on a slope', () => {
+    expect(panelsFace([...on(208, 5, 5), ...on(232, 2, 46)])).toBeCloseTo(232, 6);
+    expect(panelsFace(on(208, 5, 5))).toBeNull();
+    expect(panelsFace([])).toBeNull();
+    expect(panelsFace([{ az: NaN, pt: 30 }])).toBeNull();
+  });
+});
+
 describe('where the camera first stands', () => {
-  const clear = () => 0;
+  const nothing = { out: 0, hid: 0 };
+  const clear = () => nothing;
+  /** A house next door in the way from each of the bearings given, and nothing in the way from anywhere else. */
+  const outFrom = (...bad: number[]) => (b: number) => (bad.includes(b) ? { out: 1, hid: 0 } : nothing);
+  /** No house in the way from anywhere, and this share of ours hidden behind next door from each bearing given. */
+  const hidFrom = (hid: Record<number, number>) => (b: number) => ({ out: 0, hid: hid[b] ?? 0 });
   it('on the side the panels face, turned to one hand so that two sides of the house show', () => {
     // Panels facing south: from the south-south-west, the hand the light comes from.
-    expect(firstView(180, clear)).toBe(210);
+    expect(firstView(180, clear).bearing).toBe(210);
     // Facing east or west it stands east or west, not side-on to the panels from the south-east as before.
-    expect(firstView(90, clear)).toBe(120);
-    expect(firstView(270, clear)).toBe(240);
+    expect(firstView(90, clear).bearing).toBe(120);
+    expect(firstView(270, clear).bearing).toBe(240);
     // Round north, the bearing stays a compass bearing.
-    expect(firstView(10, clear)).toBe(340);
-    expect(firstView(350, clear)).toBe(320);
+    expect(firstView(10, clear).bearing).toBe(340);
+    expect(firstView(350, clear).bearing).toBe(320);
   });
-  it('goes to the other hand when next door hides clearly more of the house from the lit one', () => {
-    const blockedFrom = (bad: number) => (b: number) => (b === bad ? 0.5 : 0.1);
-    expect(firstView(180, blockedFrom(210))).toBe(150);
-    expect(firstView(180, blockedFrom(150))).toBe(210);
-    // As good as the same from both: the lit hand.
-    expect(firstView(180, (b) => (b === 210 ? 0.12 : 0.1))).toBe(210);
+  it('goes to the other hand when fewer houses next door are in the way from there', () => {
+    expect(firstView(180, outFrom(210)).bearing).toBe(150);
+    expect(firstView(180, outFrom(150)).bearing).toBe(210);
+    // As many from one hand as from the other, and from square-on: the lit hand.
+    expect(firstView(180, () => ({ out: 1, hid: 0 })).bearing).toBe(210);
+    expect(firstView(180, (b) => ({ out: b === 150 ? 1 : 2, hid: 0 })).bearing).toBe(150);
+    // A house taken out counts for more than any amount hidden behind one left standing.
+    expect(firstView(180, (b) => (b === 210 ? { out: 1, hid: 0 } : { out: 0, hid: 0.25 })).bearing).toBe(150);
   });
-  it('is from the south-east with no panel face to go by', () => {
-    expect(firstView(null, clear)).toBe(141);
-    expect(firstView(NaN, clear)).toBe(141);
+  it('goes to the other hand when clearly less of our house is hidden behind next door from there', () => {
+    // 22 Sandy Lane: joined on one side. From the lit hand next door stands in front of an eighth of the house, hiding only
+    // the wall they share; from the other hand, the open side, nothing is hidden and two sides of the house show.
+    expect(firstView(232, hidFrom({ 202: 0.12 })).bearing).toBe(262);
+    // 15 Castle Lea: a neighbour's gable close in at the corner, from the lit hand only.
+    expect(firstView(267, hidFrom({ 237: 0.045 })).bearing).toBe(297);
+    // About as much from both (a house in a row with its neighbours level): the lit hand.
+    expect(firstView(202, hidFrom({ 232: 0.095, 172: 0.126 })).bearing).toBe(232);
+    expect(firstView(100, hidFrom({ 130: 0.155, 70: 0.14 })).bearing).toBe(130);
+    // Less hidden from square-on does not bring the camera there: only one side of the house shows from it.
+    expect(firstView(100, hidFrom({ 130: 0.155, 70: 0.157 })).bearing).toBe(130);
+  });
+  it('stands square-on to the panels where next door is in the way from either hand and not from there', () => {
+    // 16 Bassaleg Road and 20 Wainfelin Road: a house in a row with a deeper house on either side. From either hand one of
+    // them lay across the front, and the square-on view of it was gone.
+    expect(firstView(123, outFrom(93, 153)).bearing).toBe(123);
+    expect(firstView(207, (b) => ({ out: b === 207 ? 0 : 2, hid: 0 })).bearing).toBe(207);
+    // Fewer from square-on than from the better hand is enough.
+    expect(firstView(123, (b) => ({ out: b === 123 ? 1 : 2, hid: 0 })).bearing).toBe(123);
+    // A hand that is as clear keeps it: two sides of the house show from there.
+    expect(firstView(123, outFrom(93)).bearing).toBe(153);
+    expect(firstView(123, outFrom(153)).bearing).toBe(93);
+    expect(firstView(123, () => ({ out: 1, hid: 0 })).bearing).toBe(153);
+  });
+  it('turns toward the panels by itself: from a hand round to square-on, from square-on toward the better hand', () => {
+    // From the hand before square-on as a compass is read, on round the compass; from the hand after it, back.
+    expect(firstView(180, outFrom(210))).toEqual({ bearing: 150, turn: 1 });
+    expect(firstView(180, clear)).toEqual({ bearing: 210, turn: -1 });
+    expect(firstView(270, clear)).toEqual({ bearing: 240, turn: 1 });
+    // From square-on: toward the lit hand, or the other where less is in the way from there.
+    expect(firstView(123, outFrom(93, 153))).toEqual({ bearing: 123, turn: 1 });
+    expect(firstView(123, (b) => ({ out: b === 123 ? 0 : b === 153 ? 2 : 1, hid: 0 }))).toEqual({ bearing: 123, turn: -1 });
+    expect(firstView(227, outFrom(197, 257))).toEqual({ bearing: 227, turn: -1 });
+  });
+  it('is from the south-east with no panel face to go by, turning as a compass is read', () => {
+    expect(firstView(null, clear)).toEqual({ bearing: 141, turn: 1 });
+    expect(firstView(NaN, clear)).toEqual({ bearing: 141, turn: 1 });
   });
 });
 
@@ -794,6 +867,29 @@ describe('how far back the camera stands', () => {
   it('asks for no more than the old distance for a small, low house', () => {
     // A bungalow 5 m from its middle to its corner: the camera stood 25 m off already.
     expect(viewDistance({ radius: 5, height: 6, aim: 2.75, pitch: rad(30.4), up: rad(17), across: rad(17) })).toBeLessThan(25);
+  });
+});
+
+describe('where the camera is once the picture is tilted', () => {
+  const deg = 180 / Math.PI;
+  it('is on the compass bearing it was on, and as far from the point it looks at', () => {
+    // As low as the picture tilts: 0.47 of a half turn from straight above, which is 5.4 degrees above level.
+    for (const bearing of [0, 123, 207, 315]) {
+      const low = tiltedTo(bearing, 30, Math.PI * 0.47);
+      expect(Math.hypot(low.x, low.y, low.z)).toBeCloseTo(30, 9);
+      expect((Math.atan2(low.x, low.y) * deg + 360) % 360).toBeCloseTo(bearing, 9);
+      expect(Math.asin(low.z / 30) * deg).toBeCloseTo(5.4, 9);
+    }
+  });
+  it('is straight above that point with no tilt, and level with it a quarter turn down', () => {
+    const above = tiltedTo(90, 12, 0);
+    expect(Math.hypot(above.x, above.y)).toBeCloseTo(0, 9);
+    expect(above.z).toBeCloseTo(12, 9);
+    // From the east: 12 m east of the point, no further north and no higher.
+    const level = tiltedTo(90, 12, Math.PI / 2);
+    expect(level.x).toBeCloseTo(12, 9);
+    expect(level.y).toBeCloseTo(0, 9);
+    expect(level.z).toBeCloseTo(0, 9);
   });
 });
 
@@ -846,6 +942,40 @@ describe('taking a house next door out of the picture while it stands in the way
 
   it('has nothing in the way of a house with none of it turned to the camera', () => {
     expect(inTheWay(nothing, nothing, false)).toBe(false);
+  });
+});
+
+describe('what next door does to the view from one place', () => {
+  const seen = { outside: 60, shared: 40 };
+  const nothing = { outside: 0, shared: 0 };
+  it('counts the houses that would be taken out, and what those left standing hide of ours', () => {
+    expect(nextDoorInWay([{ seen, hid: [nothing, nothing] }])).toEqual({ out: 0, hid: 0 });
+    // One hides a tenth of our outside and is in the way; the other hides a quarter of the wall we share and is left standing:
+    // 10 of the wall at the half a shared wall counts, of 60 and half of 40.
+    const one = nextDoorInWay([{ seen, hid: [{ outside: 6, shared: 0 }, { outside: 0, shared: 10 }] }]);
+    expect(one.out).toBe(1);
+    expect(one.hid).toBeCloseTo((10 * IN_THE_WAY.shared) / (60 + 40 * IN_THE_WAY.shared), 9);
+    // What a house in the way hides is not counted as hidden: it is taken out.
+    expect(nextDoorInWay([{ seen, hid: [{ outside: 30, shared: 20 }] }])).toEqual({ out: 1, hid: 0 });
+  });
+  it('adds up over the heights it is looked at from, with what is hidden taken on average', () => {
+    // 16 Bassaleg Road from the lit hand: from the usual height next door hides some of the wall it shares with us and
+    // stands; from low down, where less of the roof and more of that wall is turned to the camera, it is taken out.
+    const high = { seen, hid: [{ outside: 0, shared: 30 }, nothing] };
+    const low = { seen: { outside: 40, shared: 60 }, hid: [{ outside: 0, shared: 45 }, nothing] };
+    expect(nextDoorInWay([high])).toEqual({ out: 0, hid: (30 * IN_THE_WAY.shared) / (60 + 40 * IN_THE_WAY.shared) });
+    expect(nextDoorInWay([low])).toEqual({ out: 1, hid: 0 });
+    const both = nextDoorInWay([high, low]);
+    expect(both.out).toBe(1);
+    expect(both.hid).toBeCloseTo(nextDoorInWay([high]).hid / 2, 9);
+    // The same from both heights: as much hidden as from one, and a house in the way counted at each.
+    expect(nextDoorInWay([high, high])).toEqual(nextDoorInWay([high]));
+    expect(nextDoorInWay([low, low])).toEqual({ out: 2, hid: 0 });
+  });
+  it('is nothing with no house next door, and with nowhere to look from', () => {
+    expect(nextDoorInWay([{ seen, hid: [] }, { seen, hid: [] }])).toEqual({ out: 0, hid: 0 });
+    expect(nextDoorInWay([])).toEqual({ out: 0, hid: 0 });
+    expect(nextDoorInWay([{ seen: nothing, hid: [nothing] }])).toEqual({ out: 0, hid: 0 });
   });
 });
 

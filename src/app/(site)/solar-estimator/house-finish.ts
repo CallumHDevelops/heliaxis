@@ -621,21 +621,89 @@ export function panelGlass(normal: V3): RGB {
   return PANEL_GLASS.map((v) => Math.round(v * light)) as RGB;
 }
 
+/** Panels whose slopes look within this many degrees of each other face the same way: they lie on one side of the roof. */
+const SAME_WAY = 30;
+/** A panel lying flatter than this (degrees) faces no way: there is no side of the house to see it from. */
+const LYING_FLAT = 8;
+
+/**
+ * The way the panels shown face (a compass bearing, degrees): the way most of them do, from how each lies (`az` the way its slope
+ * looks and `pt` its tilt, in degrees; the best panel first). Where as many face one way as another, it is the way of the better
+ * panel. Null with no panel on a slope to go by. It was the way of the roof plane with room for the most panels, which is not
+ * where the panels shown are when the roof has as much room on another side: the picture then opened on a side with one panel.
+ */
+export function panelsFace(panels: { az: number; pt: number }[]): number | null {
+  const ways = panels.filter((p) => p.pt > LYING_FLAT && Number.isFinite(p.az)).map((p) => p.az);
+  const apart = (a: number, b: number) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+  let most: number[] = [];
+  for (const way of ways) {
+    const together = ways.filter((w) => apart(w, way) <= SAME_WAY);
+    if (together.length > most.length) most = together;
+  }
+  if (!most.length) return null;
+  // The middle of the ways they face, as arrows laid end to end: 350 and 10 degrees have north between them, not south.
+  const rad = Math.PI / 180;
+  const east = most.reduce((sum, w) => sum + Math.sin(w * rad), 0);
+  const north = most.reduce((sum, w) => sum + Math.cos(w * rad), 0);
+  return (Math.atan2(east, north) / rad + 360) % 360;
+}
+
 /** The camera first stands this many degrees to one hand of square-on to the panels, so that two sides of the house show. */
 const FIRST_TURN = 30;
 /** Where the camera first stands with no panel face to go by (a compass bearing from the house): the south-east. */
 const FIRST_PLAIN = 141;
 /**
- * The compass bearing (degrees) the camera first stands at, seen from the house: on the side the panels face (`faces`, the way
- * their slope looks), turned `FIRST_TURN` degrees to one hand. Of the two hands, the one from which clearly less of the house is
- * hidden (`hidden`, any measure of it, more for more); otherwise the one nearer the light, where the walls are lit.
+ * The camera leaves the lit hand for the other when this much less of our house is hidden behind next door from there (a share of
+ * what is turned to the camera): by then a strip of wall is missing from the picture. With less between the two hands, the
+ * light decides.
  */
-export function firstView(faces: number | null, hidden: (bearing: number) => number): number {
-  if (faces === null || !Number.isFinite(faces)) return FIRST_PLAIN;
-  const turned = (d: number) => (((faces + d) % 360) + 360) % 360;
-  const fromSun = (b: number) => Math.abs(((b - SUN_BEARING + 540) % 360) - 180);
-  const [lit, other] = [turned(-FIRST_TURN), turned(FIRST_TURN)].sort((p, q) => fromSun(p) - fromSun(q));
-  return hidden(other) < hidden(lit) - 0.05 ? other : lit;
+const FIRST_CLEARLY = 0.03;
+
+/**
+ * What next door does to a view of our house: how many times a house there is in the way and would be taken out of the picture
+ * (`out`), and how much of our house the houses left standing hide, as a share of what is turned to the camera (`hid`).
+ */
+export type InWay = { out: number; hid: number };
+
+/**
+ * Where the camera first stands (a compass bearing from the house, degrees), and the way the picture then turns by itself: 1 as
+ * a compass is read (from north round by east), -1 the other way.
+ */
+export type FirstView = { bearing: number; turn: 1 | -1 };
+
+/**
+ * The first view of the house: from the side the panels face (`faces`, the way their slope looks), where the homeowner sees what
+ * they are being offered. `inWay` says what next door does to the view from a bearing.
+ *
+ * The camera stands `FIRST_TURN` degrees to one hand of square-on, so that two sides of the house show: the hand the light comes
+ * from, where the walls are lit, unless fewer houses next door are in the way from the other, or as many are and clearly less of
+ * our house is hidden behind those left standing (the open side of a house joined on one side: two sides of it show from there,
+ * and from the other hand its front beside next door). Where one is in the way from either hand and fewer are from square-on (a
+ * house in a row, between deeper houses or their back wings), it stands square-on: the front shows whole with its neighbours
+ * standing, where from a hand one of them lay across it or had to be taken out of the picture.
+ *
+ * The picture then turns toward the panels: from a hand round to square-on and on, from square-on toward the better hand. It
+ * turned one way always, which from half the houses was away from the panels: in a quarter of a minute it looked along their wall.
+ */
+export function firstView(faces: number | null, inWay: (bearing: number) => InWay): FirstView {
+  if (faces === null || !Number.isFinite(faces)) return { bearing: FIRST_PLAIN, turn: 1 };
+  const at = (hand: -1 | 0 | 1) => (((faces + hand * FIRST_TURN) % 360) + 360) % 360;
+  const fromSun = (hand: -1 | 1) => Math.abs(((at(hand) - SUN_BEARING + 540) % 360) - 180);
+  const [lit, other] = fromSun(1) < fromSun(-1) ? ([1, -1] as const) : ([-1, 1] as const);
+  const [fromLit, fromOther] = [inWay(at(lit)), inWay(at(other))];
+  const hand = fromOther.out < fromLit.out || (fromOther.out === fromLit.out && fromOther.hid < fromLit.hid - FIRST_CLEARLY) ? other : lit;
+  if (inWay(at(0)).out < Math.min(fromLit.out, fromOther.out)) return { bearing: at(0), turn: hand };
+  return { bearing: at(hand), turn: hand === 1 ? -1 : 1 };
+}
+
+/**
+ * Where the camera is, from the point it looks at (x east, y north, z up), once the picture has been tilted until the camera is
+ * `fromAbove` radians from straight above that point. Tilting keeps it on its compass bearing (degrees) and as far away (`far`).
+ */
+export function tiltedTo(bearing: number, far: number, fromAbove: number): V3 {
+  const r = (bearing * Math.PI) / 180;
+  const away = Math.sin(fromAbove) * far;
+  return { x: Math.sin(r) * away, y: Math.cos(r) * away, z: Math.cos(fromAbove) * far };
 }
 
 /**
@@ -670,15 +738,38 @@ export const IN_THE_WAY = { outside: { on: 0.05, off: 0.015 }, all: { on: 0.3, o
 /** Some of our house as it is turned to the camera, in square metres as the camera sees them: of its outside (walls and roofs), and of the walls it shares with next door. */
 export type Turned = { outside: number; shared: number };
 
+/** The shares a house next door hides (`hid`) of what there is of our house on the camera's side (`seen`): of its outside, and of all of it. */
+function sharesHidden(seen: Turned, hid: Turned): { outside: number; all: number } {
+  const all = seen.outside + seen.shared * IN_THE_WAY.shared;
+  return { outside: seen.outside > 0 ? hid.outside / seen.outside : 0, all: all > 0 ? (hid.outside + hid.shared * IN_THE_WAY.shared) / all : 0 };
+}
+
 /**
  * Whether a house next door is out of the picture: from what there is of our house on the camera's side (`seen`), what that
  * house hides of it (`hid`), and whether it was out before.
  */
 export function inTheWay(seen: Turned, hid: Turned, was: boolean): boolean {
   const mark = was ? 'off' : 'on';
-  const all = seen.outside + seen.shared * IN_THE_WAY.shared;
-  const outside = seen.outside > 0 ? hid.outside / seen.outside : 0;
-  return outside >= IN_THE_WAY.outside[mark] || (all > 0 && (hid.outside + hid.shared * IN_THE_WAY.shared) / all >= IN_THE_WAY.all[mark]);
+  const share = sharesHidden(seen, hid);
+  return share.outside >= IN_THE_WAY.outside[mark] || share.all >= IN_THE_WAY.all[mark];
+}
+
+/**
+ * What next door does to the view from one place, looked at from one height or from several (`looks`: for each, what there is of
+ * our house on the camera's side, and what each house next door hides of it): how many times a house there is in the way over
+ * all the looks, and how much of our house those left standing hide, on average over them. A house in the way is taken out, so
+ * what it hides is not counted as hidden.
+ */
+export function nextDoorInWay(looks: { seen: Turned; hid: Turned[] }[]): InWay {
+  let out = 0;
+  let hidden = 0;
+  for (const { seen, hid } of looks) {
+    for (const h of hid) {
+      if (inTheWay(seen, h, false)) out++;
+      else hidden += sharesHidden(seen, h).all;
+    }
+  }
+  return { out, hid: looks.length ? hidden / looks.length : 0 };
 }
 
 /** How long a house next door takes to go down into its footprint, or to stand up again (milliseconds). */
