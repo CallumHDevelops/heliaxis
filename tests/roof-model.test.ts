@@ -281,6 +281,18 @@ describe('the roof model', () => {
     const by = house({ half: true, next: 'taller' });
     expect(buildRoofModel(by.g, detectFaces(by.g)).objects.filter((o) => o.kind === 'chimney')).toHaveLength(0);
   });
+  it('lists nothing at the foot of a higher wall: the heights smear that wall out over the roof beside it, and that is no vent', () => {
+    // The same heights by the wall of a taller house once more, and a flue down the slope well away from that wall.
+    const { g } = house({ half: true, flue: true, next: 'taller' });
+    const found = buildRoofModel(g, detectFaces(g)).objects;
+    expect(found.map((o) => o.kind)).toEqual(['vent']);
+    expect(found[0].outline.every((p) => p.x < -2 && p.y > 1)).toBe(true);
+    // A whole stack by that wall is too big to be its foot: it is still found.
+    const stack = house({ parapet: 'stack', next: 'taller' });
+    const ch = buildRoofModel(stack.g, detectFaces(stack.g)).objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    expect(ch[0].outline.every((p) => p.x > 4 && Math.abs(p.y + 1.6) < 0.7)).toBe(true);
+  });
   it('takes something long and low along the eaves as part of the roof, not a chimney', () => {
     const { g } = house({ strip: true });
     const m = buildRoofModel(g, detectFaces(g));

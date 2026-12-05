@@ -616,10 +616,17 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     // of a shared one on our side of the party wall. No vent or flue stands over the ridge.
     // Nothing round it stands as high but the rest of the stack next door: something by a higher wall or roof (at the top of a
     // lean-to, say) is the foot of that, not a stack.
-    const stackTop = !!f && f.pitch >= 20 && a >= 0.2 && a < 0.35 && h >= 0.6 && peak - ridgeOf(f.id) >= OVER_RIDGE_SMALL_M && highAround(comp, peak - 0.25) <= REST_OF_STACK_M2;
+    const overTop = !!f && peak - ridgeOf(f.id) >= OVER_RIDGE_SMALL_M;
+    const byHigher = overTop && highAround(comp, peak - 0.25) > REST_OF_STACK_M2;
+    const stackTop = !!f && f.pitch >= 20 && a >= 0.2 && a < 0.35 && h >= 0.6 && overTop && !byHigher;
+    const small = a < 0.35 || h < 0.45;
+    // Nor is the foot of a higher wall or roof a vent or a flue: it is that wall's own face, which the heights smear out over the
+    // cells at its foot (along the top of a lean-to, or where a higher roof ends over a lower one). Nothing stands on the roof
+    // there, so nothing is listed.
+    if (small && byHigher) continue;
     let kind: RoofObjectKind;
     if (stackTop) kind = 'chimney';
-    else if (a < 0.35 || h < 0.45) kind = 'vent';
+    else if (small) kind = 'vent';
     else if (a > 25 || h > 4.5) kind = 'raised';
     // A thin sliver is the edge of a higher part of the roof (its wall seen from above), not a stack or a dormer.
     else if (Math.min(wide, deep) < 0.5) kind = 'raised';
