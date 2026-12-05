@@ -6,7 +6,7 @@ import type { MapPlane } from '@/lib/estimator/roof';
 import { doorWall, openings, pointIn, ringArea, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
 import { buildNextDoor, drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
-import { edgeFade, firstView, FLAT_ROOF, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelSeat, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, theirRoofColour, viewDistance, type PanelSeat, type RGB } from './house-finish';
+import { edgeFade, firstView, fitPlane, FLAT_ROOF, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, SUN_WAY, theirRoofColour, viewDistance, type PanelSeat, type RGB } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -175,7 +175,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const scene = new THREE.Scene();
       scene.add(new THREE.HemisphereLight(0xffffff, 0xc4beb2, 1.7));
       const sun = new THREE.DirectionalLight(0xfff6e6, 2.0);
-      sun.position.set(-12, 24, 14);
+      sun.position.copy(D(SUN_WAY)).multiplyScalar(30);
       sun.castShadow = true;
       sun.shadow.mapSize.set(2048, 2048);
       sun.shadow.bias = -0.0004;
@@ -576,6 +576,19 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         return [o, r.map((q) => { const l = Math.hypot(q.x - m.x, q.y - m.y) || 1; return { x: q.x + ((q.x - m.x) / l) * 0.28, y: q.y + ((q.y - m.y) / l) * 0.28 }; })] as const;
       }));
       const otherDormers = (o: NonNullable<RoofMap['objects']>[number]) => [...grown].filter(([k]) => k !== o).map(([, r]) => r);
+      // A panel's glass: painted in a colour of its own making, the same from every side (see panelGlass), not lit as the roof is.
+      // One material to each way panels face.
+      const glass = new Map<number, import('three').MeshBasicMaterial>();
+      const glassFor = (normal: { x: number; y: number; z: number }) => {
+        const colour = toHex(panelGlass(normal), 1);
+        let m = glass.get(colour);
+        if (!m) {
+          m = new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide });
+          glass.set(colour, m);
+          disposables.push(m);
+        }
+        return m;
+      };
       const skyFrame = new THREE.MeshStandardMaterial({ color: 0x41464a, roughness: 0.6, metalness: 0.2 });
       const skyGlass = new THREE.MeshStandardMaterial({ color: 0x6f8798, roughness: 0.2, metalness: 0.3 });
       disposables.push(skyFrame, skyGlass);
@@ -602,7 +615,10 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           const geo = new THREE.BufferGeometry();
           geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
           geo.computeVertexNormals();
-          scene.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1b2230, roughness: 0.2, metalness: 0.3, side: THREE.DoubleSide })));
+          // Glass as the suggested panels' is, facing the way the roof under it does (straight up where that cannot be told).
+          const lie = fitPlane(ring.map((q) => ({ x: q.x, y: q.y, z: house.heightAt(q) })).filter((q) => Number.isFinite(q.z)));
+          const steep = lie ? Math.hypot(lie.a, lie.b, 1) : 1;
+          scene.add(new THREE.Mesh(geo, glassFor(lie ? { x: -lie.a / steep, y: -lie.b / steep, z: 1 / steep } : { x: 0, y: 0, z: 1 })));
           topH = base + 0.1;
         } else {
           const dormer = o.kind === 'dormer';
@@ -718,8 +734,6 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       // The suggested panels, each lying on the roof as drawn under it: tilted with that, or as it was measured where its
       // footprint is over a fold of the drawn roof. One with no roof under it at all is not drawn (it keeps its place in the order).
       const panelGroup = new THREE.Group();
-      // Glass with a soft sheen: any glossier, and the whole array turns pale where the sun is reflected off it.
-      const panelMat = new THREE.MeshStandardMaterial({ color: 0x1b2230, roughness: 0.55, metalness: 0.35 });
       const frameMat = new THREE.LineBasicMaterial({ color: 0xc9ccd2 });
       const all = map.panels.map((m, i) => {
         const q = loc(m);
@@ -727,7 +741,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         const seat = panelSeat(house.heightAt, q, { az: m.az, pt: m.pt ?? 30 }, { across: w, along: h });
         if (!seat) return null;
         // On its rails: 25 mm clear of the tiles.
-        const mesh = onRoof(seat, q, w, h, 0.04, 0.025, panelMat);
+        const mesh = onRoof(seat, q, w, h, 0.04, 0.025, glassFor(seat.normal));
         mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), frameMat));
         mesh.castShadow = true;
         mesh.userData.delay = i * 60;

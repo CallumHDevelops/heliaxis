@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelSeat, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, theirRoofColour, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, SUN_WAY, theirRoofColour, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -702,6 +702,40 @@ describe('the small things drawn standing on the roof', () => {
     expect(movedStackDrawn({ kind: 'aerial' })).toBe(false);
     expect(movedStackDrawn({ kind: 'vent', ai: 'confirmed' })).toBe(true);
     expect(movedStackDrawn({ kind: 'chimney' })).toBe(true);
+  });
+});
+
+describe('the glass of a panel', () => {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  // The way a panel faces that lies on a slope looking to compass bearing `az`, `pitch` degrees up from flat.
+  const facing = (az: number, pitch: number) => ({ x: Math.sin(rad(az)) * Math.sin(rad(pitch)), y: Math.cos(rad(az)) * Math.sin(rad(pitch)), z: Math.cos(rad(pitch)) });
+
+  it('is dark whichever way the panel faces: darker than the darkest roof is drawn, and never grey', () => {
+    // The darkest a roof is drawn is a lightness of 0.24; lit glass showed as light as 0.35 from the side away from the sun.
+    for (let az = 0; az < 360; az += 15) {
+      for (let pitch = 0; pitch <= 60; pitch += 10) {
+        const c = panelGlass(facing(az, pitch));
+        expect(toHsl(c).l).toBeLessThan(0.2);
+        expect(toHsl(c).l).toBeGreaterThan(0.1);
+        // The blue of the cells shows in it: it is not the grey of a slate.
+        expect(c[2]).toBeGreaterThan(c[0] * 1.5);
+      }
+    }
+  });
+
+  it('is a little lighter the more squarely the light of the picture falls on it', () => {
+    // The light comes from the south-west, more than halfway up the sky.
+    expect(Math.hypot(SUN_WAY.x, SUN_WAY.y, SUN_WAY.z)).toBeCloseTo(1, 6);
+    expect(SUN_WAY.x).toBeLessThan(0);
+    expect(SUN_WAY.y).toBeLessThan(0);
+    expect(SUN_WAY.z).toBeGreaterThan(0.7);
+    const lit = panelGlass(SUN_WAY);
+    const flat = panelGlass(facing(0, 0));
+    const away = panelGlass(facing(40, 60));
+    lit.forEach((v, i) => expect(v).toBeGreaterThan(flat[i]));
+    flat.forEach((v, i) => expect(v).toBeGreaterThan(away[i]));
+    // With no light on it at all it is no darker than that: the far side of a steep roof is as dark as a panel gets.
+    expect(panelGlass({ x: -SUN_WAY.x, y: -SUN_WAY.y, z: -SUN_WAY.z })).toEqual(away);
   });
 });
 

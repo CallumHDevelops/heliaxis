@@ -593,13 +593,38 @@ export function gableWindows(len: number, clear: (t0: number, t1: number) => num
   return out;
 }
 
+/** Where the light in the picture comes from: its compass bearing, and how high it stands (both in degrees). */
+const SUN_BEARING = 220;
+const SUN_HEIGHT = 52;
+/** The way to the sun from the house (x east, y north, z up), one unit long. */
+export const SUN_WAY: V3 = {
+  x: Math.sin((SUN_BEARING * Math.PI) / 180) * Math.cos((SUN_HEIGHT * Math.PI) / 180),
+  y: Math.cos((SUN_BEARING * Math.PI) / 180) * Math.cos((SUN_HEIGHT * Math.PI) / 180),
+  z: Math.sin((SUN_HEIGHT * Math.PI) / 180),
+};
+
+/** The glass of a solar panel: near black, with the blue of its cells in it. */
+const PANEL_GLASS: RGB = [27, 34, 48];
+/** How light that glass is drawn with no sun on it, and with the sun square on it, as shares of its colour. */
+const GLASS_LIGHT = { shade: 0.8, sun: 1.2 };
+
+/**
+ * The colour a panel's glass is drawn, from the way the panel faces (`normal`: out of its face, one unit long): a little lighter
+ * the more squarely the sun is on it, as everything in the picture is. The colour is worked out here and painted as it is. Lit
+ * by the picture's lights as the roof is, glass mirrors the sun: from the side away from the sun whole arrays showed as pale as
+ * the slates round them and read as empty frames. So where the camera stands has no say in it: a panel is as dark from one side
+ * as from any other.
+ */
+export function panelGlass(normal: V3): RGB {
+  const sunOn = clamp(normal.x * SUN_WAY.x + normal.y * SUN_WAY.y + normal.z * SUN_WAY.z, 0, 1);
+  const light = GLASS_LIGHT.shade + (GLASS_LIGHT.sun - GLASS_LIGHT.shade) * sunOn;
+  return PANEL_GLASS.map((v) => Math.round(v * light)) as RGB;
+}
+
 /** The camera first stands this many degrees to one hand of square-on to the panels, so that two sides of the house show. */
 const FIRST_TURN = 30;
 /** Where the camera first stands with no panel face to go by (a compass bearing from the house): the south-east. */
 const FIRST_PLAIN = 141;
-/** The compass bearing the light in the picture comes from. */
-const SUN_BEARING = 220;
-
 /**
  * The compass bearing (degrees) the camera first stands at, seen from the house: on the side the panels face (`faces`, the way
  * their slope looks), turned `FIRST_TURN` degrees to one hand. Of the two hands, the one from which clearly less of the house is
