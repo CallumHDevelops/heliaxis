@@ -133,6 +133,24 @@ describe('the roof colour', () => {
     expect(toHsl(theirRoofColour([])).s).toBeLessThan(0.09);
   });
 
+  it('a house next door the picture shows with a roof like ours takes the AI check\'s colour with ours; one unlike it keeps its own', () => {
+    // Our half and next door's half of one plum roof, which the AI check named a brown.
+    const half = [...Array(40).fill([150, 104, 128] as RGB), ...Array(40).fill([96, 84, 106] as RGB)];
+    const ai = hexColour('#6a5550');
+    const ours = { ai, picture: roofTone(half) };
+    const drawnOurs = toHsl(roofColour(ours));
+    const theirs = toHsl(theirRoofColour(half, ours));
+    // One roof, one material: the hue ours is drawn, a shade quieter. In the picture's plum it would be another roof.
+    expect(Math.abs(theirs.h - drawnOurs.h)).toBeLessThan(3);
+    expect(theirs.s).toBeLessThan(drawnOurs.s);
+    expect(Math.abs(theirs.h - toHsl(theirRoofColour(half)).h)).toBeGreaterThan(20);
+    // A grey slate roof next door is not ours: it keeps the grey the picture shows, whatever the check said of ours.
+    const slate = Array(40).fill([101, 109, 142]) as RGB[];
+    expect(theirRoofColour(slate, ours)).toEqual(theirRoofColour(slate));
+    // With no AI colour, the picture as before.
+    expect(theirRoofColour(half, { picture: roofTone(half) })).toEqual(theirRoofColour(half));
+  });
+
   it('a flat roof is the colour the picture shows over it, pale or dark, and dark felt with no picture', () => {
     // A white membrane and a pale grey felt stay pale; a dark felt stays dark.
     expect(toHsl(sheetColour([216, 219, 219])).l).toBeGreaterThan(0.8);
@@ -174,6 +192,30 @@ describe('the roof colour', () => {
       expect(tone).toEqual(mainTone);
       expect(own.slice(0, 2)).toEqual([null, null]);
       expect(toHsl(own[2]!).l).toBeGreaterThan(0.8);
+    });
+
+    it('a flat roof in the shadow of the house is felt, not the blue-grey of the shadow', () => {
+      const flat = (seen: RGB) => ({ slope: tan(2), foot: 2.6, top: 2.7, area: 12, seen: Array(30).fill(seen) as RGB[] });
+      // Dark and blue in the picture, lit by the sky alone: the picture shows nothing of its covering.
+      expect(roofCovers([...main, flat([40, 46, 84])]).own[2]).toEqual([74, 74, 76]);
+      // A blue-grey felt in the sun, about as bright as the tiles, keeps the colour the picture shows.
+      const sunny = toHsl(roofCovers([...main, flat([112, 120, 140])]).own[2]!);
+      expect(sunny.h).toBeGreaterThan(200);
+      expect(sunny.s).toBeGreaterThan(0.08);
+      // A dark brown roof is not shade: it is drawn dark brown.
+      const brown = toHsl(roofCovers([...main, flat([62, 48, 40])]).own[2]!);
+      expect(brown.h).toBeLessThan(40);
+      expect(brown.s).toBeGreaterThan(0.1);
+    });
+
+    it('a lean-to in the sun beside a main roof in shade is tiled: it is pale only beside tiles in the sun', () => {
+      // A main roof under a tree: dark all over.
+      const shaded = [slope([72, 64, 60]), slope([60, 57, 58])];
+      const lower = (seen: RGB) => ({ slope: tan(20), foot: 2.2, top: 3.4, area: 10, seen: Array(20).fill(seen) as RGB[] });
+      // A light pink tiled lean-to in full sun is much brighter than that roof, but no paler than tiles in the sun are.
+      expect(roofCovers([...shaded, lower([235, 165, 150])]).own[2]).toBeNull();
+      // A conservatory is still glazing.
+      expect(toHsl(roofCovers([...shaded, lower([222, 221, 224])]).own[2]!).l).toBeGreaterThan(0.8);
     });
 
     it('a lower roof no paler than tiles in the sun is tiled as the main roof is, in the sun or in shade', () => {
@@ -1014,3 +1056,4 @@ describe('letting a house next door down into its footprint', () => {
     expect(standing(1, true, 0)).toBe(1);
   });
 });
+

@@ -71,9 +71,15 @@ const lum = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
  */
 export function roofTone(samples: RGB[]): RGB | null {
   if (!samples.length) return null;
-  const mean = (cs: RGB[]) => [0, 1, 2].map((i) => cs.reduce((t, c) => t + c[i], 0) / cs.length) as RGB;
-  const sunlit = toHsl(mean([...samples].sort((p, q) => lum(p) - lum(q)).slice(Math.floor(samples.length / 2))));
-  return fromHsl(sunlit.h, sunlit.s, toHsl(mean(samples)).l);
+  const sunlit = toHsl(sunlitHalf(samples));
+  return fromHsl(sunlit.h, sunlit.s, toHsl(meanOf(samples)).l);
+}
+
+const meanOf = (cs: RGB[]) => [0, 1, 2].map((i) => cs.reduce((t, c) => t + c[i], 0) / cs.length) as RGB;
+
+/** The average colour of the brighter half of some samples of the picture: over a roof, its slopes in the sun. */
+function sunlitHalf(samples: RGB[]): RGB {
+  return meanOf([...samples].sort((p, q) => lum(p) - lum(q)).slice(Math.floor(samples.length / 2)));
 }
 
 /**
@@ -98,12 +104,22 @@ export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: nu
 const THEIR_MUTE = 0.3;
 
 /**
+ * The roof of a house next door is the same roof as ours (the other half of one we share, or one of a row built alike) when the
+ * picture shows it within this distance of our roof's colour (red, green and blue each 0 to 255).
+ */
+const SAME_ROOF = 24;
+
+/**
  * The colour the roof of a house next door is drawn, from the picture over its own roof (points sampled over it): the colour it
  * is there, a little muted. The other half of a roof we share is then the same roof as ours, a shade quieter. Drawn grey beside
- * our coloured half, as every roof next door once was, one roof read as two materials.
+ * our coloured half, as every roof next door once was, one roof read as two materials. Where ours is drawn in the colour the AI
+ * check named (`ours.ai`), a roof the picture shows as ours is (`ours.picture`, see SAME_ROOF) takes that colour too: drawn in
+ * the picture's colour beside ours in the check's, the halves of one roof would again be two materials.
  */
-export function theirRoofColour(seen: RGB[]): RGB {
-  return roofColour({ picture: roofTone(seen), mute: THEIR_MUTE });
+export function theirRoofColour(seen: RGB[], ours: { ai?: RGB | null; picture?: RGB | null } = {}): RGB {
+  const tone = roofTone(seen);
+  const same = !!tone && !!ours.picture && Math.hypot(...tone.map((v, i) => v - ours.picture![i])) <= SAME_ROOF;
+  return roofColour(ours.ai && same ? { ai: ours.ai, mute: THEIR_MUTE } : { picture: tone, mute: THEIR_MUTE });
 }
 
 /**
@@ -120,9 +136,17 @@ export function sheetColour(picture: RGB | null): RGB {
 export const FLAT_ROOF = Math.tan((9 * Math.PI) / 180);
 /**
  * A lower roof is not covered as the main roof is when the picture shows it this light (`light`), and at least `over` times as
- * bright as the main roof: tiles and slates in full sun come close to the one or the other, but not to both.
+ * bright as the main roof's slopes in the sun, or as tiles in the sun are (`tiles`, a brightness as `lum` gives it), whichever
+ * is the brighter: tiles and slates in full sun come close to the one or the other, but not to both. Measured against the whole
+ * main roof, a main roof in the shade of a tree or of the house was dark, and any sunlit lean-to was then "much paler" than it.
  */
-const PALE = { light: 0.75, over: 1.3 };
+const PALE = { light: 0.75, over: 1.25, tiles: 150 };
+/**
+ * A flat roof is in shade, and the picture shows nothing of its covering, when it is this much darker than the main roof's slopes
+ * in the sun (`under`, as a share of their brightness) and leans blue (`hue`, with at least `strength`): lit by the sky alone. It
+ * is then drawn as felt, as most flat roofs are, not in the blue-grey of the shadow (which the picture's own shadow darkens again).
+ */
+const SHADED = { under: 0.6, hue: { from: 180, to: 270 }, strength: 0.1 };
 
 /** One roof of a house: how steep it is (rise over run), the heights of its lowest and highest points, its area, and the picture's colours at points over it. */
 export type RoofSeen = { slope: number; foot: number; top: number; area: number; seen: RGB[] };
@@ -133,10 +157,12 @@ export type RoofSeen = { slope: number; foot: number; top: number; area: number;
  * slope and every roof that reaches as high as its eaves. Two kinds of roof are not part of it, and are drawn plain in the colour
  * the picture shows over each (`own`; null for a roof covered as the main roof is):
  *
- * - a flat roof, which is never tiled: a pale membrane and a dark felt both show as they are;
+ * - a flat roof, which is never tiled: a pale membrane and a dark felt both show as they are, and one in shade is felt (see
+ *   SHADED);
  * - a roof wholly below the main roof's eaves (an extension, a lean-to, a conservatory) that the picture shows pale, and much
- *   paler than the main roof (see PALE): glazing or a sheet. One no paler than that is taken for the main roof's own covering,
- *   in the sun or in shade (shade is not a colour: a tiled lean-to in the shadow of the house is not drawn dark blue).
+ *   paler than the main roof's slopes in the sun (see PALE): glazing or a sheet. One no paler than that is taken for the main
+ *   roof's own covering, in the sun or in shade (shade is not a colour: a tiled lean-to in the shadow of the house is not drawn
+ *   dark blue).
  *
  * Neither is counted in the main roof's colour: a pale flat roof beside a brown tiled one would turn it grey.
  */
@@ -144,12 +170,18 @@ export function roofCovers(roofs: RoofSeen[]): { tone: RGB | null; own: (RGB | n
   const flat = roofs.map((r) => r.slope < FLAT_ROOF);
   const main = roofs.reduce<RoofSeen | null>((m, r, i) => (flat[i] || (m && m.area >= r.area) ? m : r), null);
   const low = roofs.map((r, i) => !flat[i] && !!main && r.top < main.foot);
-  const tone = roofTone(roofs.flatMap((r, i) => (flat[i] || low[i] ? [] : r.seen)));
+  const mainSeen = roofs.flatMap((r, i) => (flat[i] || low[i] ? [] : r.seen));
+  const tone = roofTone(mainSeen);
+  const sun = mainSeen.length ? lum(sunlitHalf(mainSeen)) : null;
   const own = roofs.map((r, i) => {
     if (!flat[i] && !low[i]) return null;
     const seen = roofTone(r.seen);
-    if (flat[i]) return sheetColour(seen);
-    return seen && tone && toHsl(seen).l >= PALE.light && lum(seen) >= PALE.over * lum(tone) ? sheetColour(seen) : null;
+    if (flat[i]) {
+      const hsl = seen && toHsl(seen);
+      const shaded = !!hsl && sun !== null && lum(seen) < SHADED.under * sun && hsl.s >= SHADED.strength && hsl.h >= SHADED.hue.from && hsl.h <= SHADED.hue.to;
+      return shaded ? FELT : sheetColour(seen);
+    }
+    return seen && sun !== null && toHsl(seen).l >= PALE.light && lum(seen) >= PALE.over * Math.max(sun, PALE.tiles) ? sheetColour(seen) : null;
   });
   return { tone, own };
 }
@@ -784,3 +816,4 @@ export function standing(stands: number, down: boolean, ms: number): number {
   const step = Math.max(0, ms) / SINK_MS;
   return down ? Math.max(0, stands - step) : Math.min(1, stands + step);
 }
+
