@@ -786,6 +786,24 @@ export function inTheWay(seen: Turned, hid: Turned, was: boolean): boolean {
   return share.outside >= IN_THE_WAY.outside[mark] || share.all >= IN_THE_WAY.all[mark];
 }
 
+/** How a house next door is drawn: standing, pressed back to a slice against the wall we share (see stubOf), or let down. */
+export type Away = 'up' | 'stub' | 'down';
+
+/**
+ * How a house next door is drawn, from what there is of our house on the camera's side (`seen`), what the house hides of it
+ * (`hid`), what its slice against our wall would hide (`stubHid`; null for a house not joined to ours) and how it was drawn
+ * before. A house in the way (see inTheWay) and joined to ours is pressed back to its slice, so that ours still reads as one of a
+ * row; where the slice would still be in the way (from next door's side, where it stands right in front of our house) it is let
+ * down into its footprint as a house standing apart is.
+ */
+export function awayFrom(seen: Turned, hid: Turned, stubHid: Turned | null, was: Away): Away {
+  if (!inTheWay(seen, hid, was !== 'up')) return 'up';
+  if (!stubHid) return 'down';
+  // The slice stands against the wall we share, and hides it from next door's side as the house joined on does in life: only
+  // what it hides of the outside of our house counts.
+  return inTheWay(seen, { outside: stubHid.outside, shared: 0 }, was === 'down') ? 'down' : 'stub';
+}
+
 /**
  * What next door does to the view from one place, looked at from one height or from several (`looks`: for each, what there is of
  * our house on the camera's side, and what each house next door hides of it): how many times a house there is in the way over
@@ -817,3 +835,42 @@ export function standing(stands: number, down: boolean, ms: number): number {
   return down ? Math.max(0, stands - step) : Math.min(1, stands + step);
 }
 
+/** How deep a house joined to ours is left standing against the wall we share, while it is out of the picture (metres). */
+const STUB_M = 1.5;
+
+/**
+ * A house next door joined to ours, pressed back toward `at` along `out` to `keep` of its depth, and let down to `tall` of its
+ * height (see stubOf).
+ */
+export type Stub = { at: V2; out: V2; keep: number; tall: number };
+
+/**
+ * How a house next door joined to ours is let down while it stands in the way: pressed back against the wall we share, and down
+ * to the eaves of our house there. Let down into its footprint, a house joined on left our party wall bare: a mid-terrace or a
+ * semi then read as a detached house with a windowless flank, which no terrace looks like. Pressed back and down, what is left
+ * of it is a slice of its walls and roof as deep as STUB_M against our wall, and our house still reads as one of a row; and as
+ * no part of the slice is higher than our eaves, our roof shows over it from next door's side, where a slice as tall as the
+ * house stood right in front of it.
+ *
+ * `shared` are our walls whose outside is in this house (each from `a` to `b`, `out` its way out, `clear` the lowest our roof
+ * comes along it, as `wallClear` gives it); it is pressed against the longest of them. `top` is the height of its highest
+ * point. Null for a house not joined to ours; `keep` is 1 for one no deeper than a slice already, `tall` 1 for one no higher
+ * than our eaves.
+ */
+export function stubOf(ring: V2[], shared: { a: V2; b: V2; out: V2; clear: number }[], top: number, deep = STUB_M): Stub | null {
+  if (ring.length < 3 || !shared.length) return null;
+  const w = shared.reduce((m, s) => (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) > Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y) ? s : m));
+  const l = Math.hypot(w.out.x, w.out.y);
+  if (!(l > 1e-9)) return null;
+  const out = { x: w.out.x / l, y: w.out.y / l };
+  const depth = Math.max(...ring.map((q) => (q.x - w.a.x) * out.x + (q.y - w.a.y) * out.y));
+  const eaves = Math.min(...shared.map((s) => s.clear));
+  return { at: w.a, out, keep: depth > deep ? deep / depth : 1, tall: top > eaves && eaves > 0 ? eaves / top : 1 };
+}
+
+/** Where a point of a house joined to ours is drawn while `stands` of its depth is left (1 all of it, 0 its slice). */
+export function squashed(stub: Stub, stands: number, p: V2): V2 {
+  const f = stub.keep + (1 - stub.keep) * clamp(stands, 0, 1);
+  const d = (p.x - stub.at.x) * stub.out.x + (p.y - stub.at.y) * stub.out.y;
+  return { x: p.x + (f - 1) * d * stub.out.x, y: p.y + (f - 1) * d * stub.out.y };
+}

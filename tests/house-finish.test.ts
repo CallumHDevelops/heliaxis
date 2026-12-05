@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, hexColour, IN_THE_WAY, inTheWay, movedStackDrawn, nextDoorInWay, panelGlass, panelSeat, panelsFace, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, tiltedTo, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { awayFrom, edgeFade, firstView, fitPlane, fromHsl, gableWindows, hexColour, IN_THE_WAY, inTheWay, movedStackDrawn, nextDoorInWay, panelGlass, panelSeat, panelsFace, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, squashed, stackDrawn, standing, stepFaces, stubOf, SUN_WAY, theirRoofColour, tiltedTo, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -1057,3 +1057,77 @@ describe('letting a house next door down into its footprint', () => {
   });
 });
 
+describe('pressing a house joined to ours back against the wall we share', () => {
+  // Ours from x 0 to 6, next door from 6 to 12 (both 9 m deep): our east wall is the one we share.
+  const theirs = box(6, 0, 12, 9);
+  const shared = [{ a: { x: 6, y: 0 }, b: { x: 6, y: 9 }, out: { x: 1, y: 0 }, clear: 5 }];
+
+  it('leaves a slice of it against our wall, so our house still reads as one of a row', () => {
+    const st = stubOf(theirs, shared, 8)!;
+    expect(st).not.toBeNull();
+    // Down: its wall on our side stays where it is, its far wall comes to a metre and a half from ours, along the wall alone.
+    expect(squashed(st, 0, { x: 6, y: 4 })).toEqual({ x: 6, y: 4 });
+    const far = squashed(st, 0, { x: 12, y: 7 });
+    expect(far.x).toBeCloseTo(7.5, 9);
+    expect(far.y).toBeCloseTo(7, 9);
+    // Standing, it is all there; half way, half way.
+    expect(squashed(st, 1, { x: 12, y: 7 }).x).toBeCloseTo(12, 9);
+    expect(squashed(st, 0.5, { x: 12, y: 7 }).x).toBeCloseTo(9.75, 9);
+  });
+
+  it('goes by the longest wall we share with it, and leaves one no deeper than a slice as it is', () => {
+    const st = stubOf(theirs, [{ a: { x: 6, y: 8 }, b: { x: 6.5, y: 8 }, out: { x: 0, y: 1 }, clear: 5 }, ...shared], 8)!;
+    expect(st.out).toEqual({ x: 1, y: 0 });
+    const thin = stubOf(box(6, 0, 7.2, 9), shared, 8)!;
+    expect(thin.keep).toBe(1);
+    expect(squashed(thin, 0, { x: 7.2, y: 3 }).x).toBeCloseTo(7.2, 9);
+  });
+
+  it('is nothing for a house that is not joined to ours: that one is let down into its footprint', () => {
+    expect(stubOf(box(20, 0, 26, 9), [], 8)).toBeNull();
+  });
+
+  it('lets the slice down to the eaves of our house there, so that our roof shows over it from next door\'s side', () => {
+    // Next door 8 m to its ridge, our eaves along the wall we share at 5 m: the slice is no higher than 5 m.
+    expect(stubOf(theirs, shared, 8)!.tall).toBeCloseTo(5 / 8, 9);
+    // Our eaves go by the lowest of the walls we share; one no higher than our eaves stays as tall as it is.
+    expect(stubOf(theirs, [...shared, { a: { x: 6, y: 9 }, b: { x: 6, y: 10 }, out: { x: 1, y: 0 }, clear: 2.5 }], 8)!.tall).toBeCloseTo(2.5 / 8, 9);
+    expect(stubOf(theirs, shared, 4.5)!.tall).toBe(1);
+  });
+});
+
+describe('how a house next door in the way is drawn', () => {
+  // Of our house on the camera's side: 100 m² of outside and 30 of a wall we share.
+  const seen = { outside: 100, shared: 30 };
+  const none = { outside: 0, shared: 0 };
+
+  it('a house joined to ours is pressed back to its slice, so ours still reads as one of a row: not let down to leave our wall bare', () => {
+    // Seen from the front, next door hides the corner of our roof; pressed back against our wall it hides nothing of the outside.
+    expect(awayFrom(seen, { outside: 12, shared: 0 }, none, 'up')).toBe('stub');
+    // A house standing apart has no slice: it goes down into its footprint.
+    expect(awayFrom(seen, { outside: 12, shared: 0 }, null, 'up')).toBe('down');
+    // Not in the way, it stands, joined or not.
+    expect(awayFrom(seen, none, none, 'up')).toBe('up');
+    expect(awayFrom(seen, none, null, 'up')).toBe('up');
+  });
+
+  it('from next door\'s side, where the slice would stand right in front of our house, it is let down', () => {
+    expect(awayFrom(seen, { outside: 40, shared: 30 }, { outside: 35, shared: 30 }, 'up')).toBe('down');
+  });
+
+  it('a slice that hides only the wall we share is no reason to let it down: a house joined on hides that wall in life', () => {
+    // The camera round at next door's side: the whole house hides all of the wall we share and some of our roof; its slice
+    // hides that wall and next to nothing else.
+    const side = { outside: 40, shared: 60 };
+    expect(awayFrom(side, { outside: 10, shared: 60 }, { outside: 1, shared: 60 }, 'up')).toBe('stub');
+  });
+
+  it('does not go between its slice and its footprint as the view turns slowly past a mark', () => {
+    const hid = { outside: 30, shared: 0 };
+    // Just under the mark at which a slice is in the way: a slice, from standing or from a slice.
+    expect(awayFrom(seen, hid, { outside: 4, shared: 0 }, 'up')).toBe('stub');
+    // Once down, it stays down until the slice would hide little.
+    expect(awayFrom(seen, hid, { outside: 4, shared: 0 }, 'down')).toBe('down');
+    expect(awayFrom(seen, hid, { outside: 1, shared: 0 }, 'down')).toBe('stub');
+  });
+});
