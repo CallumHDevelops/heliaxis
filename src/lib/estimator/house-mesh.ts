@@ -37,6 +37,10 @@ export type HouseMesh = {
 };
 
 const EPS = 1e-6;
+/** How far inside a wall (m) the roof standing on it is looked up, for the roof's edge out past that wall. */
+const JUST_IN_M = 0.05;
+/** Two walls are as near a point as each other when their distances from it differ by no more than this (m). */
+const AS_NEAR_M = 0.02;
 const zOf = (p: PlaneEq, x: number, y: number) => p.a * x + p.b * y + p.c;
 
 export function ringArea(r: V2[]): number {
@@ -875,20 +879,14 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
       rects.push({ s: to[0], ...b });
     }
   }
-  const secAt = (p: V2) => {
+  /** The roof over a point within the walls: a lower roof's where one of their rectangles holds the point, else the main one. */
+  const within = (p: V2) => {
     for (const r of rects) if (p.x > r.x0 && p.x < r.x1 && p.y > r.y0 && p.y < r.y1) return r.s;
     return main;
   };
-  const heightAt = (p: V2) => clampH(topOf(E, secs[secAt(p)], p.x, p.y).h);
-  const pairs = secs.map((s) => {
-    const out: [number, number][] = [];
-    for (let a = 0; a < s.planes.length; a++) for (let b = a + 1; b < s.planes.length; b++) out.push([s.planes[a], s.planes[b]]);
-    return out;
-  });
-
-  // 5. The roof itself: the outline cut into small cells along those lines, each cell cut again wherever two of its roof's planes
-  //    cross; every piece then lies under one plane, which is the roof there. So the pieces meet exactly at every ridge, hip and
-  //    valley, and the roof has no gaps and no breaks except the steps between roofs.
+  const heightOfSec = (s: number, p: V2) => clampH(topOf(E, secs[s], p.x, p.y).h);
+  // 4c. The roof is worked out in cells along the frame, cut at the rectangles' sides, the walls' own lines and the roof's edge,
+  //     one roof to a cell.
   const lines = (vals: number[], extra: number[]) => {
     const v = [...new Set([...vals, ...extra.filter((x) => x > Math.min(...vals) && x < Math.max(...vals))])].sort((p, q) => p - q);
     const out: number[] = [v[0]];
@@ -898,8 +896,66 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
     }
     return out.filter((x, k) => k === 0 || x - out[k - 1] > 1e-6);
   };
-  const XS = lines(rx, rects.flatMap((r) => [r.x0, r.x1]));
-  const YS = lines(ry, rects.flatMap((r) => [r.y0, r.y1]));
+  const XS = lines(rx, [...rects.flatMap((r) => [r.x0, r.x1]), ...wallRing.map((q) => q.x)]);
+  const YS = lines(ry, [...rects.flatMap((r) => [r.y0, r.y1]), ...wallRing.map((q) => q.y)]);
+  /**
+   * The roof over the cell with its middle at `c`. A cell outside the walls is roof standing out past a wall (its eaves, or the
+   * verge of a gable): the edge of the roof that stands on that wall, so it is the roof just inside the wall nearest it. Left to the
+   * rectangles, the eaves of a lower roof's wall can fall outside its rectangle and be drawn as the main roof carried on: a slab
+   * as high as the house, standing on the lower roof's wall. Where two walls are as near as each other (the inside corner where a
+   * lower roof's wall meets the house's), the higher roof's edge is drawn: it is the one seen from above.
+   */
+  const roofOver = (c: V2) => {
+    if (pointIn(c, wallRing)) return within(c);
+    const near: { d: number; s: number }[] = [];
+    for (let k = 0; k < wallRing.length; k++) {
+      const a = wallRing[k];
+      const b = wallRing[(k + 1) % wallRing.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 1e-6) continue;
+      const { d, t } = segDist(c, a, b);
+      const q = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      // Just inside the wall: on from the cell through the nearest point of the wall (square in from a cell on the wall's own line).
+      const on = d > 1e-6 ? { x: (q.x - c.x) / d, y: (q.y - c.y) / d } : { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
+      const inn = { x: q.x + on.x * JUST_IN_M, y: q.y + on.y * JUST_IN_M };
+      if (pointIn(inn, wallRing)) near.push({ d, s: within(inn) });
+    }
+    if (!near.length) return within(c);
+    const least = Math.min(...near.map((w) => w.d));
+    return near.filter((w) => w.d <= least + AS_NEAR_M).reduce((p, w) => (heightOfSec(w.s, c) > heightOfSec(p.s, c) ? w : p)).s;
+  };
+  const nx = XS.length - 1;
+  const ny = YS.length - 1;
+  const roofOf = new Int16Array(Math.max(0, nx * ny)).fill(-1);
+  /** Which of the strips between a list of lines a value lies in (the first or the last for a value outside them all). */
+  const stripOf = (ls: number[], v: number) => {
+    let lo = 0;
+    let hi = ls.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ls[mid] <= v) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  const secAt = (p: V2) => {
+    if (nx < 1 || ny < 1) return within(p);
+    const a = stripOf(XS, p.x);
+    const b = stripOf(YS, p.y);
+    const k = b * nx + a;
+    if (roofOf[k] < 0) roofOf[k] = roofOver({ x: (XS[a] + XS[a + 1]) / 2, y: (YS[b] + YS[b + 1]) / 2 });
+    return roofOf[k];
+  };
+  const heightAt = (p: V2) => heightOfSec(secAt(p), p);
+  const pairs = secs.map((s) => {
+    const out: [number, number][] = [];
+    for (let a = 0; a < s.planes.length; a++) for (let b = a + 1; b < s.planes.length; b++) out.push([s.planes[a], s.planes[b]]);
+    return out;
+  });
+
+  // 5. The roof itself: the outline cut into those cells, each cell cut again wherever two of its roof's planes cross; every piece
+  //    then lies under one plane, which is the roof there. So the pieces meet exactly at every ridge, hip and valley, and the roof
+  //    has no gaps and no breaks except the steps between roofs.
   const cut = (poly: V2[], pr: [number, number][]): V2[][] => {
     let pieces = [poly];
     for (const [i, j] of pr) {
@@ -989,16 +1045,18 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
   const walls = along(wallRing);
   const edge = ring === wallRing ? undefined : along(ring);
 
-  // The steps between two roofs: a wall from the lower roof up to the higher along the line between them, within the outline.
+  // The steps between two roofs: a wall from the lower roof up to the higher along the line between them, within the walls.
   const steps: number[] = [];
   const stepAlong = (a: V2, b: V2, s1: number, s2: number) => {
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     const n = { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
-    for (const [t0, t1] of insideParts(a, b, ring)) {
-      // Only where there is roof on both sides (not along the outline itself).
+    for (const [t0, t1] of insideParts(a, b, wallRing)) {
+      // Only where there is building on both sides. Out past the walls a change of roof is one roof's edge over another in the
+      // air (the eaves of the house ending over a lean-to's), with no wall under it; and along a wall's own line the wall is
+      // already drawn up to the roof it carries. A step drawn there is a fin of wall standing on the eaves.
       const tm = (t0 + t1) / 2;
       const m = { x: a.x + ((b.x - a.x) * tm) / len, y: a.y + ((b.y - a.y) * tm) / len };
-      if (!pointIn({ x: m.x + n.x * 0.01, y: m.y + n.y * 0.01 }, ring) || !pointIn({ x: m.x - n.x * 0.01, y: m.y - n.y * 0.01 }, ring)) continue;
+      if (!pointIn({ x: m.x + n.x * 0.01, y: m.y + n.y * 0.01 }, wallRing) || !pointIn({ x: m.x - n.x * 0.01, y: m.y - n.y * 0.01 }, wallRing)) continue;
       const ts = [...new Set([...profile(a, b, t0, t1, s1), ...profile(a, b, t0, t1, s2)].map((p) => p.t))].sort((p, q) => p - q);
       const at = (t: number) => ({ x: a.x + ((b.x - a.x) * t) / len, y: a.y + ((b.y - a.y) * t) / len });
       const hs = (t: number) => { const p = at(t); return [heightOfSec(s1, p), heightOfSec(s2, p)]; };
@@ -1025,7 +1083,6 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
       }
     }
   };
-  const heightOfSec = (s: number, p: V2) => clampH(topOf(E, secs[s], p.x, p.y).h);
   for (let b = 0; b < YS.length - 1; b++) {
     for (let a = 0; a < XS.length - 1; a++) {
       const here = secAt({ x: (XS[a] + XS[a + 1]) / 2, y: (YS[b] + YS[b + 1]) / 2 });

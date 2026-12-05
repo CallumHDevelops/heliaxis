@@ -339,6 +339,71 @@ describe('the wall between a roof and a lower one', () => {
   });
 });
 
+describe('the eaves of a lower roof', () => {
+  const stepsOf = (h: ReturnType<typeof buildHouse>) => {
+    const out: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    for (let q = 0; q < h.steps.length; q += 12) out.push({ x0: h.steps[q], y0: h.steps[q + 1], x1: h.steps[q + 3], y1: h.steps[q + 4] });
+    return out;
+  };
+  // A gabled house (x -4 to 4, y -3.5 to 3.5, ridge running north-south) with a flat-roofed part 2.6 m high against its south gable.
+  // The part's east wall stands `back` m in from the house's (like the side part of 12 Anthony Drive): an inside corner at (4 - back, -3.5).
+  const gabled = (back: number) => {
+    const walls = [{ x: -4, y: -6.5 }, { x: 4 - back, y: -6.5 }, { x: 4 - back, y: -3.5 }, { x: 4, y: -3.5 }, { x: 4, y: 3.5 }, { x: -4, y: 3.5 }];
+    const west = { outer: [{ x: -3.9, y: -3.4 }, { x: -0.3, y: -3.4 }, { x: -0.3, y: 3.4 }, { x: -3.9, y: 3.4 }], plane: { a: t, b: 0, c: 5 + 4 * t } };
+    const east = { outer: [{ x: 0.3, y: -3.4 }, { x: 3.9, y: -3.4 }, { x: 3.9, y: 3.4 }, { x: 0.3, y: 3.4 }], plane: { a: -t, b: 0, c: 5 + 4 * t } };
+    const flat = { outer: [{ x: -3.9, y: -6.4 }, { x: 3.9 - back, y: -6.4 }, { x: 3.9 - back, y: -3.7 }, { x: -3.9, y: -3.7 }], plane: { a: 0, b: 0, c: 2.6 } };
+    return buildHouse(walls, [west, east, flat], { eaves: 0.22 });
+  };
+  it('is that roof’s own edge all round, not a strip of the house’s roof standing on the lower part’s wall', () => {
+    for (const back of [0.6, 1, 2]) {
+      const h = gabled(back);
+      // Out past the part's east wall, its south wall and its west wall: its own flat roof, at 2.6 m.
+      for (const y of [-6.6, -6, -5, -4, -3.8]) expect(h.heightAt({ x: 4 - back + 0.1, y })).toBeCloseTo(2.6, 5);
+      expect(h.heightAt({ x: 0, y: -6.6 })).toBeCloseTo(2.6, 5);
+      expect(h.heightAt({ x: -4.1, y: -5 })).toBeCloseTo(2.6, 5);
+      // The only wall above the flat roof is the house's gable wall (y = -3.5), as far as the flat roof goes.
+      const st = stepsOf(h);
+      expect(st.length).toBeGreaterThan(0);
+      for (const s of st) {
+        expect(s.y0).toBeCloseTo(-3.5, 6);
+        expect(s.y1).toBeCloseTo(-3.5, 6);
+      }
+      expect(Math.min(...st.map((s) => Math.min(s.x0, s.x1)))).toBeCloseTo(-4, 6);
+      expect(Math.max(...st.map((s) => Math.max(s.x0, s.x1)))).toBeCloseTo(4 - back, 6);
+    }
+  });
+  it('at the inside corner where the lower part’s wall meets the house’s, the house’s roof runs on over the corner', () => {
+    // The verge of the gable stands out over the corner, above the flat roof's eaves: from above it is the roof seen there.
+    const h = gabled(1);
+    expect(h.heightAt({ x: 3.1, y: -3.6 })).toBeCloseTo(5 + 0.9 * t, 5);
+    expect(h.heightAt({ x: 3.5, y: -3.6 })).toBeCloseTo(5 + 0.5 * t, 5);
+    // The same where a lean-to's side wall meets the back wall of the house: the house's eaves run on over the corner.
+    const big = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: 3.5 }, { x: 0, y: 3.5 }, { x: 0, y: 6.5 }, { x: -5, y: 6.5 }];
+    const lean = { outer: [{ x: -4.9, y: 3.6 }, { x: -0.1, y: 3.6 }, { x: -0.1, y: 6.4 }, { x: -4.9, y: 6.4 }], plane: { a: 0, b: -0.3, c: 3.4 + 0.3 * 3.5 } };
+    const l = buildHouse(big, [south, north, lean], { eaves: 0.22 });
+    expect(l.heightAt({ x: 0.1, y: 3.6 })).toBeCloseTo(5 - 0.1 * t, 5);
+    expect(l.heightAt({ x: 0.1, y: 3.8 })).toBeCloseTo(3.4 - 0.3 * 0.3, 5);
+  });
+  it('no wall stands out past the walls: where the house’s eaves end over a lean-to’s, there is only the roof’s edge', () => {
+    // The lean-to behind the west half of the house, flush with its west wall: the two roofs' eaves meet along that wall at y = 3.5.
+    const big = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: 3.5 }, { x: 0, y: 3.5 }, { x: 0, y: 6.5 }, { x: -5, y: 6.5 }];
+    const lean = { outer: [{ x: -4.9, y: 3.6 }, { x: -0.1, y: 3.6 }, { x: -0.1, y: 6.4 }, { x: -4.9, y: 6.4 }], plane: { a: 0, b: -0.3, c: 3.4 + 0.3 * 3.5 } };
+    const h = buildHouse(big, [south, north, lean], { eaves: 0.22 });
+    // Each roof's eaves at its own height, either side of the line.
+    expect(h.heightAt({ x: -5.1, y: 3.4 })).toBeCloseTo(5 + 0.1 * t, 5);
+    expect(h.heightAt({ x: -5.1, y: 3.6 })).toBeCloseTo(3.4 - 0.3 * 0.1, 5);
+    // The step wall is the back wall of the house between its west wall and the lean-to's east wall, and no more.
+    const st = stepsOf(h);
+    expect(st.length).toBeGreaterThan(0);
+    for (const s of st) {
+      expect(s.y0).toBeCloseTo(3.5, 6);
+      expect(s.y1).toBeCloseTo(3.5, 6);
+    }
+    expect(Math.min(...st.map((s) => Math.min(s.x0, s.x1)))).toBeCloseTo(-5, 6);
+    expect(Math.max(...st.map((s) => Math.max(s.x0, s.x1)))).toBeCloseTo(0, 6);
+  });
+});
+
 describe('a low roof found from the heights', () => {
   // The house above with a single-storey part behind its west half (x -5 to 0, y 3.5 to 6.5). A flat roof was found from the heights
   // over the west 2.5 m of it only.
