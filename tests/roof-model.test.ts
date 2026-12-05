@@ -7,10 +7,10 @@ import { usableAspect } from '@/lib/estimator/roof';
  * A made-up house: a 10 m × 7 m gable roof (ridge east-west, 35°), eaves 5 m above ground at 20 m, with an optional chimney and
  * skylight; gabled dormers on the south slope (their fronts 0.9 m up from the eaves unless `front` says where, each `w` wide and
  * standing `tall` clear of the slope at its front, under a 40° roof), the slope round them `lift`ed as the blur of a measurement
- * lifts it; a dormer the heights show only as a smooth bump; a long low strip along the north eaves.
+ * lifts it; a dormer the heights show only as a smooth bump; a long low strip along the north eaves; a long stack across the ridge.
  */
 type Dormer = { x: number; w: number; tall: number; front?: number };
-function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number } = {}) {
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
@@ -26,6 +26,8 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
         // The slope round a row of dormers, lifted by them in the measurement (its blur).
         if (opts.lift && y >= FRONT - 0.6 && y <= FRONT + 1.4 && Math.abs(x) <= 4.4) g.z[k] += opts.lift;
         if (opts.chimney && Math.abs(x - 2.5) <= 0.45 && Math.abs(y - 1) <= 0.45) g.z[k] += 1.4;
+        // A stack across the ridge, 1.2 m by 2 m, standing 1.5 m over it under a row of pots.
+        if (opts.stack && Math.abs(x - 2.6) <= 0.55 && Math.abs(y) <= 0.95) g.z[k] = 25 + 3.5 * t + 1.5 + 0.3 * ((i + j) % 2);
         for (const d of opts.dormers ?? []) {
           const front = d.front ?? FRONT;
           if (y >= front && y < 0 && Math.abs(x - d.x) <= d.w / 2) g.z[k] = Math.max(g.z[k], 25 + (3.5 + front) * t + d.tall - Math.abs(x - d.x) * Math.tan((40 * Math.PI) / 180));
@@ -139,6 +141,18 @@ describe('the roof model', () => {
     const ds = m.objects.filter((o) => o.kind === 'dormer');
     expect(ds).toHaveLength(1);
     expect(ds[0].top).toBe('pitched');
+    expect(m.planes).toHaveLength(2);
+  });
+  it('takes a long stack across the ridge (a party wall’s, with its row of pots) as a chimney, not a dormer', () => {
+    const { g } = house({ stack: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    // Too long for a stack found on a slope, and big enough for a small dormer; but it stands a metre and more over the ridge of
+    // the slope it is on, and no dormer does.
+    expect(m.objects.filter((o) => o.kind === 'dormer')).toHaveLength(0);
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    expect(ch[0].areaM2).toBeGreaterThan(2);
+    expect(ch[0].heightM).toBeGreaterThan(1.5);
     expect(m.planes).toHaveLength(2);
   });
   it('takes something long and low along the eaves as part of the roof, not a chimney', () => {

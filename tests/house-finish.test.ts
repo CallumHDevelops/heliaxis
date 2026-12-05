@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, fitPlane, fromHsl, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, toHsl, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { edgeFade, fitPlane, fromHsl, gableWindows, hexColour, movedStackDrawn, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, toHsl, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -282,6 +282,7 @@ describe('seating a chimney in the roof', () => {
     expect(s.base).toBeLessThan(Math.min(...heights(ring, roof)) - 0.1);
     expect(s.roof).toBeCloseTo(roof({ x: 1.4, y: -2 }), 9);
     expect(s.top).toBeCloseTo(roof({ x: 1.4, y: -2 }) + 1.2, 9);
+    expect(s.moved).toBe(false);
   });
 
   it('over the ridge it is not moved, and stands clear of the ridge however short it measured', () => {
@@ -290,6 +291,8 @@ describe('seating a chimney in the roof', () => {
     expect(s.ring).toEqual(ring);
     expect(s.top).toBeGreaterThanOrEqual(roof({ x: 0, y: 0 }) + 0.25 - 1e-9);
     expect(s.base).toBeLessThan(roof({ x: 0.4, y: 0.4 }) - 0.1);
+    // A ridge is a bend in the roof, not a step down from one roof to another.
+    expect(s.moved).toBe(false);
   });
 
   it('a footprint on or past the outline is brought inside it, as little as it takes', () => {
@@ -306,6 +309,9 @@ describe('seating a chimney in the roof', () => {
     // One with a side exactly on the wall line is moved in too.
     const flush = seatStack(box(4.4, 1, 5, 1.6), outline, roof, 1)!;
     expect(Math.max(...flush.ring.map((q) => q.x))).toBeLessThan(5 - 0.03);
+    // Both say so: what was found on the building's edge may be the edge itself.
+    expect(s.moved).toBe(true);
+    expect(flush.moved).toBe(true);
   });
 
   it('one far outside the outline is left out', () => {
@@ -328,6 +334,8 @@ describe('seating a chimney in the roof', () => {
     // Seated in the main roof at its eaves: its sides start under the roof there, and it rises above it.
     expect(s.base).toBeLessThan(5);
     expect(s.base).toBeGreaterThan(4.5);
+    // It says it was found over a step: that may be the step itself, read as a thing on the roof.
+    expect(s.moved).toBe(true);
     expect(s.top).toBeCloseTo(withLeanTo(s.centre) + 1.2, 9);
     expect(s.top).toBeGreaterThan(6);
   });
@@ -547,5 +555,18 @@ describe('the small things drawn standing on the roof', () => {
   });
   it('draws everything else as before', () => {
     for (const kind of ['chimney', 'dormer', 'skylight', 'panels', 'raised']) expect(stackDrawn({ kind, areaM2: 5, heightM: 3 })).toBe(true);
+    for (const kind of ['chimney', 'dormer', 'skylight', 'panels', 'raised']) expect(stackDrawn({ kind, areaM2: 5, heightM: 3 }, true)).toBe(true);
+  });
+  it('where the picture was checked, draws only the vents and aerials the check saw', () => {
+    expect(stackDrawn({ kind: 'vent', areaM2: 0.2, heightM: 0.7 }, true)).toBe(false);
+    expect(stackDrawn({ kind: 'aerial', areaM2: 0.12, heightM: 1.1 }, true)).toBe(false);
+    expect(stackDrawn({ kind: 'vent', areaM2: 0.2, heightM: 0.7, ai: 'confirmed' }, true)).toBe(true);
+    expect(stackDrawn({ kind: 'vent', areaM2: 0.3, heightM: 0, ai: 'found' }, true)).toBe(true);
+  });
+  it('does not draw a vent found on the edge of the roof or over a step, unless the picture shows it; a chimney there is drawn', () => {
+    expect(movedStackDrawn({ kind: 'vent' })).toBe(false);
+    expect(movedStackDrawn({ kind: 'aerial' })).toBe(false);
+    expect(movedStackDrawn({ kind: 'vent', ai: 'confirmed' })).toBe(true);
+    expect(movedStackDrawn({ kind: 'chimney' })).toBe(true);
   });
 });

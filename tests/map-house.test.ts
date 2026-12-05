@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dormerMesh } from '@/lib/estimator/dormer';
-import { pointIn } from '@/lib/estimator/house-mesh';
-import { localFrame, mapHouse, roofLines, roofLinesLabel, type RoofLine } from '@/lib/estimator/map-house';
+import { buildHouse, pointIn } from '@/lib/estimator/house-mesh';
+import { buildNextDoor, localFrame, mapHouse, overdrawn, roofLines, roofLinesLabel, type RoofLine } from '@/lib/estimator/map-house';
 import type { MapPlane } from '@/lib/estimator/roof';
 
 /** The roof's lines (ridges, hips, valleys) as the page draws them, from map data in latitude and longitude. */
@@ -103,6 +103,55 @@ describe('a dormer built out over the wall', () => {
     expect(dm.centre.y).toBeCloseTo(-3.2, 6);
     // The same house without the dormer keeps its outline.
     expect(mapHouse(mapOf(box(-4.5, -3.5, 4.5, 3.5), [south(), north()])).ring).toHaveLength(4);
+  });
+});
+
+describe('a house joined on, built without spikes', () => {
+  // Next door, in metres: a gable roof measured over the west 10 m of a footprint that runs on 4 m further east (it is cut off
+  // there), and a steep scrap found east of the two slopes, rising to the east.
+  const ring = box(-5, -3.5, 9, 3.5);
+  const s = { outer: box(-4.8, -3.5, 4.8, -0.4), plane: { a: 0, b: t, c: ridgeH } };
+  const n = { outer: box(-4.8, 0.4, 4.8, 3.5), plane: { a: 0, b: -t, c: ridgeH } };
+  const scrap = { outer: box(5.5, -1, 6.5, 1), plane: { a: 1.3, b: 0, c: 5 - 1.3 * 5.5 } };
+  const scrapTop = 5 + 1.3;
+  const topOf = (h: ReturnType<typeof buildHouse>) => Math.max(...h.walls.flatMap((w) => w.tops.map((q) => q.h)));
+
+  it('built as measured, the scrap is carried on to the cut end and stands over a metre above where it was found', () => {
+    const h = buildHouse(ring, [s, n, scrap]);
+    const over = overdrawn(h, [s, n, scrap]);
+    // The two slopes stop 0.4 m short of the ridge as measured, and are carried on to it: 0.28 m up.
+    expect(over[0]).toBeLessThan(0.4);
+    expect(over[1]).toBeLessThan(0.4);
+    expect(over[2]).toBeGreaterThan(1.5);
+    expect(topOf(h)).toBeGreaterThan(scrapTop + 1.5);
+  });
+
+  it('built for the 3D view, it is kept to where it was found: nothing stands over the ridge', () => {
+    const h = buildNextDoor({ ring, planes: [s, n, scrap] });
+    // The planes keep their order, so the triangles still match them, and the scrap is still drawn on its own patch.
+    expect(h.roof).toHaveLength(3);
+    expect(h.roof[2].length).toBeGreaterThan(0);
+    for (const o of overdrawn(h, [s, n, scrap])) expect(o).toBeLessThanOrEqual(1);
+    expect(topOf(h)).toBeLessThan(ridgeH + 0.05);
+    // The cut end is a gable under the ridge the two slopes run on to.
+    expect(h.heightAt({ x: 8.5, y: 0 })).toBeCloseTo(ridgeH, 1);
+    expect(h.heightAt({ x: 8.5, y: -3 })).toBeCloseTo(5 + 0.5 * t, 1);
+  });
+
+  it('a sound roof is built once, as it always was', () => {
+    const plain = buildHouse(box(-5, -3.5, 5, 3.5), [s, n]);
+    const kept = buildNextDoor({ ring: box(-5, -3.5, 5, 3.5), planes: [s, n] });
+    expect(kept.roof).toEqual(plain.roof);
+    expect(kept.walls).toEqual(plain.walls);
+    expect(overdrawn(kept, [s, n]).every((o) => o < 0.4)).toBe(true);
+  });
+
+  it('the biggest patch is carried on however it stands: every part of the footprint needs a roof', () => {
+    // One slope only, rising to the cut end: there is nothing else to draw there.
+    const only = { outer: box(-4.8, -3.5, 0, 3.5), plane: { a: 0.7, b: 0, c: 9 } };
+    const h = buildNextDoor({ ring: box(-5, -3.5, 5, 3.5), planes: [only] });
+    expect(h.roof[0].length).toBeGreaterThan(0);
+    expect(Number.isFinite(h.heightAt({ x: 4, y: 0 }))).toBe(true);
   });
 });
 

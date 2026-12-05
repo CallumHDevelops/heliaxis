@@ -55,6 +55,8 @@ export type RoofModel = {
 export type Rgb = Uint8Array;
 
 const RAISED_M = 0.3;
+/** What stands this far (m) over the highest of the slope it is on is on the ridge or the wall at its top, not out of the slope. */
+const OVER_RIDGE_M = 1;
 const STOREY_M = 2.6;
 
 const planeZ = (f: Face, x: number, y: number) => f.plane.a * x + f.plane.b * y + f.plane.c;
@@ -328,6 +330,18 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     if (r > RAISED_M && !nearDormer[k] && !dormerFaces.has(near[k])) raised[k] = 1;
   }
   const area = (cells: number[]) => cells.length * cell * cell;
+  // The highest a slope goes (its ridge, or the wall at its top): the height nearly all of its own cells lie under. Not the very
+  // highest, which is as likely the foot of whatever stands on it.
+  const ridges = new Map<number, number>();
+  const ridgeOf = (id: number) => {
+    let top = ridges.get(id);
+    if (top === undefined) {
+      const zs = (byId.get(id)?.cells ?? []).filter((k) => !raised[k] && Number.isFinite(g.z[k])).map((k) => g.z[k]).sort((p, q) => p - q);
+      top = zs.length ? zs[Math.floor(zs.length * 0.98)] : Infinity;
+      ridges.set(id, top);
+    }
+    return top;
+  };
   // Each raised patch, measured in its roof plane's own directions: across the slope (along the eaves) and down it. Dormers side
   // by side are often joined into one patch by the roof between them; where the patch has gaps along the eaves with nothing
   // standing up, it is split there.
@@ -396,6 +410,10 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
       }
     }
     const slopeAbove = up > 0 && same >= 0.6 * up;
+    // A dormer comes out of its slope below the ridge. Something narrow that stands a metre over the highest of the slope it is on
+    // stands on the ridge, or on the wall at the top of the slope: a stack, or (too long for one) a row of them or a parapet.
+    // Something that high and wide both ways is left to the rules below: a part of the roof with a top of its own.
+    const onRidge = !!f && f.pitch >= 20 && Math.min(wide, deep) <= 1.6 && Math.max(...comp.map((k) => g.z[k])) - ridgeOf(f.id) >= OVER_RIDGE_M;
     // A chimney stack is small both ways; a dormer is at least a window wide and comes out from the roof; a patch too big or too
     // tall for either is a higher part of the roof the plane finding did not take as a plane.
     let kind: RoofObjectKind;
@@ -405,12 +423,13 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     else if (Math.min(wide, deep) < 0.5) kind = 'raised';
     // A dormer comes out of a pitched roof part-way up it, a window wide and a storey high at most, the slope carrying on above
     // it. What stands clear of the slope can be small (the slope meets its roof at the back, and a pitched one is low at its sides).
-    else if ((f?.pitch ?? 0) >= 20 && slopeAbove && wide >= 1.35 && deep >= 0.8 && h >= 1 && h <= 3.5) kind = 'dormer';
+    else if (!onRidge && (f?.pitch ?? 0) >= 20 && slopeAbove && wide >= 1.35 && deep >= 0.8 && h >= 1 && h <= 3.5) kind = 'dormer';
     else if (wide <= 1.6 && deep <= 1.6 && a <= 2.6 && ownFaces.size === 0) kind = 'chimney';
     // A dormer comes out of the roof by a storey at most; much more is a taller part of the house.
-    else if (wide >= 1.1 && deep >= 0.9 && a >= 1.5) kind = h > 3.5 ? 'raised' : 'dormer';
-    // A stack is small both ways: something long and low (along the eaves, say) is part of the roof, not a chimney.
-    else kind = a <= 2.6 && Math.max(wide, deep) <= 2 ? 'chimney' : 'raised';
+    else if (!onRidge && wide >= 1.1 && deep >= 0.9 && a >= 1.5) kind = h > 3.5 ? 'raised' : 'dormer';
+    // A stack is small both ways: something long and low (along the eaves, say) is part of the roof, not a chimney. One on the
+    // ridge can be longer: a stack shared along a party wall, with a row of pots.
+    else kind = a <= 2.6 && Math.max(wide, deep) <= (onRidge ? 2.8 : 2) ? 'chimney' : 'raised';
     const top = kind === 'dormer' ? topOf(us, comp.map((k) => rise[k]), u0, wide, h) : undefined;
     // Chimneys and dormers are drawn as tidy rectangles lined up with the roof; anything else keeps its traced outline.
     const rect = (kind === 'chimney' || kind === 'dormer') && fill(comp, n) >= 0.3

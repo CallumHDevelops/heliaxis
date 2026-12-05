@@ -259,6 +259,8 @@ export type StackSeat = {
   /** Its footprint where it is drawn (moved, if it had to be), and the middle of that. */
   ring: V2[];
   centre: V2;
+  /** It was found on the building's edge, or over a step between two roofs (and was moved off it, where there was room). */
+  moved: boolean;
   /** Where its sides start, below all of the roof under it; the roof's height under its middle; and its top. */
   base: number;
   roof: number;
@@ -288,13 +290,25 @@ function movesWithin(reach: number, step = 0.05): V2[] {
 
 /**
  * Whether a thing found on the roof is drawn. Everything is, but the small things standing on it (a vent, a flue, an aerial) only
- * when they could be one: up to 0.6 m² and 1.2 m tall, or confirmed by the check of the picture. A bigger low patch is a bump in
- * the heights and a thin tall reading is the edge of a higher roof beside it: drawn as boxes they are dark slabs and posts on a
- * roof that has neither. (The panels still keep clear of them: that is decided where the roof is measured, not here.)
+ * when they could be one. Where the picture was checked (`reviewed`), that is the ones the check saw: a small bump in the heights
+ * that the picture does not show is not drawn. Where it was not, it is the ones up to 0.6 m² and 1.2 m tall: a bigger low patch
+ * is a bump in the heights and a thin tall reading is the edge of a higher roof beside it, and drawn as boxes they are dark slabs
+ * and posts on a roof that has neither. (The panels still keep clear of them: that is decided where the roof is measured, not here.)
  */
-export function stackDrawn(o: { kind: string; areaM2: number; heightM: number; ai?: string }): boolean {
+export function stackDrawn(o: { kind: string; areaM2: number; heightM: number; ai?: string }, reviewed = false): boolean {
   if (o.kind !== 'vent' && o.kind !== 'aerial') return true;
-  return !!o.ai || (o.areaM2 <= 0.6 && o.heightM <= 1.2);
+  if (o.ai) return true;
+  return !reviewed && o.areaM2 <= 0.6 && o.heightM <= 1.2;
+}
+
+/**
+ * Whether a small thing that had to be moved to seat it (see seatStack) is drawn where it was moved to. A chimney is: chimneys
+ * stand on the gable wall and on the wall between a house and its lean-to. So is anything the check of the picture saw. A vent
+ * or an aerial that nothing but the heights show is not: found on the roof's edge, or over the step from one roof down to
+ * another, it is that edge or that step read as a thing standing on the roof.
+ */
+export function movedStackDrawn(o: { kind: string; ai?: string }): boolean {
+  return o.kind === 'chimney' || !!o.ai;
 }
 
 /**
@@ -348,6 +362,7 @@ export function seatStack(footprint: V2[], outline: V2[], heightAt: (p: V2) => n
   if (!at) return null;
   let roof = under(at);
   if (!roof) return null;
+  const moved = at.x !== 0 || at.y !== 0 || roof.drop > STACK_STEP;
   // 2. Off a step between two roofs: onto the higher one, else the lower one.
   if (roof.drop > STACK_STEP) {
     const from = at;
@@ -361,8 +376,8 @@ export function seatStack(footprint: V2[], outline: V2[], heightAt: (p: V2) => n
       }
       return null;
     };
-    const moved = on(true) ?? on(false);
-    if (moved) { at = moved.m; roof = moved.r; }
+    const clear = on(true) ?? on(false);
+    if (clear) { at = clear.m; roof = clear.r; }
   }
   const move = at;
   const centre = { x: c.x + move.x, y: c.y + move.y };
@@ -370,6 +385,7 @@ export function seatStack(footprint: V2[], outline: V2[], heightAt: (p: V2) => n
   return {
     ring: footprint.map((q) => ({ x: q.x + move.x, y: q.y + move.y })),
     centre,
+    moved,
     base: roof.lo - STACK_SINK,
     roof: here,
     top: Math.max(here + tall, roof.hi + STACK_SHOWS),

@@ -111,6 +111,41 @@ export function nextDoor(map: Pick<MapData, 'neighbours'>, ours: V2[], loc: (g: 
     .filter((nb) => nb.ring.length >= 3 && nb.planes.length > 0);
 }
 
+/** A patch of a roof drawn more than this (m) over the highest point it was measured at has been carried on past itself, rising. */
+const SPIKE_M = 1;
+
+/** How far over the highest point it was measured at each plane of a built roof is drawn (m; none for a plane that is not drawn). */
+export function overdrawn(house: HouseMesh, planes: RoofIn[]): number[] {
+  return planes.map((p, k) => {
+    const tri = house.roof[k] ?? [];
+    if (!tri.length || p.outer.length < 3) return 0;
+    let top = -Infinity;
+    for (let i = 2; i < tri.length; i += 3) top = Math.max(top, tri[i]);
+    return Math.max(0, top - Math.max(...p.outer.map((q) => p.plane.a * q.x + p.plane.b * q.y + p.plane.c)));
+  });
+}
+
+/**
+ * A house joined on, built for the 3D view. Its footprint is cut off short and its roof is taken as it was measured (not made tidy,
+ * as ours is), so a patch of it can lie nearest to a corner that no patch covers and be carried on to there, rising all the way: a
+ * spike metres over the roof. A patch drawn more than SPIKE_M over the highest point it was measured at is therefore kept to
+ * where it was found and the house built again, and one that still stands up like that is left out. The biggest patch is always
+ * carried on: every part of the footprint needs a roof. The planes keep their order, so the roof's triangles match them.
+ */
+export function buildNextDoor(nb: { ring: V2[]; planes: RoofIn[] }, angle?: number): HouseMesh {
+  let planes = nb.planes;
+  let house = buildHouse(nb.ring, planes, { angle });
+  const area = planes.map((p) => Math.abs(ringArea(p.outer)));
+  const biggest = area.indexOf(Math.max(...area));
+  for (let pass = 0; pass < 3; pass++) {
+    const over = overdrawn(house, planes);
+    if (!over.some((o, k) => o > SPIKE_M && k !== biggest)) break;
+    planes = planes.map((p, k) => (!(over[k] > SPIKE_M) || k === biggest ? p : p.bounded ? { ...p, outer: [] } : { ...p, bounded: true }));
+    house = buildHouse(nb.ring, planes, { angle });
+  }
+  return house;
+}
+
 /**
  * The seams of a roof worth drawing as its lines: where two planes meet at a real angle. Two near-flat planes of one flat roof can
  * cross too, but there is no ridge there.

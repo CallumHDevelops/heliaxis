@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 import type { MapPlane } from '@/lib/estimator/roof';
-import { buildHouse, openings, pointIn, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { openings, pointIn, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
-import { drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
-import { edgeFade, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, type PanelSeat, type RGB } from './house-finish';
+import { buildNextDoor, drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
+import { edgeFade, gableWindows, hexColour, movedStackDrawn, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, type PanelSeat, type RGB } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -148,7 +148,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
 
       // The houses joined on.
       const others = nextDoor(map, ourRing, loc);
-      const theirHouses = others.map((nb) => buildHouse(nb.ring, nb.planes, { angle: house.angle }));
+      const theirHouses = others.map((nb) => buildNextDoor(nb, house.angle));
       const rings = [ourRing, ...others.map((o) => o.ring)];
 
       let renderer: import('three').WebGLRenderer;
@@ -564,7 +564,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const skyGlass = new THREE.MeshStandardMaterial({ color: 0x6f8798, roughness: 0.2, metalness: 0.3 });
       disposables.push(skyFrame, skyGlass);
       for (const o of map.objects ?? []) {
-        if (!stackDrawn(o)) continue;
+        if (!stackDrawn(o, !!map.review)) continue;
         const ring = o.outline.map(loc);
         let c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
         const base = house.heightAt(c);
@@ -655,7 +655,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             // inside the outline, or off a step between two roofs, if it has to be. One that is not on this roof at all is left
             // out. It stands at most 1.8 m above the roof in the drawing (taller readings are usually the roof behind it).
             const seat = seatStack(ring, ourRing, house.heightAt, Math.min(1.8, Math.max(0.3, o.heightM)));
-            if (!seat) continue;
+            if (!seat || (seat.moved && !movedStackDrawn(o))) continue;
             c = seat.centre;
             const geo = new THREE.ExtrudeGeometry(new THREE.Shape(seat.ring.map((q) => new THREE.Vector2(q.x, q.y))), { depth: seat.top - seat.base, bevelEnabled: false });
             geo.rotateX(-Math.PI / 2);
