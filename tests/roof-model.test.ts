@@ -8,11 +8,12 @@ import { usableAspect } from '@/lib/estimator/roof';
  * skylight; gabled dormers on the south slope (their fronts 0.9 m up from the eaves unless `front` says where, each `w` wide and
  * standing `tall` clear of the slope at its front, under a 40° roof), the slope round them `lift`ed as the blur of a measurement
  * lifts it; a dormer the heights show only as a smooth bump; a long low strip along the north eaves; a long stack across the ridge;
- * our half of a shared stack on the ridge at the east party wall; a flue the same size part-way down the north slope; and next
- * door to the east either the same roof carrying on with the rest of that stack, or a house two metres taller.
+ * our half of a shared stack on the ridge at the east party wall; a flue the same size part-way down the north slope; a stack a
+ * metre square as a measurement shows it, its sides blurred out over 0.3 m either way; a low wide gablet part-way down the north
+ * slope; and next door to the east either the same roof carrying on with the rest of that stack, or a house two metres taller.
  */
 type Dormer = { x: number; w: number; tall: number; front?: number };
-function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; next?: 'same' | 'taller' } = {}) {
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; soft?: boolean; gablet?: boolean; next?: 'same' | 'taller' } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
@@ -34,6 +35,15 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
         if (opts.half && Math.abs(x - 4.8) <= 0.15 && Math.abs(y) <= 0.45) g.z[k] = 25 + 3.5 * t + 0.9;
         // A flue the same size part-way down the north slope, standing 0.9 m clear of it.
         if (opts.flue && Math.abs(x + 2.4) <= 0.15 && Math.abs(y - 1.8) <= 0.45) g.z[k] += 0.9;
+        // A stack a metre square at (-2.5, 1.1), its level top 1.5 m over the roof under its middle, as a measurement shows it:
+        // all of its height within 0.2 m of its sides, half of it at them, none 0.3 m outside them.
+        if (opts.soft) {
+          const d = Math.max(Math.abs(x + 2.5), Math.abs(y - 1.1));
+          const top = 25 + (3.5 - 1.1) * t + 1.5;
+          g.z[k] += (top - g.z[k]) * Math.min(1, Math.max(0, 0.5 - (d - 0.5) / 0.6));
+        }
+        // A gablet over a window: 1.4 m by 1.2 m part-way down the north slope, standing 0.8 m clear of it.
+        if (opts.gablet && Math.abs(x + 2.5) <= 0.7 && Math.abs(y - 1.7) <= 0.6) g.z[k] += 0.8;
         for (const d of opts.dormers ?? []) {
           const front = d.front ?? FRONT;
           if (y >= front && y < 0 && Math.abs(x - d.x) <= d.w / 2) g.z[k] = Math.max(g.z[k], 25 + (3.5 + front) * t + d.tall - Math.abs(x - d.x) * Math.tan((40 * Math.PI) / 180));
@@ -80,6 +90,37 @@ describe('the roof model', () => {
     expect(ch[0].areaM2).toBeGreaterThan(0.5);
     const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !m.keepOut[k]) })), { panelW: 1.05, panelH: 1.76, clearance: 0.4, gap: 0.02 });
     for (const p of placed) expect(Math.hypot(p.x - 2.5, p.y - 1)).toBeGreaterThan(0.8);
+  });
+  it('draws a chimney as wide and as tall as the stack is, not as the blur of the heights makes it', () => {
+    const { g } = house({ soft: true });
+    const faces = detectFaces(g);
+    const m = buildRoofModel(g, faces, { clearance: 0.3 });
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    // What stands clear of the roof is 1.4 m each way...
+    expect(ch[0].areaM2).toBeGreaterThan(1.7);
+    // ...the stack drawn is the metre square it is, where it is...
+    const xs = ch[0].outline.map((p) => p.x);
+    const ys = ch[0].outline.map((p) => p.y);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(1, 1);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(1, 1);
+    expect((Math.max(...xs) + Math.min(...xs)) / 2).toBeCloseTo(-2.5, 1);
+    expect((Math.max(...ys) + Math.min(...ys)) / 2).toBeCloseTo(1.1, 1);
+    // ...as tall as it stands over the roof under its middle, not over the slope at its downhill side...
+    expect(ch[0].heightM).toBeCloseTo(1.5, 1);
+    // ...and the panels keep clear of all of it.
+    const { i, j } = { i: Math.floor((-2.5 + 0.6) / g.cell + g.n / 2), j: Math.floor(g.n / 2 - 1.1 / g.cell) };
+    expect(m.keepOut[j * g.n + i]).toBe(1);
+  });
+  it('does not take a low, wide gablet part-way down a slope for a chimney', () => {
+    const { g } = house({ gablet: true });
+    const m = buildRoofModel(g, detectFaces(g), { clearance: 0.3 });
+    expect(m.objects.filter((o) => o.kind === 'chimney')).toHaveLength(0);
+    const up = m.objects.filter((o) => o.kind === 'raised');
+    expect(up).toHaveLength(1);
+    // The panels keep clear of it all the same.
+    const { i, j } = { i: Math.floor(-2.5 / g.cell + g.n / 2), j: Math.floor(g.n / 2 - 1.7 / g.cell) };
+    expect(m.keepOut[j * g.n + i]).toBe(1);
   });
   it('finds gabled dormers part-way up a slope as dormers, not as planes of the roof', () => {
     const { g } = house({ dormers: three });
