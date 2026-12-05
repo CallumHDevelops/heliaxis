@@ -26,6 +26,7 @@ import { MAIL_NAMES, MAIL_TOOLS, runMailTool } from './mail-tools';
 import { SCHEDULE_NAMES, SCHEDULE_TOOLS, runScheduleTool } from './schedule-tools';
 import { PREDICT_NAMES, PREDICT_TOOLS, runPredictTool } from './predict-tools';
 import { CRM_EDIT_NAMES, CRM_EDIT_TOOLS, runCrmEditTool } from './crm-edit-tools';
+import { HANDOVER_NAMES, HANDOVER_TOOLS, runHandoverTool } from './handover-tools';
 import { adPerformanceAnswer, aiSpendAnswer, leadSourcesAnswer } from './insights';
 
 /**
@@ -63,6 +64,7 @@ export const TOOLS: Anthropic.Tool[] = [
   ...SCHEDULE_TOOLS,
   ...CRM_EDIT_TOOLS,
   ...PREDICT_TOOLS,
+  ...HANDOVER_TOOLS,
   {
     name: 'search_customers',
     description:
@@ -231,6 +233,7 @@ export async function runTool(name: string, rawInput: Input, me: Actor, actions:
   if (SCHEDULE_NAMES.has(name)) return runScheduleTool(name, input, me, actions);
   if (PREDICT_NAMES.has(name)) return runPredictTool(name, input);
   if (CRM_EDIT_NAMES.has(name)) return runCrmEditTool(name, input, me, actions);
+  if (HANDOVER_NAMES.has(name)) return runHandoverTool(name, input, me, actions);
   const db = createAdminClient();
   switch (name) {
     case 'search_customers': {
