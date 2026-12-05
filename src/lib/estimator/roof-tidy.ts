@@ -41,6 +41,12 @@ const ABOVE_MEAN_M = 0.15;
 const BESIDE = 0.5;
 /** ...and their patches are no further apart than this (m). */
 const JOIN_GAP_M = 0.8;
+/**
+ * A plane is clearly below (or above) the plane of one next to it when it is so over all but this share of its own patch; joined
+ * to others, it may come out the other side of that plane over this much more of its patch, and no more.
+ */
+const FOOT_CLEAR = 0.15;
+const FOOT_SLIP = 0.2;
 
 /** An angle brought to within 45° of zero by quarter turns. */
 const quarter = (a: number) => {
@@ -258,7 +264,27 @@ function tidyFrame(roofs: RoofIn[]): (PlaneEq | null)[] {
     const fit = fitAlong(u, P, Z);
     return fit && fit.a * u.x + fit.b * u.y > 0 ? fit : null;
   };
-  const close = (set: number[], e: PlaneEq, mean = JOIN_MEAN_M) => set.every((i) => { const d = apart(i, e); return d.mean <= mean && d.most <= JOIN_MAX_M; });
+  // A join must leave each plane on the footing it had with the planes round it. One that lay below another's plane over its
+  // own patch (the two meet in a ridge or a hip), or above it (in a valley), must still do so on the one equation: a narrow plane
+  // along a ridge is moved a hand's width by a join, which is enough to put that ridge down the middle of it, and the roof is
+  // then drawn with a wall there.
+  const gaps = new Map<number, number>();
+  const gapOf = (i: number, j: number) => {
+    const key = Math.min(i, j) * roofs.length + Math.max(i, j);
+    let d = gaps.get(key);
+    if (d === undefined) gaps.set(key, (d = gap(i, j)));
+    return d;
+  };
+  const above = (i: number, e: PlaneEq, k: number) => pts[i].filter((p) => zOf(e, p) > zOf(eq[k], p)).length / pts[i].length;
+  const footing = (i: number, e: PlaneEq, k: number) => {
+    const was = above(i, eq[i], k);
+    // Neither clearly below nor clearly above it: the two are much the same surface, with no fold between them to keep.
+    if (was > FOOT_CLEAR && was < 1 - FOOT_CLEAR) return true;
+    const now = above(i, e, k);
+    return was <= FOOT_CLEAR ? now <= FOOT_CLEAR + FOOT_SLIP : now >= 1 - FOOT_CLEAR - FOOT_SLIP;
+  };
+  const keeps = (set: number[], e: PlaneEq) => set.every((i) => roofs.every((_, k) => set.includes(k) || pts[k].length < 2 || gapOf(i, k) > JOIN_GAP_M || footing(i, e, k)));
+  const close = (set: number[], e: PlaneEq, mean = JOIN_MEAN_M) => set.every((i) => { const d = apart(i, e); return d.mean <= mean && d.most <= JOIN_MAX_M; }) && keeps(set, e);
   // The stretch each plane runs up its slope: where the middle four fifths of its points lie along the way it rises.
   const run = roofs.map((_, i) => {
     if (dir[i] < 0 || !pts[i].length) return [0, 0];

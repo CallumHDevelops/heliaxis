@@ -160,6 +160,21 @@ describe('one slope found in parts', () => {
     expect(out[0].plane).toEqual(out[1].plane);
     expect(Math.abs(pitchOf(out[0].plane) - 35.7)).toBeLessThan(1);
   });
+  it('a narrow slope along a ridge is not joined to a bigger one beside it where that would put the ridge down its middle', () => {
+    // A small gable with its ridge along y = 0, 7.5 m up: its far slope, and its near slope found as a strip 25 cm wide.
+    const far: RoofIn = { outer: box(0, 0, 3, 2), plane: { a: 0, b: -1, c: 7.5 } };
+    const strip: RoofIn = { outer: box(0, -0.25, 3, 0), plane: { a: 0, b: 1, c: 7.5 } };
+    // Beside the strip, a big slope lying the same way, a hand's width higher: nearly one surface with it by its heights.
+    const big: RoofIn = { outer: box(3.3, -1.5, 8, 1), plane: { a: 0, b: 1, c: 7.74 } };
+    const out = tidyPlanes([far, strip, big], 0);
+    // On the big slope's plane the strip would stand over the far slope along nearly half of its width; it keeps its own, and
+    // the ridge stays at its edge.
+    expect(out[1].plane).not.toEqual(out[2].plane);
+    for (const p of strip.outer) expect(z(out[1].plane, p)).toBeLessThanOrEqual(z(out[0].plane, p) + 1e-9);
+    // With no ridge beside it to keep, the same strip is one slope with the big one.
+    const alone = tidyPlanes([strip, big], 0);
+    expect(alone[0].plane).toEqual(alone[1].plane);
+  });
   it('the two halves of a small hip end, found pointing apart, become one hip', () => {
     // A hip end 5.4 m wide rising north at 40°, found as two triangles turned 12° either way.
     const left = patch([{ x: -2.7, y: -5 }, { x: 0, y: -5 }, { x: 0, y: -2.3 }], 90 + 12, 41, 7.9);
