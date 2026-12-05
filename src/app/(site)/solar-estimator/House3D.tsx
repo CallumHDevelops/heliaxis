@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 import type { MapPlane } from '@/lib/estimator/roof';
-import { doorWall, openings, pointIn, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { doorWall, openings, pointIn, ringArea, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
 import { buildNextDoor, drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
-import { edgeFade, firstView, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelSeat, roofColour, roofTone, roofWindow, seatStack, stackDrawn, stepFaces, viewDistance, type PanelSeat, type RGB } from './house-finish';
+import { edgeFade, firstView, FLAT_ROOF, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelSeat, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, theirRoofColour, viewDistance, type PanelSeat, type RGB } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -202,11 +202,11 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       } catch {
         pixels = null;
       }
-      /** The picture's colour over some roof outlines (see roofTone). */
-      const avgOver = (outs: V2[][]): RGB | null => {
-        if (!pixels) return null;
-        const px = pixels;
+      /** The picture's colours at points over some roof outlines, 40 cm apart (none with no picture). */
+      const seenOver = (outs: V2[][]): RGB[] => {
         const seen: RGB[] = [];
+        if (!pixels) return seen;
+        const px = pixels;
         for (const r of outs) {
           const xs = r.map((q) => q.x);
           const ys = r.map((q) => q.y);
@@ -221,7 +221,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             }
           }
         }
-        return roofTone(seen);
+        return seen;
       };
       // The picture fades out towards its edges, into the page behind it: it does not end in a hard square.
       const fade = new THREE.CanvasTexture(fadeCanvas());
@@ -243,22 +243,30 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         t.colorSpace = THREE.SRGBColorSpace;
         return t;
       };
-      // Our roof's colour and covering: the colour the AI check of the picture named when it ran, as it is; otherwise the picture's
-      // average over the roof, brought to a colour roofs come in (an aerial picture's light often turns a roof purple or pink).
-      const ourColour = roofColour({ ai: hexColour(map.review?.colour), picture: avgOver(P.map((p) => p.outer)) });
-      const theirColour = roofColour({ picture: avgOver(others.flatMap((o) => o.planes.map((p) => p.outer))), mute: 0.6 });
+      // Our roof's colour and covering: the colour the AI check of the picture named when it ran, as it is; otherwise the colour
+      // the picture shows over the main roof. A flat roof, and a lower roof the picture shows pale, are drawn plain in the colour
+      // the picture shows over each (see roofCovers).
+      const slopeOf = (p: RoofIn) => Math.hypot(p.plane.a, p.plane.b);
+      const covers = roofCovers(
+        roofs.map((p) => {
+          const zs = p.outer.length ? p.outer.map((q) => p.plane.a * q.x + p.plane.b * q.y + p.plane.c) : [p.plane.c];
+          return { slope: slopeOf(p), foot: Math.min(...zs), top: Math.max(...zs), area: Math.abs(ringArea(p.outer)), seen: seenOver([p.outer]) };
+        }),
+      );
+      const ourColour = roofColour({ ai: hexColour(map.review?.colour), picture: covers.tone });
+      const theirColours = others.map((o) => theirRoofColour(seenOver(o.planes.map((p) => p.outer))));
       const ourTiles = tileTex(ourColour, 7, map.review?.material === 'slate');
-      const theirTiles = tileTex(theirColour, 11);
-      const ourFelt = feltTex([74, 74, 76]);
+      const theirTiles = theirColours.map((c) => tileTex(c, 11));
+      const ourFelt = feltTex(sheetColour(null));
+      const ourSheets = covers.own.map((c) => (c ? feltTex(c) : null));
       const theirFelt = feltTex([128, 126, 122]);
-      const disposables: { dispose: () => void }[] = [ourTiles, theirTiles, ourFelt, theirFelt, fade];
+      const disposables: { dispose: () => void }[] = [ourTiles, ...theirTiles, ourFelt, ...ourSheets.filter((t) => !!t), theirFelt, fade];
 
-      /** The roof of one house: a mesh per plane, the tiles running along its eaves. */
-      const roofMeshes = (h: HouseMesh, pls: RoofIn[], tiles: import('three').Texture, felt: import('three').Texture) =>
+      /** The roof of one house: a mesh per plane in its covering (`cover`), the tiles running along its eaves. */
+      const roofMeshes = (h: HouseMesh, pls: RoofIn[], cover: (i: number) => import('three').Texture) =>
         pls.map((p, i) => {
           const tri = h.roof[i];
-          const g = Math.hypot(p.plane.a, p.plane.b);
-          const flatRoof = g < Math.tan((9 * Math.PI) / 180);
+          const g = slopeOf(p);
           const down = g > 1e-6 ? { x: -p.plane.a / g, y: -p.plane.b / g } : { x: 0, y: -1 };
           const along = { x: -down.y, y: down.x };
           const slope = Math.sqrt(1 + g * g);
@@ -274,7 +282,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
           geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
           geo.computeVertexNormals();
-          const m = new THREE.MeshStandardMaterial({ map: flatRoof ? felt : tiles, roughness: 0.9, side: THREE.DoubleSide });
+          const m = new THREE.MeshStandardMaterial({ map: cover(i), roughness: 0.9, side: THREE.DoubleSide });
           const mesh = new THREE.Mesh(geo, m);
           mesh.castShadow = mesh.receiveShadow = true;
           scene.add(mesh);
@@ -287,8 +295,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         make();
         theirParts[n].push(...scene.children.slice(from));
       };
-      const ourRoofMats = roofMeshes(house, roofs, ourTiles, ourFelt);
-      theirHouses.forEach((h, n) => theirs(n, () => roofMeshes(h, others[n].planes, theirTiles, theirFelt)));
+      const ourRoofMats = roofMeshes(house, roofs, (i) => ourSheets[i] ?? ourTiles);
+      theirHouses.forEach((h, n) => theirs(n, () => roofMeshes(h, others[n].planes, (i) => (slopeOf(others[n].planes[i]) < FLAT_ROOF ? theirFelt : theirTiles[n]))));
 
       /** The lines of a roof: half-round tiles along its ridges and hips, a lead-grey line down each valley. */
       const rod = new THREE.CylinderGeometry(1, 1, 1, 12);
@@ -337,7 +345,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       // Ours a shade darker than the tiles, as ridge tiles usually are; in the planes view, dark, to mark where the planes meet.
       const ourCapColour = toHex(ourColour, 0.72);
       const ourLines = roofLines(house, ourCapColour);
-      theirHouses.forEach((h, n) => theirs(n, () => roofLines(h, toHex(theirColour, 0.8))));
+      theirHouses.forEach((h, n) => theirs(n, () => roofLines(h, toHex(theirColours[n], 0.8))));
       disposables.push(rod, knob);
 
       /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */

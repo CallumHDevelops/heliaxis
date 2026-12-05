@@ -41,24 +41,28 @@ export function fromHsl(h: number, s: number, l: number): RGB {
 }
 
 /**
- * What roofs are made of, by hue: red-browns, terracotta and browns on the warm side; slate greys and blue-greys on the cool side
- * (`most` is as strong as the colour gets: a slate is never bright blue). A hue within FADE degrees of either still counts in part.
+ * How strong a roof's colour is drawn at most, by its hue (degrees, strength): the reds, browns, pinks and plums that tiles are
+ * and that an aerial picture shows them as, up to 0.32; the blue-greys of slate up to half that (a slate is never bright blue);
+ * no green at all (a green over a roof is a tree or moss, not its covering); and smoothly from each to the next between them.
  */
-const WARM = { from: 5, to: 40, most: 0.32 };
-const COOL = { from: 200, to: 235, most: 0.16 };
-const FADE = 40;
-/** The neutral warm grey a roof of any other hue is given. */
-const GREY = { h: 30, s: 0.055 };
-/** A roof with no picture to go by. */
+const STRONGEST: [number, number][] = [[0, 0.32], [50, 0.32], [80, 0], [160, 0], [200, 0.16], [245, 0.16], [285, 0.32], [360, 0.32]];
+/** A tiled or slated roof is kept this light and this dark, so that its courses show. */
+const TILE_LIGHT = { from: 0.24, to: 0.46 };
+/** A flat roof's covering is anything from dark felt to a white membrane, and has no courses to show. */
+const SHEET_LIGHT = { from: 0.2, to: 0.86 };
+/** A roof with no picture to go by, and a flat roof with none: dark felt. */
 const PLAIN: RGB = [92, 88, 84];
-/**
- * The cast of an aerial picture: its blue light turns a red or brown tile roof purple or pink (measured over real roofs, tiled
- * ones average a hue of 300° to 340°, slates 220° to 245°; no roof is purple). From `from` degrees round the wheel such a hue is
- * taken more and more for tile, fully so `fade` degrees on, and less again over the last `back` degrees before the reds, which
- * are roof colours as they are. A purple stands for a brown (`brown`, the hue shown), a pink for a redder tile (`red`). The
- * cast and the shaded slopes halve the strength of the colour, so it is shown `gain` times as strong, within what roofs are.
- */
-const CAST = { from: 245, fade: 40, back: 20, brown: 22, red: 12, gain: 2 };
+const FELT: RGB = [74, 74, 76];
+
+function strongest(h: number): number {
+  const k = STRONGEST.findIndex(([at]) => at >= h);
+  if (k <= 0) return STRONGEST[0][1];
+  const [h0, s0] = STRONGEST[k - 1];
+  const [h1, s1] = STRONGEST[k];
+  return s0 + ((s1 - s0) * (h - h0)) / (h1 - h0);
+}
+
+const lum = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
 
 /**
  * The colour of a roof from the picture over it (points sampled over its slopes). The slopes in shade are lit by the blue of the
@@ -67,31 +71,18 @@ const CAST = { from: 245, fade: 40, back: 20, brown: 22, red: 12, gain: 2 };
  */
 export function roofTone(samples: RGB[]): RGB | null {
   if (!samples.length) return null;
-  const lum = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
   const mean = (cs: RGB[]) => [0, 1, 2].map((i) => cs.reduce((t, c) => t + c[i], 0) / cs.length) as RGB;
-  const whole = mean(samples);
-  const sunlit = mean([...samples].sort((p, q) => lum(p) - lum(q)).slice(Math.floor(samples.length / 2)));
-  const k = lum(whole) / Math.max(1, lum(sunlit));
-  return sunlit.map((v) => Math.min(255, v * k)) as RGB;
-}
-
-/** How far round the wheel a hue is from a band of hues (0 inside it), and the hue of the band nearest to it. */
-function toBand(h: number, band: { from: number; to: number }): { d: number; hue: number } {
-  if (h >= band.from && h <= band.to) return { d: 0, hue: h };
-  const below = (band.from - h + 360) % 360;
-  const above = (h - band.to + 360) % 360;
-  // Just outside the band the hue is its edge; further out it is taken a little way into the band (a pink is shown as a
-  // red-brown, not as the reddest red).
-  return below <= above ? { d: below, hue: band.from + Math.min(8, below / 2) } : { d: above, hue: band.to - Math.min(8, above / 2) };
+  const sunlit = toHsl(mean([...samples].sort((p, q) => lum(p) - lum(q)).slice(Math.floor(samples.length / 2))));
+  return fromHsl(sunlit.h, sunlit.s, toHsl(mean(samples)).l);
 }
 
 /**
- * A roof colour that reads as real tiles or slates. The AI check of the picture names the colour when it ran, and that is used as
- * it is (only kept light and dark enough for the courses to show). Otherwise the colour is the picture's average over the roof,
- * which the light of an aerial picture often turns purple or pink: its lightness and strength are kept within what roofs are, and
- * its hue is brought into what roofs are made of (see WARM and COOL). A purple or a pink is what a red or brown roof turns in that
- * light, and is shown as the red-brown it stands for (see CAST). A hue far from all of these, a green or a bright blue, is not
- * shown: the roof is then a neutral warm grey. `mute` (0 to 1) takes colour out, for the houses next door.
+ * The colour a roof is drawn. The AI check of the picture names the colour when it ran, and that is used as it is (only kept
+ * light and dark enough for the courses to show). Otherwise it is the colour the picture shows over the roof (see roofTone), as
+ * it is: the house stands on that picture, and a roof drawn browner or redder than the picture beside it reads as the wrong roof.
+ * A plum stays a plum and a dusky pink a dusky pink. Only what no roof is is taken out: a colour stronger than roofs come in is
+ * drawn weaker, and a green not at all (see STRONGEST); and the lightness is kept within what shows the courses. `mute` (0 to 1)
+ * takes colour out, for the houses next door.
  */
 export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: number }): RGB {
   const keep = 1 - clamp(o.mute ?? 0, 0, 1);
@@ -100,22 +91,67 @@ export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: nu
     return fromHsl(h, Math.min(0.6, s) * keep, clamp(l, 0.16, 0.6));
   }
   const { h, s, l } = toHsl(o.picture ?? PLAIN);
-  const light = clamp(l, 0.24, 0.46);
-  const warm = toBand(h, WARM);
-  const cool = toBand(h, COOL);
-  const [near, band] = warm.d <= cool.d ? [warm, WARM] : [cool, COOL];
-  // How much of its own colour it keeps: all of it inside a band, none FADE degrees away or more.
-  const k = clamp(1 - near.d / FADE, 0, 1);
-  const own = fromHsl(near.hue, Math.min(band.most, s) * keep, light);
-  const grey = fromHsl(GREY.h, GREY.s * keep, light);
-  const mixed = own.map((v, i) => Math.round(grey[i] + (v - grey[i]) * k)) as RGB;
-  // A purple or a pink: the red-brown it stands for, the surer the further round from the slates' blue-grey it is.
-  const round = h < WARM.from ? h + 360 : h;
-  const sure = clamp((round - CAST.from) / CAST.fade, 0, 1) * clamp((360 + WARM.from - round) / CAST.back, 0, 1);
-  if (sure <= 0) return mixed;
-  const hue = CAST.brown - (CAST.brown - CAST.red) * clamp((round - 300) / 45, 0, 1);
-  const tile = fromHsl(hue, Math.min(WARM.most, CAST.gain * s) * keep, light);
-  return mixed.map((v, i) => Math.round(v + (tile[i] - v) * sure)) as RGB;
+  return fromHsl(h, Math.min(strongest(h), s) * keep, clamp(l, TILE_LIGHT.from, TILE_LIGHT.to));
+}
+
+/** How much of its colour the roof of a house next door loses (0 to 1), so that it stands back a little behind ours. */
+const THEIR_MUTE = 0.3;
+
+/**
+ * The colour the roof of a house next door is drawn, from the picture over its own roof (points sampled over it): the colour it
+ * is there, a little muted. The other half of a roof we share is then the same roof as ours, a shade quieter. Drawn grey beside
+ * our coloured half, as every roof next door once was, one roof read as two materials.
+ */
+export function theirRoofColour(seen: RGB[]): RGB {
+  return roofColour({ picture: roofTone(seen), mute: THEIR_MUTE });
+}
+
+/**
+ * The colour of a roof that is not tiled or slated (felt, a membrane, lead, glazing, a plastic or metal sheet): the colour the
+ * picture shows over it, as light or as dark as it is there, with no more colour than a roof has. Dark felt with no picture.
+ */
+export function sheetColour(picture: RGB | null): RGB {
+  if (!picture) return FELT;
+  const { h, s, l } = toHsl(picture);
+  return fromHsl(h, Math.min(strongest(h), s), clamp(l, SHEET_LIGHT.from, SHEET_LIGHT.to));
+}
+
+/** A roof under this slope (9°) is a flat roof: no tile or slate is laid that flat. */
+export const FLAT_ROOF = Math.tan((9 * Math.PI) / 180);
+/**
+ * A lower roof is not covered as the main roof is when the picture shows it this light (`light`), and at least `over` times as
+ * bright as the main roof: tiles and slates in full sun come close to the one or the other, but not to both.
+ */
+const PALE = { light: 0.75, over: 1.3 };
+
+/** One roof of a house: how steep it is (rise over run), the heights of its lowest and highest points, its area, and the picture's colours at points over it. */
+export type RoofSeen = { slope: number; foot: number; top: number; area: number; seen: RGB[] };
+
+/**
+ * How the roofs of one house are covered, from the picture over each of them. The slopes of the main roof are all covered alike,
+ * and are one colour: `tone`, the picture's colour over them (see roofTone; null with no picture). The main roof is the biggest
+ * slope and every roof that reaches as high as its eaves. Two kinds of roof are not part of it, and are drawn plain in the colour
+ * the picture shows over each (`own`; null for a roof covered as the main roof is):
+ *
+ * - a flat roof, which is never tiled: a pale membrane and a dark felt both show as they are;
+ * - a roof wholly below the main roof's eaves (an extension, a lean-to, a conservatory) that the picture shows pale, and much
+ *   paler than the main roof (see PALE): glazing or a sheet. One no paler than that is taken for the main roof's own covering,
+ *   in the sun or in shade (shade is not a colour: a tiled lean-to in the shadow of the house is not drawn dark blue).
+ *
+ * Neither is counted in the main roof's colour: a pale flat roof beside a brown tiled one would turn it grey.
+ */
+export function roofCovers(roofs: RoofSeen[]): { tone: RGB | null; own: (RGB | null)[] } {
+  const flat = roofs.map((r) => r.slope < FLAT_ROOF);
+  const main = roofs.reduce<RoofSeen | null>((m, r, i) => (flat[i] || (m && m.area >= r.area) ? m : r), null);
+  const low = roofs.map((r, i) => !flat[i] && !!main && r.top < main.foot);
+  const tone = roofTone(roofs.flatMap((r, i) => (flat[i] || low[i] ? [] : r.seen)));
+  const own = roofs.map((r, i) => {
+    if (!flat[i] && !low[i]) return null;
+    const seen = roofTone(r.seen);
+    if (flat[i]) return sheetColour(seen);
+    return seen && tone && toHsl(seen).l >= PALE.light && lum(seen) >= PALE.over * lum(tone) ? sheetColour(seen) : null;
+  });
+  return { tone, own };
 }
 
 /**
