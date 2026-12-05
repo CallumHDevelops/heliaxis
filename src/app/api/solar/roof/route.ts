@@ -165,7 +165,8 @@ export async function GET(req: Request) {
   }
 
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x';
-  if (allowed(ip) !== 'ok') return json({ found: false, reason: 'busy' } satisfies Miss);
+  // (A preview build's ?debug=raw lookups, behind the Vercel login, are not held to the hourly limit: a batch of test houses is run that way.)
+  if (!dumpRaw && allowed(ip) !== 'ok') return json({ found: false, reason: 'busy' } satisfies Miss);
 
   let result: Found | Miss = { found: false, reason: 'error' };
   try {

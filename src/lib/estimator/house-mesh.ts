@@ -129,11 +129,23 @@ function segDist(p: V2, a: V2, b: V2): { d: number; t: number } {
   return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
 }
 
-/** How far a point is from a ring's edge. */
+/** How far a point is from a ring's edge. (Called for every cell of the house against every roof plane: nothing is allocated.) */
 export function ringDist(p: V2, r: V2[]): number {
-  let d = Infinity;
-  for (let i = 0; i < r.length; i++) d = Math.min(d, segDist(p, r[i], r[(i + 1) % r.length]).d);
-  return d;
+  let best = Infinity;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const ax = r[j].x;
+    const ay = r[j].y;
+    const dx = r[i].x - ax;
+    const dy = r[i].y - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 0 ? ((p.x - ax) * dx + (p.y - ay) * dy) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const ex = p.x - ax - t * dx;
+    const ey = p.y - ay - t * dy;
+    const d2 = ex * ex + ey * ey;
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
 }
 
 /** Sutherland-Hodgman: the part of a polygon where f(p) <= 0, for f linear. */
@@ -391,6 +403,19 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
   const capH = Math.max(...corners) + 0.8;
   const clampH = (h: number) => Math.max(floorH, Math.min(capH, h));
 
+  // How far a point is from the box round each plane's patch: no nearer the patch than that, which saves most of the measuring.
+  const boxOf = outer.map((r) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of r) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    return { x0, y0, x1, y1 };
+  });
+  const boxDist = (p: V2, m: number) => {
+    const b = boxOf[m];
+    const dx = p.x < b.x0 ? b.x0 - p.x : p.x > b.x1 ? p.x - b.x1 : 0;
+    const dy = p.y < b.y0 ? b.y0 - p.y : p.y > b.y1 ? p.y - b.y1 : 0;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+
   // 1. Where each plane was measured: points over its outline, and those well inside it (its ragged edge left out).
   const core = new Map<number, V2[]>();
   for (const i of use) {
@@ -405,7 +430,7 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
         if (!pointIn(p, r)) continue;
         // Its distance to its own edge, or to another plane's patch (where two measured patches overlap, neither counts).
         let d = ringDist(p, r);
-        for (const k of use) if (k !== i && d > 0) d = pointIn(p, outer[k]) ? 0 : Math.min(d, ringDist(p, outer[k]));
+        for (const k of use) if (k !== i && d > 0 && boxDist(p, k) < d) d = pointIn(p, outer[k]) ? 0 : Math.min(d, ringDist(p, outer[k]));
         pts.push({ p, d });
       }
     }
@@ -436,6 +461,7 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
     let bd = Infinity;
     let bi = -1;
     for (const m of use) {
+      if (boxDist(c, m) > bd) continue;
       const d = pointIn(c, outer[m]) ? 0 : ringDist(c, outer[m]);
       if (d < bd - 1e-9 || (d === 0 && bd === 0 && areaOf[m] < areaOf[bi])) { bd = d; bi = m; }
     }
