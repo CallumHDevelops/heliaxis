@@ -109,6 +109,30 @@ export function fittedPanels(p: { areaM2: number; along: number; deep: number; p
   return p.areaM2 >= FITTED.area && Math.min(p.along, up) >= FITTED.side && p.areaM2 / (p.along * p.deep) >= FITTED.fill && p.past < FITTED.past;
 }
 
+/**
+ * A roof window as the picture shows it: a bright patch between `min` and `max` m² on one slope, `side` m or more both along the
+ * slope and up it and no more than `long` m, filling `fill` of a rectangle square to the slope, and clearly brighter than the
+ * roof: on the whole by `contrast` over the slope's middle brightness, which is what makes one cell of the picture count as
+ * bright (a patch under `small` m², a sun pipe's dome or a small rooflight, must be as bright as glass in the sun, `glint`). It
+ * is set in its slope: `own` or more of what lies just round it is that slope, plain; no more than `past` of it is off the roof,
+ * and nothing stands in it (`by`). A ridge's or a hip's pale tiles, a verge, a gutter and the lit side of a chimney or a dormer
+ * are as bright, but lie along the edge of a slope or against what stands on it.
+ */
+const WINDOW = { min: 0.24, small: 0.3, max: 3, side: 0.45, long: 2.2, fill: 0.5, contrast: 40, glint: 60, own: 0.6, past: 0.1, by: 0.02 };
+
+/**
+ * Whether a bright patch on a roof plane is a roof window. `along` and `deep` are how far it runs along the plane's eaves and up
+ * its slope on the plan (m), `pitch` the plane's (degrees), `contrast` how much brighter it is than the plane (0 to 255, a part
+ * of it in shadow counting as no brighter); of what lies within two cells round it, `own` is the share that is plain roof of the
+ * same plane, `past` the share off the roof and `by` the share taken by things standing on the roof.
+ */
+export function roofWindow(p: { areaM2: number; along: number; deep: number; pitch: number; contrast: number; own: number; past: number; by: number }): boolean {
+  const up = p.deep / Math.cos((Math.min(60, Math.max(0, p.pitch)) * Math.PI) / 180);
+  return p.areaM2 >= WINDOW.min && p.areaM2 <= WINDOW.max && Math.min(p.along, up) >= WINDOW.side && Math.max(p.along, up) <= WINDOW.long
+    && p.areaM2 / (p.along * p.deep) >= WINDOW.fill && p.contrast >= (p.areaM2 < WINDOW.small ? WINDOW.glint : WINDOW.contrast)
+    && p.own >= WINDOW.own && p.past <= WINDOW.past && p.by <= WINDOW.by;
+}
+
 /** Connected groups (8-way) of the cells marked in `on`. */
 function components(on: Uint8Array, n: number): number[][] {
   const seen = new Uint8Array(n * n);
@@ -752,21 +776,26 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     if (hidden.length) ob.hidden = hidden;
   }
 
-  // 2. Flush objects from the picture: a patch on a plane clearly unlike the plane around it. Bright or blue-grey and small: a skylight.
-  //    Dark, large and nearly rectangular: panels already fitted.
+  // 2. Flush objects from the picture: a patch on a plane clearly unlike the plane around it. Bright or blue-grey, a window's size
+  //    and set in its slope: a roof window. Dark, large and nearly rectangular: panels already fitted.
   if (opts.rgb) {
     const rgb = opts.rgb;
     const lum = (k: number) => 0.299 * rgb[k * 3] + 0.587 * rgb[k * 3 + 1] + 0.114 * rgb[k * 3 + 2];
     const odd = new Uint8Array(N);
     const kindOf = new Int8Array(N);
+    const medOf = new Map<number, number>();
+    // What stands on the roof, with a lit side or a pale edge of its own.
+    const stands = new Uint8Array(N);
+    for (const o of objects) for (const k of o.cells) stands[k] = 1;
     for (const f of faces) {
       const ls = f.cells.map(lum).sort((p, q) => p - q);
       const med = ls[Math.floor(ls.length / 2)] ?? 0;
+      medOf.set(f.id, med);
       for (const k of f.cells) {
         if (raised[k]) continue;
         const d = lum(k) - med;
         const blue = rgb[k * 3 + 2] - (rgb[k * 3] + rgb[k * 3 + 1]) / 2;
-        if (d > 40 || (d > 22 && blue > 12)) { odd[k] = 1; kindOf[k] = 1; }
+        if (d > WINDOW.contrast || (d > 22 && blue > 12)) { odd[k] = 1; kindOf[k] = 1; }
         else if (d < -45 && med > 70) { odd[k] = 1; kindOf[k] = 2; }
       }
     }
@@ -774,9 +803,37 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
       const bright = comp.filter((k) => kindOf[k] === 1).length >= comp.length / 2;
       if (bright) {
         const a = area(comp);
-        if (a < 0.3 || a > 3 || fill(comp, n) < 0.45) continue;
+        if (a < WINDOW.min || a > WINDOW.max) continue;
+        const fid = majority(comp);
+        if (fid === null) continue;
+        const { a: ax, d: dx } = frame(fid);
+        const us = comp.map((k) => { const p = xyOf(k); return p.x * ax.x + p.y * ax.y; });
+        const vs = comp.map((k) => { const p = xyOf(k); return p.x * dx.x + p.y * dx.y; });
+        // What lies within two cells round it: its own slope, plain; the ground or next door; something standing on the roof.
+        const mine = new Set(comp);
+        const ring = new Set<number>();
+        for (const k of comp) {
+          const i = k % n;
+          const j = (k - i) / n;
+          for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+            const ni = i + di;
+            const nj = j + dj;
+            if (ni >= 0 && nj >= 0 && ni < n && nj < n && !mine.has(nj * n + ni)) ring.add(nj * n + ni);
+          }
+        }
+        let own = 0, pastIt = 0, by = 0;
+        for (const m of ring) {
+          if (!g.ok[m]) pastIt++;
+          else if (stands[m]) by++;
+          else if (label[m] === fid && !odd[m]) own++;
+        }
+        // How much brighter than its slope, cell by cell. A part of it in shadow counts as no brighter: the frame of a roof
+        // window throws a thin shadow of its own, which says nothing against the glass beside it.
+        const roof = medOf.get(fid) ?? 0;
+        const contrast = comp.reduce((sum, k) => sum + Math.max(0, lum(k) - roof), 0) / comp.length;
+        if (!roofWindow({ areaM2: a, along: Math.max(...us) - Math.min(...us) + cell, deep: Math.max(...vs) - Math.min(...vs) + cell, pitch: byId.get(fid)?.pitch ?? 0, contrast, own: own / ring.size, past: pastIt / ring.size, by: by / ring.size })) continue;
         const o = outlineOf(comp, n, cell, { tol: cell * 0.9 });
-        if (o) objects.push({ kind: 'skylight', outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: 0, plane: label[comp[0]] >= 0 ? label[comp[0]] : null, cells: comp });
+        if (o) objects.push({ kind: 'skylight', outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: 0, plane: fid, cells: comp });
         continue;
       }
       // A dark patch, plane by plane (panels lie on one plane; a shadow falls across whatever is there).

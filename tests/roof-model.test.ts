@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cellXY, detectFaces, packFaces, type Grid } from '@/lib/estimator/planes';
-import { buildRoofModel, fittedPanels } from '@/lib/estimator/roof-model';
+import { buildRoofModel, fittedPanels, roofWindow } from '@/lib/estimator/roof-model';
 import { usableAspect } from '@/lib/estimator/roof';
 
 /**
@@ -433,6 +433,67 @@ describe('the roof model', () => {
     const { g, rgb } = house({ skylight: true });
     const m = buildRoofModel(g, detectFaces(g), { rgb });
     expect(m.objects.map((o) => o.kind)).toContain('skylight');
+  });
+  it('finds a small rooflight too, as bright as glass in the sun, and a roof window with a line of shadow along its frame', () => {
+    const small = house();
+    paint(small.g, small.rgb, (x, y) => Math.abs(x + 2) <= 0.3 && Math.abs(y + 1.5) <= 0.2);
+    const found = buildRoofModel(small.g, detectFaces(small.g), { rgb: small.rgb }).objects;
+    expect(found.map((o) => o.kind)).toEqual(['skylight']);
+    expect(found[0].areaM2).toBeCloseTo(0.24, 2);
+    // Grey glass in a frame, 0.8 m by 0.6 m, with the frame's shadow along its lower edge: the shadow does not count against the glass.
+    const framed = house();
+    paint(framed.g, framed.rgb, (x, y) => Math.abs(x + 2) <= 0.4 && y >= -1.6 && y <= -1.2, 155);
+    darken(framed.g, framed.rgb, (x, y) => Math.abs(x + 2) <= 0.4 && y >= -1.8 && y < -1.6);
+    const window = buildRoofModel(framed.g, detectFaces(framed.g), { rgb: framed.rgb }).objects;
+    expect(window.map((o) => o.kind)).toEqual(['skylight']);
+    expect(window[0].areaM2).toBeCloseTo(0.48, 2);
+  });
+  it('does not take for a roof window what is bright but not set in a slope: ridge tiles, or the lit side of a chimney', () => {
+    // A run of pale ridge tiles: half of what lies round it is the other slope.
+    const ridge = house();
+    paint(ridge.g, ridge.rgb, (x, y) => Math.abs(y) <= 0.2 && x >= -2 && x <= 0);
+    expect(buildRoofModel(ridge.g, detectFaces(ridge.g), { rgb: ridge.rgb }).objects).toHaveLength(0);
+    // The roof beside a stack, bright with its lit side: the stack stands in what lies round it.
+    const lit = house({ chimney: true });
+    paint(lit.g, lit.rgb, (x, y) => x >= 1.4 && x <= 2.05 && Math.abs(y - 1) <= 0.4);
+    expect(buildRoofModel(lit.g, detectFaces(lit.g), { rgb: lit.rgb }).objects.map((o) => o.kind)).toEqual(['chimney']);
+    // The same patch on the plain slope is a roof window.
+    const plain = house();
+    paint(plain.g, plain.rgb, (x, y) => x >= 1.4 && x <= 2.05 && Math.abs(y - 1) <= 0.4);
+    expect(buildRoofModel(plain.g, detectFaces(plain.g), { rgb: plain.rgb }).objects.map((o) => o.kind)).toEqual(['skylight']);
+  });
+  it('nor a faint streak on plain slate, nor a bright strip longer than any roof window', () => {
+    // A little brighter than the slates and bluer, as wet or worn slate is: every cell of it counts as unlike the roof, but it is not clearly brighter.
+    const streak = house();
+    paint(streak.g, streak.rgb, (x, y) => Math.abs(x + 2) <= 0.3 && Math.abs(y + 1.5) <= 0.6, [105, 112, 140]);
+    expect(buildRoofModel(streak.g, detectFaces(streak.g), { rgb: streak.rgb }).objects).toHaveLength(0);
+    const long = house();
+    paint(long.g, long.rgb, (x, y) => Math.abs(x + 1) <= 1.2 && Math.abs(y + 1.5) <= 0.4);
+    expect(buildRoofModel(long.g, detectFaces(long.g), { rgb: long.rgb }).objects).toHaveLength(0);
+  });
+  it('tells roof windows from the bright patches the test houses showed', () => {
+    // A roof window with a pale frame and a line of shadow, a big one in the sun, a narrow one on a low roof, and two small rooflights.
+    expect(roofWindow({ areaM2: 0.44, along: 0.83, deep: 0.92, pitch: 35, contrast: 44, own: 0.94, past: 0, by: 0 })).toBe(true);
+    expect(roofWindow({ areaM2: 1.56, along: 1.54, deep: 1.36, pitch: 26, contrast: 88, own: 1, past: 0, by: 0 })).toBe(true);
+    expect(roofWindow({ areaM2: 0.44, along: 0.48, deep: 1.61, pitch: 20, contrast: 44, own: 1, past: 0, by: 0 })).toBe(true);
+    expect(roofWindow({ areaM2: 0.28, along: 0.61, deep: 0.61, pitch: 34, contrast: 72, own: 1, past: 0, by: 0 })).toBe(true);
+    expect(roofWindow({ areaM2: 0.24, along: 0.64, deep: 0.52, pitch: 23, contrast: 75, own: 1, past: 0, by: 0 })).toBe(true);
+    // Each of these fails one test only. Not clearly brighter than the roof: a faint streak on plain slate, and a pale blotch.
+    expect(roofWindow({ areaM2: 0.44, along: 0.63, deep: 1.26, pitch: 33, contrast: 33, own: 0.98, past: 0, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 1.24, along: 1.08, deep: 1.69, pitch: 32, contrast: 39, own: 0.95, past: 0, by: 0 })).toBe(false);
+    // Small, and not as bright as glass in the sun: a pale tile.
+    expect(roofWindow({ areaM2: 0.24, along: 0.83, deep: 0.44, pitch: 43, contrast: 43, own: 1, past: 0, by: 0 })).toBe(false);
+    // Not set in its slope: pale ridge tiles, the roof's edge, the lit side of a chimney.
+    expect(roofWindow({ areaM2: 0.44, along: 1.6, deep: 0.43, pitch: 36, contrast: 42, own: 0.57, past: 0, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 0.32, along: 0.79, deep: 0.63, pitch: 28, contrast: 60, own: 0.8, past: 0.2, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 0.84, along: 1.28, deep: 1.19, pitch: 39, contrast: 55, own: 0.75, past: 0, by: 0.13 })).toBe(false);
+    // Not a window's shape: too long, too narrow, too ragged.
+    expect(roofWindow({ areaM2: 1.44, along: 2.32, deep: 0.95, pitch: 48, contrast: 75, own: 0.64, past: 0, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 0.4, along: 0.35, deep: 1.75, pitch: 32, contrast: 50, own: 0.97, past: 0, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 0.56, along: 1.41, deep: 1.5, pitch: 33, contrast: 42, own: 0.6, past: 0, by: 0 })).toBe(false);
+    // Nor its size: a vent tile, a whole lit slope.
+    expect(roofWindow({ areaM2: 0.2, along: 0.5, deep: 0.4, pitch: 35, contrast: 90, own: 1, past: 0, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 3.4, along: 2.1, deep: 1.7, pitch: 35, contrast: 90, own: 1, past: 0, by: 0 })).toBe(false);
   });
   it('finds panels already fitted from the picture: a dark rectangle square to the roof, clear of its edges', () => {
     const { g, rgb } = house();
