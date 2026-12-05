@@ -89,9 +89,11 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
   const top = eave + r;
   // Where a level line at height z, s across the dormer, runs into the main roof going back up it from the front: on the roof as
   // drawn (which can step a little where two of its faces meet), not a guess from the slope. NaN where it never does, as where
-  // the dormer would reach past a ridge.
+  // the dormer would reach past a ridge, or where the roof is already that high at its front (it stands across a step up to a
+  // higher roof there, so it is not a dormer on this slope at all).
   const meet = (s: number, z: number) => {
     let last = heightAt(at(s, D));
+    if (last >= z) return NaN;
     for (let v = D - 0.02; v >= D - 6; v -= 0.02) {
       const m = heightAt(at(s, v));
       if (!Number.isFinite(m)) return NaN;

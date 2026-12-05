@@ -133,6 +133,19 @@ describe('a dormer sits on the roof as drawn', () => {
     // Its window sits above the roof all along under it.
     expect(dm.window!.at.z - dm.window!.h / 2).toBeGreaterThan(stepped({ x: 0, y: -3 }));
   });
+
+  it('is left out where a higher roof already stands above its eaves at a corner of its front: no endless wall', () => {
+    // A higher, level roof over the corner of its front, west or east. Its eaves on that side never run into the roof going back
+    // up the slope: they are inside it from the start. (Worked out as if they did, the cheek came out millions of metres long,
+    // and the whole 3D view was lost with it.)
+    for (const side of [-1, 1]) {
+      const cornerUnder = (p: V2) => (p.x * side > 0.6 && p.y < -2.6 ? 12 : heightAt(p));
+      expect(dormerMesh(outline, cornerUnder, { heightM: 1.5, top: 'pitched' })).toBeNull();
+      expect(dormerMesh(outline, cornerUnder, { heightM: 1.5, top: 'flat' })).toBeNull();
+    }
+    // A roof that is only a little higher there (a step of 30 cm, under its eaves) is still stood on.
+    expect(dormerMesh(outline, (p) => heightAt(p) + (p.x > 0.6 && p.y < -2.6 ? 0.3 : 0), { heightM: 1.5, top: 'pitched' })).not.toBeNull();
+  });
 });
 
 describe('a dormer built out over the wall below it', () => {

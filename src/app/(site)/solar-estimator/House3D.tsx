@@ -563,17 +563,17 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const skyFrame = new THREE.MeshStandardMaterial({ color: 0x41464a, roughness: 0.6, metalness: 0.2 });
       const skyGlass = new THREE.MeshStandardMaterial({ color: 0x6f8798, roughness: 0.2, metalness: 0.3 });
       disposables.push(skyFrame, skyGlass);
-      for (const o of map.objects ?? []) {
-        if (!stackDrawn(o, !!map.review)) continue;
+      const drawOn = (o: NonNullable<RoofMap['objects']>[number]) => {
+        if (!stackDrawn(o, !!map.review)) return;
         const ring = o.outline.map(loc);
         let c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
         const base = house.heightAt(c);
-        if (!Number.isFinite(base)) continue;
+        if (!Number.isFinite(base)) return;
         let topH = base;
         if (o.kind === 'skylight') {
           // A roof window: a rectangle square to the slope it is in, a dark frame round the glass, however skewed it was traced.
           const win = roofWindow(ring, house.heightAt, (q) => pointIn(q, ourRing));
-          if (!win) continue;
+          if (!win) return;
           c = win.at;
           for (const mesh of [onRoof(win.seat, c, win.across, win.along, 0.06, 0, skyFrame), onRoof(win.seat, c, win.across - 0.12, win.along - 0.12, 0.02, 0.05, skyGlass)]) {
             mesh.castShadow = mesh.receiveShadow = true;
@@ -597,7 +597,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             tag.textContent = OBJECT_NAMES[o.kind] ?? o.kind;
             el.appendChild(tag);
             tags.push({ el: tag, at: V(c.x, c.y, base + 0.5), seen: V(c.x, c.y, base + 0.06) });
-            continue;
+            return;
           }
           // A dormer comes out of the slope, all of it on the roof as drawn: where it was found (the house is drawn out under one
           // built out over the wall), or moved onto it a little if it has to be. One that cannot be is left out rather than left
@@ -607,7 +607,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           if (dm) {
             topH = addDormer(dm, o.top === 'flat');
             c = dm.centre;
-          } else if (dormer && !(Math.max(...zs) - Math.min(...zs) < 0.35)) continue;
+          } else if (dormer && !(Math.max(...zs) - Math.min(...zs) < 0.35)) return;
           else if (dormer) {
             const low = Math.min(...zs) - 0.1;
             // A dormer's flat top clears the slope behind it (it meets the roof at the back).
@@ -655,7 +655,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             // inside the outline, or off a step between two roofs, if it has to be. One that is not on this roof at all is left
             // out. It stands at most 1.8 m above the roof in the drawing (taller readings are usually the roof behind it).
             const seat = seatStack(ring, ourRing, house.heightAt, Math.min(1.8, Math.max(0.3, o.heightM)));
-            if (!seat || (seat.moved && !movedStackDrawn(o))) continue;
+            if (!seat || (seat.moved && !movedStackDrawn(o))) return;
             c = seat.centre;
             const geo = new THREE.ExtrudeGeometry(new THREE.Shape(seat.ring.map((q) => new THREE.Vector2(q.x, q.y))), { depth: seat.top - seat.base, bevelEnabled: false });
             geo.rotateX(-Math.PI / 2);
@@ -680,6 +680,14 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         el.appendChild(tag);
         // Just above the glass of a skylight; just above the cap of a chimney or the top of anything else that stands up.
         tags.push({ el: tag, at: V(c.x, c.y, topH + 0.5), seen: V(c.x, c.y, o.kind === 'panels' ? base + 0.06 : topH + 0.12) });
+      };
+      // One thing on the roof that cannot be drawn is left out: the house is still shown.
+      for (const o of map.objects ?? []) {
+        try {
+          drawOn(o);
+        } catch {
+          // Left out.
+        }
       }
       // Plane letters, matching the cards on the page.
       P.forEach((p, i) => {
