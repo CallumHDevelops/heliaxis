@@ -85,6 +85,56 @@ describe('a dormer comes out of the slope', () => {
   });
 });
 
+describe('a dormer sits on the roof as drawn', () => {
+  // Every corner of its walls below its eaves is its foot, and is under the roof (so nothing shows under it).
+  const standsOn = (m: NonNullable<ReturnType<typeof dormerMesh>>, roof: (p: V2) => number) => {
+    const eave = Math.max(...corners(m.walls).filter((p) => p.z < m.top - 1e-9).map((p) => p.z));
+    for (const p of corners(m.walls)) if (p.z < eave - 1e-9) expect(p.z).toBeLessThan(roof(p));
+  };
+
+  it('stays where it was found when all of it is on the roof', () => {
+    const dm = dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched', on: (p) => Math.abs(p.x) <= 6 && p.y >= -4 && p.y <= 0 })!;
+    expect(dm.centre.x).toBeCloseTo(0, 9);
+    expect(dm.centre.y).toBeCloseTo(-2.2, 9);
+    expect(dm.walls).toEqual(dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched' })!.walls);
+  });
+
+  it('is set back up the slope where its front stands past the roof as drawn (a corner the outline cuts off), not left hanging', () => {
+    const on = (p: V2) => Math.abs(p.x) <= 6 && p.y >= -2.8 && p.y <= 0;
+    const dm = dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched', on })!;
+    expect(dm).not.toBeNull();
+    // Moved 20 cm back up the slope, not across it.
+    expect(dm.centre.x).toBeCloseTo(0, 6);
+    expect(dm.centre.y).toBeCloseTo(-2, 6);
+    for (const p of corners(dm.walls)) expect(on(p)).toBe(true);
+    standsOn(dm, heightAt);
+  });
+
+  it('is moved across the slope where its side stands past the end of the roof, and is left out where it cannot fit', () => {
+    const on = (p: V2) => p.x <= 0.6 + 1e-6 && p.x >= -6 && p.y >= -4 && p.y <= 0;
+    const dm = dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched', on })!;
+    expect(dm.centre.x).toBeCloseTo(-0.3, 6);
+    expect(dm.centre.y).toBeCloseTo(-2.2, 6);
+    for (const p of corners(dm.walls)) expect(on(p)).toBe(true);
+    // Nowhere near wide enough for one.
+    expect(dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched', on: (p) => Math.abs(p.x) <= 0.3 })).toBeNull();
+  });
+
+  it('stands on a roof that steps down under it: its walls come down with the roof, not left in the air', () => {
+    // The roof east of x = 0.2 is 30 cm lower (two faces meeting in a step), more than its walls go under the roof.
+    const stepped = (p: V2) => heightAt(p) - (p.x > 0.2 ? 0.3 : 0);
+    const dm = dormerMesh(outline, stepped, { heightM: 1.5, top: 'pitched' })!;
+    expect(dm).not.toBeNull();
+    standsOn(dm, stepped);
+    // The foot of its front on the lower side is down with the roof there.
+    const foot = corners(dm.walls).filter((p) => Math.abs(p.y + 3) < 1e-9 && p.x > 0.3);
+    expect(foot.length).toBeGreaterThan(0);
+    expect(Math.min(...foot.map((p) => p.z))).toBeLessThan(stepped({ x: 0.6, y: -3 }));
+    // Its window sits above the roof all along under it.
+    expect(dm.window!.at.z - dm.window!.h / 2).toBeGreaterThan(stepped({ x: 0, y: -3 }));
+  });
+});
+
 describe('the shape of a dormer', () => {
   it('a 45° roof over a front tall enough for a window; a lower roof where it is lower, not a taller dormer', () => {
     const tall = dormerShape(1.8, 3, t, 2, 'pitched');

@@ -492,7 +492,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     // follow the eaves (and the ridge in 3D runs parallel to the walls).
     if (poly) squareToWalls(faces, poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), (k) => cellXY(g, k % n, (k - (k % n)) / n));
     const isUsable = (f: (typeof faces)[number]) => usableAspect(f.bearing, f.pitch) && f.pitch >= 3 && f.pitch <= 65;
-    // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object.
+    // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object. (The
+    // strip of a slope between a row of dormers joins that slope, in `faces` too.)
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
     // The party walls: edges of our outline with next door's building straight the other side of them.
     const walls: WallLine[] = poly ? partyWalls(poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), g, built, opts.partyGap ?? PARTY_GAP_M) : [];

@@ -508,9 +508,16 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       // Objects on the roof: chimneys and vents at their real height; skylights and old panels flat on the roof.
       // Each label: where it is drawn, and the point that must be in sight for it to show (the thing it names, just above its top).
       const tags: { el: HTMLSpanElement; at: import('three').Vector3; seen: import('three').Vector3; hidden?: boolean }[] = [];
+      // A dormer that has to be moved onto the roof keeps about 20 cm clear of the walls of the others (where they were found).
+      const dormerRings = new Map((map.objects ?? []).filter((o) => o.kind === 'dormer').map((o) => [o, o.outline.map(loc)] as const));
+      const grown = new Map([...dormerRings].map(([o, r]) => {
+        const m = r.reduce((s, q) => ({ x: s.x + q.x / r.length, y: s.y + q.y / r.length }), { x: 0, y: 0 });
+        return [o, r.map((q) => { const l = Math.hypot(q.x - m.x, q.y - m.y) || 1; return { x: q.x + ((q.x - m.x) / l) * 0.28, y: q.y + ((q.y - m.y) / l) * 0.28 }; })] as const;
+      }));
+      const otherDormers = (o: NonNullable<RoofMap['objects']>[number]) => [...grown].filter(([k]) => k !== o).map(([, r]) => r);
       for (const o of map.objects ?? []) {
         const ring = o.outline.map(loc);
-        const c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
+        let c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
         const base = house.heightAt(c);
         if (!Number.isFinite(base)) continue;
         let topH = base;
@@ -533,14 +540,19 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             tags.push({ el: tag, at: V(c.x, c.y, base + 0.5), seen: V(c.x, c.y, base + 0.06) });
             continue;
           }
-          // A dormer comes out of the slope; where it cannot be built on the roof as drawn, it is a box as before.
-          const dm = dormer ? dormerMesh(ring, house.heightAt, { heightM: o.heightM, top: o.top }) : null;
-          if (dm) topH = addDormer(dm, o.top === 'flat');
+          // A dormer comes out of the slope, all of it on the roof as drawn (moved onto it a little if it has to be). One that cannot
+          // be is left out rather than left hanging in the air; only on a flat roof is a dormer a box.
+          const dm = dormer ? dormerMesh(ring, house.heightAt, { heightM: o.heightM, top: o.top, on: (q) => pointIn(q, ourRing) && !otherDormers(o).some((r) => pointIn(q, r)) }) : null;
+          const zs = ring.map((q) => house.heightAt(q));
+          if (dm) {
+            topH = addDormer(dm, o.top === 'flat');
+            c = dm.centre;
+          } else if (dormer && !(Math.max(...zs) - Math.min(...zs) < 0.35)) continue;
           else {
-            const low = Math.min(...ring.map((q) => house.heightAt(q))) - 0.1;
+            const low = Math.min(...zs) - 0.1;
             // A dormer's flat top clears the slope behind it (it meets the roof at the back); a chimney stands its measured height.
             // A chimney stands at most 1.8 m above the roof round it in the drawing (taller readings are usually the roof behind it).
-            const top = dormer ? Math.max(base + Math.min(o.heightM, 2.4), Math.max(...ring.map((q) => house.heightAt(q))) + 0.08) : base + Math.min(1.8, Math.max(0.3, o.heightM));
+            const top = dormer ? Math.max(base + Math.min(o.heightM, 2.4), Math.max(...zs) + 0.08) : base + Math.min(1.8, Math.max(0.3, o.heightM));
             const tall = top - base;
             const shape = new THREE.Shape(ring.map((q) => new THREE.Vector2(q.x, q.y)));
             const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false });

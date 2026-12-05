@@ -21,6 +21,8 @@ export type DormerMesh = {
   window: { at: V3; out: V2; w: number; h: number } | null;
   /** Its highest point. */
   top: number;
+  /** The middle of it on the plan, where it was built (moved onto the roof as drawn, if it had to be). */
+  centre: V2;
 };
 
 /**
@@ -38,6 +40,8 @@ const STEEP = Math.tan(Math.PI / 4);
 const LOW = Math.tan((25 * Math.PI) / 180);
 /** How far the roof and the cheeks run on into the main roof (out of sight there), so they meet it without a gap. */
 const INTO = 0.25;
+/** How far the foot of its walls goes under the main roof, all along where they stand on it. */
+const SINK = 0.2;
 /** The roof's overhang over the front and the cheeks; the depth of a flat roof's fascia. */
 const OVER = 0.08;
 const FASCIA = 0.15;
@@ -65,8 +69,9 @@ const len = (p: V2) => Math.hypot(p.x, p.y);
  * is `heightAt`. Null where it cannot be built on the roof as drawn: not on a slope (on a flat roof it is a box), or where the main
  * roof does not rise behind it to meet its roof (at a ridge).
  */
-export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heightM: number; top?: 'flat' | 'pitched' }): DormerMesh | null {
-  const box = frameOf(outline, heightAt);
+export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heightM: number; top?: 'flat' | 'pitched'; on?: (p: V2) => boolean }): DormerMesh | null {
+  const found = frameOf(outline, heightAt);
+  const box = found && o.on ? fitOn(found, heightAt, o.on, o) : found;
   if (!box) return null;
   const { back, d, u, D, W } = box;
   // Points by (across from the middle, down the slope from the back edge): on the plan, and at a height.
@@ -100,18 +105,28 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
 
   const walls: number[] = [];
   const tri = (a: V3, b: V3, c: V3) => walls.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-  // The front, from just under the slope (so no gap shows where it stands on the roof) up to the eaves and the gable's point.
-  const sunk = Sf - 0.2;
-  const fl = P(-h, D, sunk);
-  const fr = P(h, D, sunk);
+  // The foot of a wall standing on the roof along a line on the plan, every 10 cm or so: just under the roof as drawn all along it
+  // (so no gap shows under it, whatever the roof does there), and never above its eaves.
+  const foot = (s0: number, v0: number, s1: number, v1: number) => {
+    const m = Math.max(1, Math.ceil(Math.hypot(s1 - s0, v1 - v0) / 0.1));
+    return Array.from({ length: m + 1 }, (_, i) => {
+      const s = s0 + ((s1 - s0) * i) / m;
+      const v = v0 + ((v1 - v0) * i) / m;
+      return P(s, v, Math.min(eave, heightAt(at(s, v)) - SINK));
+    });
+  };
+  // The front, from its foot up to the eaves and the gable's point.
   const el = P(-h, D, eave);
   const er = P(h, D, eave);
-  tri(fl, fr, er);
-  tri(fl, er, el);
+  const fb = foot(-h, D, h, D);
+  for (let i = 0; i + 1 < fb.length; i++) tri(el, fb[i], fb[i + 1]);
+  tri(el, fb[fb.length - 1], er);
   if (pitched) tri(el, er, P(0, D, top));
-  // The cheeks: from the front back along the slope to where the eaves meet it; their foot runs just under the slope.
-  tri(fl, el, P(-h, vEaves[0] - 0.2 / t, eave));
-  tri(fr, P(h, vEaves[1] - 0.2 / t, eave), er);
+  // The cheeks: from the front back along the slope to where the eaves meet it (a little past, under the roof there).
+  const lb = foot(-h, D, -h, vEaves[0] - SINK / t);
+  for (let i = 0; i + 1 < lb.length; i++) tri(el, lb[i + 1], lb[i]);
+  const rb = foot(h, D, h, vEaves[1] - SINK / t);
+  for (let i = 0; i + 1 < rb.length; i++) tri(er, rb[i], rb[i + 1]);
 
   // Its roof, a little over the front and the cheeks, and on into the main roof behind.
   const roof: number[] = [];
@@ -122,17 +137,20 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
       roofUv.push(uv[k][0], uv[k][1]);
     }
   };
+  // A line of its roof runs on into the main roof behind, unless the main roof drops away there (where two of its faces meet in a
+  // step): then it stops where it meets it.
+  const into = (s: number, v: number, z: number) => (heightAt(at(s, v - INTO)) >= z ? v - INTO : v);
   let ridge: DormerMesh['ridge'] = null;
   const valleys: DormerMesh['valleys'] = [];
   if (pitched) {
     // Out over the cheeks the eaves are a little lower, so they meet the slope a little further down.
     const k = r / h;
     const lowEave = eave - OVER * k;
-    const topIn = vTop - INTO;
+    const topIn = into(0, vTop, top);
     const up = (h + OVER) * Math.hypot(1, k);
     // Each half: from the ridge down to its eaves; on the tiles, along its eaves from the front and up the roof from the eaves.
     [-1, 1].forEach((side, n) => {
-      const eaveIn = vEaves[n] + (OVER * k) / t - INTO;
+      const eaveIn = into(side * (h + OVER), vEaves[n] + (OVER * k) / t, lowEave);
       const q: [V3, V3, V3, V3] = [P(0, D + OVER, top), P(side * (h + OVER), D + OVER, lowEave), P(side * (h + OVER), eaveIn, lowEave), P(0, topIn, top)];
       const uv: [number, number][] = [[0, up], [0, 0], [D + OVER - eaveIn, 0], [D + OVER - topIn, up]];
       quad(q, uv);
@@ -140,7 +158,7 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
     });
     ridge = { a: P(0, D + OVER, top), b: P(0, vTop, top) };
   } else {
-    const vIn = Math.min(vTop, ...vEaves) - INTO;
+    const vIn = Math.min(into(0, vTop, top), into(-h, vEaves[0], top), into(h, vEaves[1], top));
     const s = h + OVER;
     quad([P(-s, D + OVER, top), P(s, D + OVER, top), P(s, vIn, top), P(-s, vIn, top)], [[0, 0], [W + 2 * OVER, 0], [W + 2 * OVER, D + OVER - vIn], [0, D + OVER - vIn]]);
     valleys.push({ a: P(-h, vEaves[0], top), b: P(0, vTop, top) }, { a: P(0, vTop, top), b: P(h, vEaves[1], top) });
@@ -154,11 +172,13 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
     band(at(-s, D + OVER), at(-s, vIn));
     band(at(s, D + OVER), at(s, vIn));
   }
-  // A window in the front, as tall as the wall under the eaves allows and not much wider than it is tall, within the cheeks.
-  const wh = Math.min(1.1, front - 0.25);
+  // A window in the front, as tall as the wall under the eaves allows (over the highest the roof comes under it) and not much wider
+  // than it is tall, within the cheeks.
+  const sill = Math.max(Sf, ...fb.filter((p) => Math.abs((p.x - back.x) * u.x + (p.y - back.y) * u.y) <= (W - 0.45) / 2 + 1e-9).map((p) => p.z + SINK));
+  const wh = Math.min(1.1, eave - sill - 0.25);
   const ww = Math.min(1.2, W - 0.45, wh * 1.8);
-  const window = ww >= 0.4 && wh >= 0.3 ? { at: P(0, D, Sf + 0.15 + wh / 2), out: d, w: ww, h: wh } : null;
-  return { walls, roof, roofUv, ridge, valleys, window, top };
+  const window = ww >= 0.4 && wh >= 0.3 ? { at: P(0, D, sill + 0.15 + wh / 2), out: d, w: ww, h: wh } : null;
+  return { walls, roof, roofUv, ridge, valleys, window, top, centre: at(0, D / 2) };
 }
 
 /**
@@ -166,7 +186,8 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
  * (back to front) and how wide (its front). The outline's two opposite sides that differ most in height are its back (the higher)
  * and its front; an outline that is not four-sided is boxed along the slope first.
  */
-function frameOf(outline: V2[], heightAt: (p: V2) => number): { back: V2; d: V2; u: V2; D: number; W: number } | null {
+type Box = { back: V2; d: V2; u: V2; D: number; W: number };
+function frameOf(outline: V2[], heightAt: (p: V2) => number): Box | null {
   let q = outline;
   if (q.length !== 4) {
     if (q.length < 3) return null;
@@ -196,4 +217,50 @@ function frameOf(outline: V2[], heightAt: (p: V2) => number): { back: V2; d: V2;
   const W = len(sub(q[(fk + 1) % 4], q[fk]));
   if (W < 0.6) return null;
   return { back, d, u, D, W };
+}
+
+/**
+ * The dormer moved across the slope, or up it, or made narrower, as little as it takes for all of it to stand on the roof as drawn
+ * (`on`): its walls, its roof's overhang, and the roof behind it that its own roof runs back into. The outline a house is drawn on
+ * can cut off a corner of the roof the heights show (its eaves overhang past the wall a dormer's front stands over, say), and a
+ * dormer standing there would be left hanging in the air. The smallest move wins, across the slope or up it (a narrower dormer
+ * only where no move does). Null where no small change does.
+ */
+function fitOn(box: Box, heightAt: (p: V2) => number, on: (p: V2) => boolean, o: { heightM: number; top?: 'flat' | 'pitched' }): Box | null {
+  const { back, d, u, D, W } = box;
+  const mid = add(back, d, D / 2);
+  const t = (heightAt(add(mid, d, -0.3)) - heightAt(add(mid, d, 0.3))) / 0.6;
+  // Not on a slope: not built as one that comes out of it, so nothing to fit.
+  if (!(t >= Math.tan((12 * Math.PI) / 180))) return box;
+  // Its walls on the roof (its front can stand right over the house's wall, as a wall dormer's does: only its roof's overhang reaches
+  // past it, as the eaves do), and its roof back to where it runs into the main roof.
+  const fits = (b: V2, w: number) => {
+    const v0 = D - dormerShape(w, D, t, o.heightM, o.top).reach - INTO;
+    const v1 = D - 0.02;
+    const s1 = w / 2 - 0.02;
+    const pt = (s: number, v: number) => add(add(b, u, s), d, v);
+    const m = Math.max(2, Math.ceil((v1 - v0) / 0.1));
+    for (let i = 0; i <= m; i++) {
+      const v = v0 + ((v1 - v0) * i) / m;
+      if (!on(pt(-s1, v)) || !on(pt(s1, v))) return false;
+    }
+    const k = Math.max(2, Math.ceil((2 * s1) / 0.1));
+    for (const v of [v0, (v0 + v1) / 2, v1]) for (let i = 0; i <= k; i++) if (!on(pt(-s1 + (2 * s1 * i) / k, v))) return false;
+    return true;
+  };
+  if (fits(back, W)) return box;
+  // Every small change, smallest first: 10 cm steps across (up to its own width either way) and up the slope (up to a metre), and
+  // narrower by 10 cm at a time down to 90 cm.
+  const tries: { du: number; dv: number; w: number; cost: number }[] = [];
+  for (let w = W; w >= Math.min(W, 0.9) - 1e-9; w -= 0.1) {
+    for (let dv = 0; dv >= -1 - 1e-9; dv -= 0.1) {
+      for (let du = -W; du <= W + 1e-9; du += 0.1) tries.push({ du, dv, w, cost: Math.hypot(du, dv) + 2 * (W - w) });
+    }
+  }
+  tries.sort((p, q) => p.cost - q.cost);
+  for (const c of tries) {
+    const b = add(add(back, u, c.du), d, c.dv);
+    if (fits(b, c.w)) return { back: b, d, u, D, W: c.w };
+  }
+  return null;
 }

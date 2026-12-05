@@ -6,11 +6,11 @@ import { usableAspect } from '@/lib/estimator/roof';
 /**
  * A made-up house: a 10 m × 7 m gable roof (ridge east-west, 35°), eaves 5 m above ground at 20 m, with an optional chimney and
  * skylight; gabled dormers on the south slope (their fronts 0.9 m up from the eaves unless `front` says where, each `w` wide and
- * standing `tall` clear of the slope at its front, under a 40° roof); a dormer the heights show only as a smooth bump; a long low
- * strip along the north eaves.
+ * standing `tall` clear of the slope at its front, under a 40° roof), the slope round them `lift`ed as the blur of a measurement
+ * lifts it; a dormer the heights show only as a smooth bump; a long low strip along the north eaves.
  */
 type Dormer = { x: number; w: number; tall: number; front?: number };
-function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean } = {}) {
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
@@ -23,6 +23,8 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
       if (Math.abs(x) <= 5 && Math.abs(y) <= 3.5) {
         g.ok[k] = 1;
         g.z[k] = 25 + (3.5 - Math.abs(y)) * t;
+        // The slope round a row of dormers, lifted by them in the measurement (its blur).
+        if (opts.lift && y >= FRONT - 0.6 && y <= FRONT + 1.4 && Math.abs(x) <= 4.4) g.z[k] += opts.lift;
         if (opts.chimney && Math.abs(x - 2.5) <= 0.45 && Math.abs(y - 1) <= 0.45) g.z[k] += 1.4;
         for (const d of opts.dormers ?? []) {
           const front = d.front ?? FRONT;
@@ -101,6 +103,27 @@ describe('the roof model', () => {
     }
     const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !m.keepOut[k]) })), { panelW: 1.05, panelH: 1.76, clearance: 0.3, gap: 0.02 });
     for (const p of placed) for (const d of three) expect(Math.abs(p.x - d.x) < 0.9 + 0.3 && p.y > FRONT - 0.3 && p.y < -0.6).toBe(false);
+  });
+  it('takes the strip of slope round a row of dormers, lifted by them in the heights, as part of that slope', () => {
+    const { g } = house({ dormers: three, lift: 0.2 });
+    const faces = detectFaces(g);
+    const south = () => faces.filter((f) => Math.abs(f.bearing - 180) <= 10 && Math.abs(f.pitch - 35) <= 3 && f.areaM2 > 5);
+    // The heights round the dormers stand 20 cm proud of the slope, and come out as a face of their own...
+    expect(south().length).toBeGreaterThan(1);
+    const m = buildRoofModel(g, faces, { clearance: 0.3 });
+    // ...but it is all one slope, with no step up onto the strip: two planes, the dormers on the south one, and the faces say so too.
+    expect(m.planes).toHaveLength(2);
+    expect(south()).toHaveLength(1);
+    const s = m.planes.find((p) => p.bearing === 180)!;
+    expect(s.areaM2).toBeGreaterThan(30);
+    const ds = m.objects.filter((o) => o.kind === 'dormer');
+    expect(ds).toHaveLength(3);
+    for (const o of ds) {
+      expect(o.top).toBe('pitched');
+      expect(o.plane).toBe(s.id);
+      expect(o.hidden?.length ?? 0).toBeGreaterThan(0);
+      for (const k of o.hidden!) expect(m.keepOut[k]).toBe(1);
+    }
   });
   it('finds a dormer whose front stands over the wall, breaking the eaves, as a dormer too', () => {
     const { g } = house({ dormers: [{ x: 0, w: 1.8, tall: 1.4, front: -3.5 }] });

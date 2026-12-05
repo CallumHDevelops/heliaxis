@@ -97,6 +97,11 @@ function fill(cells: number[], n: number): number {
   return cells.length / ((i1 - i0 + 1) * (j1 - j0 + 1));
 }
 
+/**
+ * The roof model from the grid and its faces. `faces` is changed where a face turns out to be part of another: the strip of a slope
+ * between a row of dormers joins that slope (so whatever is done with the faces after this, the panels laid on them included,
+ * sees the roof as it is).
+ */
 export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null; clearance?: number } = {}): RoofModel {
   const { n, cell } = g;
   const N = n * n;
@@ -414,6 +419,46 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     const o = rect ? { outer: rect } : outlineOf(comp, n, cell, { tol: cell * 0.9 });
     if (!o) continue;
     objects.push({ kind, outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: Math.round(h * 10) / 10, plane, cells: comp, ...(top ? { top } : {}) });
+  }
+  // 1b. The strip of a slope between and round a row of dormers can come out as a face of its own: the dormers either side lift
+  //     the heights there (the blur of the measurement), so it fits a little above the slope it is part of, and the roof would be
+  //     built with a step up onto it. A face with dormers on it, lying the same way as a bigger face it touches (within 8° round and
+  //     5° of pitch), above that face's plane and close to it, is part of that face: its cells join it, which keeps its own plane,
+  //     and its dormers are on it. The faces given are changed so.
+  for (const fid of new Set(objects.filter((o) => o.kind === 'dormer' && o.plane !== null).map((o) => o.plane!))) {
+    const f = byId.get(fid);
+    if (!f || dormerFaces.has(fid)) continue;
+    const touches = new Set<number>();
+    for (const k of f.cells) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni >= 0 && nj >= 0 && ni < n && nj < n && label[nj * n + ni] >= 0 && label[nj * n + ni] !== fid) touches.add(label[nj * n + ni]);
+      }
+    }
+    let into: Face | undefined;
+    let best = Infinity;
+    for (const id of touches) {
+      const F = byId.get(id);
+      if (!F || dormerFaces.has(id) || F.areaM2 < f.areaM2 || turnDeg(F.bearing, f.bearing) > 8 || Math.abs(F.pitch - f.pitch) > 5) continue;
+      const offs = f.cells.map((k) => { const { x, y } = xyOf(k); return g.z[k] - planeZ(F, x, y); }).filter(Number.isFinite).sort((p, q) => p - q);
+      if (offs.length < 10) continue;
+      const abs = offs.map(Math.abs).sort((p, q) => p - q);
+      const mean = abs.reduce((s, v) => s + v, 0) / abs.length;
+      if (offs[Math.floor(offs.length / 2)] < -0.05 || mean > 0.35 || abs[Math.floor(abs.length * 0.9)] > 0.5 || mean >= best) continue;
+      best = mean;
+      into = F;
+    }
+    if (!into) continue;
+    for (const k of f.cells) label[k] = into.id;
+    for (let k = 0; k < N; k++) if (near[k] === fid) near[k] = into.id;
+    into.cells = into.cells.concat(f.cells);
+    into.areaM2 += f.areaM2;
+    for (const o of objects) if (o.plane === fid) o.plane = into.id;
+    faces.splice(faces.indexOf(f), 1);
+    byId.delete(fid);
   }
   // Dormers in a row on one roof are built alike; what the heights give for each differs by the blur of the measurement. Where two
   // or more on a plane are much the same size, each takes the row's middle width, depth, height and roof (where it is, its front
