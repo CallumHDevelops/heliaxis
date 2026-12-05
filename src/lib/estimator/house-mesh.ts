@@ -1128,6 +1128,9 @@ export function wallClear(w: HouseMesh['walls'][number], t0 = -Infinity, t1 = In
   return Number.isFinite(m) ? m : Math.min(...tops.map((p) => p.h));
 }
 
+/** The shortest wall (m) that takes a window or a door: one opening with a brick's length and a bit of wall either side of it. */
+const OPEN_MIN_M = 1.7;
+
 /**
  * Windows and a door for one wall: evenly spaced, at each place a row per storey that fits under the roof there (`clear` is the
  * roof's lowest over a part of the wall, or one height for all of it). `door` puts the front door on the ground floor in place of
@@ -1135,7 +1138,7 @@ export function wallClear(w: HouseMesh['walls'][number], t0 = -Infinity, t1 = In
  */
 export function openings(len: number, clear: number | ((t0: number, t1: number) => number), door: boolean): { t: number; h: number; w: number; tall: number; kind: 'window' | 'door' }[] {
   const out: { t: number; h: number; w: number; tall: number; kind: 'window' | 'door' }[] = [];
-  if (len < 2.2) return out;
+  if (len < OPEN_MIN_M) return out;
   const clearOver = typeof clear === 'number' ? () => clear : clear;
   const rows = (c: number) => {
     let s = 0;
@@ -1153,7 +1156,7 @@ export function openings(len: number, clear: number | ((t0: number, t1: number) 
     for (const pl of places) if (s < pl.storeys) out.push({ t: pl.t, h: s * 2.6 + 1.45, w, tall: 1.15, kind: 'window' });
   }
   const first = out.findIndex((o) => o.h < 2);
-  if (door && first >= 0 && len >= 2.4) {
+  if (door && first >= 0) {
     // The door goes where the first ground-floor window was (or beside it, on a wall with only one, when there is room under the roof).
     const beside = Math.min(len - 0.8, len / 2 + 1.1);
     if (across > 1 || len < 3.4 || rows(clearOver(Math.max(0, beside - 0.6), Math.min(len, beside + 0.6))) < 1) {
@@ -1165,6 +1168,14 @@ export function openings(len: number, clear: number | ((t0: number, t1: number) 
     }
   }
   return out;
+}
+
+/**
+ * The wall the door goes on: the longest of `walls` with room for one (long enough, and a storey fits under the roof where the
+ * door would stand), not simply the longest: under a porch roof or a low lean-to that one may have no room. None when no wall has.
+ */
+export function doorWall<W>(walls: W[], lenOf: (w: W) => number, clearOf: (w: W, t0: number, t1: number) => number): W | undefined {
+  return [...walls].sort((p, q) => lenOf(q) - lenOf(p)).find((w) => openings(lenOf(w), (t0, t1) => clearOf(w, t0, t1), true).some((o) => o.kind === 'door'));
 }
 
 /**

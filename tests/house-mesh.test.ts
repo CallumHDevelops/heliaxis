@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildHouse, clearOf, inLineWith, openings, pointIn, ringArea, ringDist, unionRing, wallClear } from '@/lib/estimator/house-mesh';
+import { buildHouse, clearOf, doorWall, inLineWith, openings, pointIn, ringArea, ringDist, unionRing, wallClear } from '@/lib/estimator/house-mesh';
 
 const t = Math.tan((35 * Math.PI) / 180);
 // A 10 m × 7 m house, ridge east-west at y = 0, eaves 5 m up. The measured planes stop 0.4 m short of the ridge and are ragged.
@@ -76,6 +76,29 @@ describe('windows and doors', () => {
     for (const x of o) expect(x.h + x.tall / 2).toBeLessThan(wallClear(wall, x.t - x.w / 2, x.t + x.w / 2));
     // Before, one height for the whole wall (its lowest) left the main part with a single row.
     expect(openings(9, wallClear(wall), true).filter((x) => x.h > 3)).toHaveLength(0);
+  });
+  it('the narrow front of a terraced house, in two parts beside each other, has its windows and its door', () => {
+    // 2.6 m beside a bay 2 m wide: before, a wall under 2.2 m had no window and one under 2.4 m no door.
+    const bay = openings(2, 6.3, false);
+    expect(bay.map((x) => x.kind)).toEqual(['window', 'window']);
+    for (const x of bay) expect(x.t - x.w / 2).toBeGreaterThan(0.25);
+    const beside = openings(2.3, 5.2, true);
+    expect(beside.filter((x) => x.kind === 'door')).toHaveLength(1);
+    expect(beside.filter((x) => x.kind === 'window').map((x) => x.h)).toEqual([4.05]);
+    // A strip of wall narrower than an opening and its reveals stays plain.
+    expect(openings(1.6, 5.2, true)).toHaveLength(0);
+  });
+  it('the door goes on the longest wall that has room for one', () => {
+    type W = { len: number; clear: number };
+    const pick = (ws: W[]) => doorWall(ws, (w) => w.len, (w) => w.clear);
+    const [long, low, short] = [{ len: 6, clear: 5 }, { len: 6.5, clear: 1.8 }, { len: 3, clear: 5 }];
+    expect(pick([short, long])).toBe(long);
+    // The longest is under a roof too low to stand a door in: the next one has it.
+    expect(pick([low, short])).toBe(short);
+    expect(pick([low, short, long])).toBe(long);
+    // No wall with room: no door, as before.
+    expect(pick([low, { len: 1.2, clear: 5 }])).toBeUndefined();
+    expect(pick([])).toBeUndefined();
   });
 });
 

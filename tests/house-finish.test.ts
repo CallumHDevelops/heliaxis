@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, fitPlane, fromHsl, gableWindows, hexColour, movedStackDrawn, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, toHsl, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelSeat, roofColour, roofTone, roofWindow, seatStack, stackDrawn, stepFaces, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -9,23 +9,53 @@ describe('the roof colour', () => {
   // The picture's average over the roofs of four real houses: brown and red-brown tiles, which the aerial picture shows purple-pink.
   const seen: RGB[] = [[117, 100, 116], [134, 106, 127], [147, 110, 128], [128, 109, 124]];
 
-  it('never shows the purple-pink of the aerial picture: such a roof is a neutral warm grey', () => {
+  it('never shows the purple-pink of the aerial picture: such a roof is the red-brown tile it stands for', () => {
     for (const c of seen) {
       const [r, g, b] = roofColour({ picture: c });
-      const { s } = toHsl([r, g, b]);
-      // Warm (red at least green at least blue), and close to grey.
-      expect(r).toBeGreaterThanOrEqual(g);
-      expect(g).toBeGreaterThanOrEqual(b);
-      expect(s).toBeLessThan(0.09);
+      const { h, s } = toHsl([r, g, b]);
+      // Warm (red at least green at least blue): a muted brown to a terracotta, never the grey a slate roof is given.
+      expect(r).toBeGreaterThan(g);
+      expect(g).toBeGreaterThan(b);
+      expect(h).toBeGreaterThan(8);
+      expect(h).toBeLessThan(30);
+      expect(s).toBeGreaterThan(0.12);
+      expect(s).toBeLessThanOrEqual(0.33);
     }
+    // The pinker the picture, the redder the tile; the stronger its colour, the stronger the tile's.
+    const brown = toHsl(roofColour({ picture: [117, 100, 116] }));
+    const red = toHsl(roofColour({ picture: [147, 110, 128] }));
+    expect(red.h).toBeLessThan(brown.h);
+    expect(red.s).toBeGreaterThan(brown.s);
+  });
+
+  it('a slate roof stays the grey or blue-grey it is, also one the picture has turned a little towards purple', () => {
+    // Averages over real slate roofs.
+    for (const c of [[101, 109, 142], [109, 114, 136], [84, 92, 111]] as RGB[]) {
+      const out = roofColour({ picture: c });
+      expect(out[2]).toBeGreaterThanOrEqual(out[0]);
+      expect(toHsl(out).s).toBeLessThanOrEqual(0.17);
+    }
+    // Half way between a slate's blue and a tile's purple it is all but grey: neither is claimed.
+    expect(toHsl(roofColour({ picture: fromHsl(258, 0.1, 0.4) })).s).toBeLessThan(0.06);
+    // A grey with the faintest pink in it is still a grey.
+    expect(toHsl(roofColour({ picture: [98, 96, 98] })).s).toBeLessThan(0.04);
   });
 
   it('a purple, a pink, a green and a bright blue are not shown as they are', () => {
-    for (const c of [[120, 80, 150], [200, 120, 170], [70, 130, 80]] as RGB[]) {
+    // A purple and a pink are shown as tile.
+    for (const c of [[120, 80, 150], [200, 120, 170]] as RGB[]) {
       const out = roofColour({ picture: c });
-      expect(toHsl(out).s).toBeLessThan(0.09);
-      expect(out[0]).toBeGreaterThanOrEqual(out[2]);
+      const { h, s } = toHsl(out);
+      expect(out[0]).toBeGreaterThan(out[1]);
+      expect(out[1]).toBeGreaterThan(out[2]);
+      expect(h).toBeGreaterThan(5);
+      expect(h).toBeLessThan(40);
+      expect(s).toBeLessThanOrEqual(0.33);
     }
+    // A green is a neutral warm grey.
+    const green = roofColour({ picture: [70, 130, 80] });
+    expect(toHsl(green).s).toBeLessThan(0.09);
+    expect(green[0]).toBeGreaterThanOrEqual(green[2]);
     // A turquoise is all but grey too (with what little colour it keeps on the slate side).
     expect(toHsl(roofColour({ picture: [60, 200, 190] })).s).toBeLessThan(0.09);
     // A bright blue is a slate's blue-grey at most.
@@ -69,6 +99,30 @@ describe('the roof colour', () => {
     expect(theirs.s).toBeLessThan(ours.s * 0.5);
     // No picture at all: a plain grey.
     expect(toHsl(roofColour({})).s).toBeLessThan(0.09);
+  });
+
+  it('takes the colour from the slopes in the sun: the shaded ones are blue whatever the roof is made of', () => {
+    // A red-brown tile roof, one slope in the sun and the other in shade (lit by the sky alone).
+    const sun: RGB = [168, 112, 98];
+    const shade: RGB = [78, 80, 104];
+    const tone = roofTone([...Array(50).fill(sun), ...Array(50).fill(shade)])!;
+    // The plain average over both is a dull pink-purple: the tone is the tile's own hue, as light as the whole roof.
+    const whole = toHsl([123, 96, 101]);
+    expect(whole.h).toBeGreaterThan(330);
+    expect(Math.abs(toHsl(tone).h - toHsl(sun).h)).toBeLessThan(2);
+    const lum = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    expect(Math.abs(lum(tone) - (lum(sun) + lum(shade)) / 2)).toBeLessThan(1);
+    const drawn = toHsl(roofColour({ picture: tone }));
+    expect(drawn.h).toBeGreaterThan(5);
+    expect(drawn.h).toBeLessThan(25);
+    expect(drawn.s).toBeGreaterThan(0.2);
+    // A slate roof is the same blue-grey in sun and shade, and stays so.
+    const slate = roofTone([...Array(50).fill([128, 134, 160] as RGB), ...Array(50).fill([84, 90, 116] as RGB)])!;
+    const slateDrawn = roofColour({ picture: slate });
+    expect(slateDrawn[2]).toBeGreaterThan(slateDrawn[0]);
+    // One colour all over is that colour; nothing to go by is nothing.
+    roofTone([[106, 85, 80], [106, 85, 80], [106, 85, 80]])!.forEach((v, i) => expect(v).toBeCloseTo([106, 85, 80][i], 6));
+    expect(roofTone([])).toBeNull();
   });
 
   it('changes smoothly round the colour wheel: no hue sits on a sudden change of colour', () => {
@@ -568,5 +622,79 @@ describe('the small things drawn standing on the roof', () => {
     expect(movedStackDrawn({ kind: 'aerial' })).toBe(false);
     expect(movedStackDrawn({ kind: 'vent', ai: 'confirmed' })).toBe(true);
     expect(movedStackDrawn({ kind: 'chimney' })).toBe(true);
+  });
+});
+
+describe('where the camera first stands', () => {
+  const clear = () => 0;
+  it('on the side the panels face, turned to one hand so that two sides of the house show', () => {
+    // Panels facing south: from the south-south-west, the hand the light comes from.
+    expect(firstView(180, clear)).toBe(210);
+    // Facing east or west it stands east or west, not side-on to the panels from the south-east as before.
+    expect(firstView(90, clear)).toBe(120);
+    expect(firstView(270, clear)).toBe(240);
+    // Round north, the bearing stays a compass bearing.
+    expect(firstView(10, clear)).toBe(340);
+    expect(firstView(350, clear)).toBe(320);
+  });
+  it('goes to the other hand when next door hides clearly more of the house from the lit one', () => {
+    const blockedFrom = (bad: number) => (b: number) => (b === bad ? 0.5 : 0.1);
+    expect(firstView(180, blockedFrom(210))).toBe(150);
+    expect(firstView(180, blockedFrom(150))).toBe(210);
+    // As good as the same from both: the lit hand.
+    expect(firstView(180, (b) => (b === 210 ? 0.12 : 0.1))).toBe(210);
+  });
+  it('is from the south-east with no panel face to go by', () => {
+    expect(firstView(null, clear)).toBe(141);
+    expect(firstView(NaN, clear)).toBe(141);
+  });
+});
+
+describe('how far back the camera stands', () => {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  // Where a point shows in the picture, as angles off the line of sight: up (radians), and its depth along that line (m). The camera
+  // stands `far` from a point `aim` up at the middle, looking down at `pitch`; the point is `out` towards the camera and `z` up.
+  const seen = (far: number, aim: number, pitch: number, out: number, z: number) => {
+    const depth = far - out * Math.cos(pitch) + (aim - z) * Math.sin(pitch);
+    const up = (z - aim) * Math.cos(pitch) - out * Math.sin(pitch);
+    return { depth, up: Math.atan2(up, depth) };
+  };
+  it('keeps the foot and the top of a tall house in the picture, which the span of its footprint alone did not', () => {
+    // A three-storey town house: 8.8 m from its middle to its furthest corner, 12 m to the ridge. By its span alone the camera
+    // stood about 29 m off, and the corner nearest it fell out of the bottom of the picture.
+    const o = { radius: 8.8, height: 12, aim: 6.6, pitch: rad(35), up: rad(17), across: rad(17) };
+    const far = viewDistance(o);
+    expect(far).toBeGreaterThan(33);
+    expect(far).toBeLessThan(45);
+    expect(seen(29, o.aim, o.pitch, o.radius, 0).up).toBeLessThan(-o.up);
+    expect(seen(far, o.aim, o.pitch, o.radius, 0).up).toBeGreaterThan(-o.up);
+    expect(seen(far, o.aim, o.pitch, -o.radius, o.height).up).toBeLessThan(o.up);
+    expect(Math.atan2(o.radius, far)).toBeLessThan(o.across);
+  });
+  it('stands further back in a narrow picture, where the sides of the house are what would be cut off', () => {
+    const wide = viewDistance({ radius: 8, height: 7, aim: 3.8, pitch: rad(33), up: rad(17), across: rad(17) });
+    const narrow = viewDistance({ radius: 8, height: 7, aim: 3.8, pitch: rad(33), up: rad(17), across: rad(9) });
+    expect(narrow).toBeGreaterThan(wide);
+    expect(Math.atan2(8, narrow)).toBeLessThan(rad(9));
+  });
+  it('asks for no more than the old distance for a small, low house', () => {
+    // A bungalow 5 m from its middle to its corner: the camera stood 25 m off already.
+    expect(viewDistance({ radius: 5, height: 6, aim: 2.75, pitch: rad(30.4), up: rad(17), across: rad(17) })).toBeLessThan(25);
+  });
+});
+
+describe('fading a house next door that stands in the way', () => {
+  it('fades it once it hides enough of ours, and keeps it faded until it hides little', () => {
+    expect(ghosted(0, false)).toBe(false);
+    expect(ghosted(GHOST.on - 0.01, false)).toBe(false);
+    expect(ghosted(GHOST.on, false)).toBe(true);
+    // Between the two marks it stays as it was: no flicker as the view turns slowly past one of them.
+    const between = (GHOST.on + GHOST.off) / 2;
+    expect(ghosted(between, true)).toBe(true);
+    expect(ghosted(between, false)).toBe(false);
+    expect(ghosted(GHOST.off - 0.01, true)).toBe(false);
+    expect(GHOST.off).toBeLessThan(GHOST.on);
+    expect(GHOST.opacity).toBeGreaterThan(0);
+    expect(GHOST.opacity).toBeLessThan(0.3);
   });
 });

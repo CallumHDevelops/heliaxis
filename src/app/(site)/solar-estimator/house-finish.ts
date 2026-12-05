@@ -51,6 +51,29 @@ const FADE = 40;
 const GREY = { h: 30, s: 0.055 };
 /** A roof with no picture to go by. */
 const PLAIN: RGB = [92, 88, 84];
+/**
+ * The cast of an aerial picture: its blue light turns a red or brown tile roof purple or pink (measured over real roofs, tiled
+ * ones average a hue of 300° to 340°, slates 220° to 245°; no roof is purple). From `from` degrees round the wheel such a hue is
+ * taken more and more for tile, fully so `fade` degrees on, and less again over the last `back` degrees before the reds, which
+ * are roof colours as they are. A purple stands for a brown (`brown`, the hue shown), a pink for a redder tile (`red`). The
+ * cast and the shaded slopes halve the strength of the colour, so it is shown `gain` times as strong, within what roofs are.
+ */
+const CAST = { from: 245, fade: 40, back: 20, brown: 22, red: 12, gain: 2 };
+
+/**
+ * The colour of a roof from the picture over it (points sampled over its slopes). The slopes in shade are lit by the blue of the
+ * sky alone, which turns them blue-grey whatever they are made of: the hue and the strength are those of the brighter half (the
+ * slopes in the sun), shown as light as the whole roof is. Null with nothing to go by.
+ */
+export function roofTone(samples: RGB[]): RGB | null {
+  if (!samples.length) return null;
+  const lum = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+  const mean = (cs: RGB[]) => [0, 1, 2].map((i) => cs.reduce((t, c) => t + c[i], 0) / cs.length) as RGB;
+  const whole = mean(samples);
+  const sunlit = mean([...samples].sort((p, q) => lum(p) - lum(q)).slice(Math.floor(samples.length / 2)));
+  const k = lum(whole) / Math.max(1, lum(sunlit));
+  return sunlit.map((v) => Math.min(255, v * k)) as RGB;
+}
 
 /** How far round the wheel a hue is from a band of hues (0 inside it), and the hue of the band nearest to it. */
 function toBand(h: number, band: { from: number; to: number }): { d: number; hue: number } {
@@ -66,8 +89,9 @@ function toBand(h: number, band: { from: number; to: number }): { d: number; hue
  * A roof colour that reads as real tiles or slates. The AI check of the picture names the colour when it ran, and that is used as
  * it is (only kept light and dark enough for the courses to show). Otherwise the colour is the picture's average over the roof,
  * which the light of an aerial picture often turns purple or pink: its lightness and strength are kept within what roofs are, and
- * its hue is brought into what roofs are made of (see WARM and COOL). A hue far from both, a purple, pink, green or bright blue,
- * is not shown: the roof is then a neutral warm grey. `mute` (0 to 1) takes colour out, for the houses next door.
+ * its hue is brought into what roofs are made of (see WARM and COOL). A purple or a pink is what a red or brown roof turns in that
+ * light, and is shown as the red-brown it stands for (see CAST). A hue far from all of these, a green or a bright blue, is not
+ * shown: the roof is then a neutral warm grey. `mute` (0 to 1) takes colour out, for the houses next door.
  */
 export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: number }): RGB {
   const keep = 1 - clamp(o.mute ?? 0, 0, 1);
@@ -84,7 +108,14 @@ export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: nu
   const k = clamp(1 - near.d / FADE, 0, 1);
   const own = fromHsl(near.hue, Math.min(band.most, s) * keep, light);
   const grey = fromHsl(GREY.h, GREY.s * keep, light);
-  return own.map((v, i) => Math.round(grey[i] + (v - grey[i]) * k)) as RGB;
+  const mixed = own.map((v, i) => Math.round(grey[i] + (v - grey[i]) * k)) as RGB;
+  // A purple or a pink: the red-brown it stands for, the surer the further round from the slates' blue-grey it is.
+  const round = h < WARM.from ? h + 360 : h;
+  const sure = clamp((round - CAST.from) / CAST.fade, 0, 1) * clamp((360 + WARM.from - round) / CAST.back, 0, 1);
+  if (sure <= 0) return mixed;
+  const hue = CAST.brown - (CAST.brown - CAST.red) * clamp((round - 300) / 45, 0, 1);
+  const tile = fromHsl(hue, Math.min(WARM.most, CAST.gain * s) * keep, light);
+  return mixed.map((v, i) => Math.round(v + (tile[i] - v) * sure)) as RGB;
 }
 
 /**
@@ -524,4 +555,55 @@ export function gableWindows(len: number, clear: (t0: number, t1: number) => num
     for (const w of here.sort((p, q) => p.h - q.h).slice(0, rows)) out.push({ ...w, t: from + w.t });
   }
   return out;
+}
+
+/** The camera first stands this many degrees to one hand of square-on to the panels, so that two sides of the house show. */
+const FIRST_TURN = 30;
+/** Where the camera first stands with no panel face to go by (a compass bearing from the house): the south-east. */
+const FIRST_PLAIN = 141;
+/** The compass bearing the light in the picture comes from. */
+const SUN_BEARING = 220;
+
+/**
+ * The compass bearing (degrees) the camera first stands at, seen from the house: on the side the panels face (`faces`, the way
+ * their slope looks), turned `FIRST_TURN` degrees to one hand. Of the two hands, the one from which clearly less of the house is
+ * hidden (`hidden`, any measure of it, more for more); otherwise the one nearer the light, where the walls are lit.
+ */
+export function firstView(faces: number | null, hidden: (bearing: number) => number): number {
+  if (faces === null || !Number.isFinite(faces)) return FIRST_PLAIN;
+  const turned = (d: number) => (((faces + d) % 360) + 360) % 360;
+  const fromSun = (b: number) => Math.abs(((b - SUN_BEARING + 540) % 360) - 180);
+  const [lit, other] = [turned(-FIRST_TURN), turned(FIRST_TURN)].sort((p, q) => fromSun(p) - fromSun(q));
+  return hidden(other) < hidden(lit) - 0.05 ? other : lit;
+}
+
+/**
+ * How far from the point it looks at the camera must stand for the whole house to be in the picture from any side. The house is
+ * taken as a drum, `radius` across from its middle and `height` tall; the camera looks down at `pitch` (radians) on a point `aim`
+ * above the ground at the drum's middle, and sees `up` (radians) above and below that point and `across` to either side. `room`
+ * is the share of the picture kept clear round the house.
+ */
+export function viewDistance(o: { radius: number; height: number; aim: number; pitch: number; up: number; across: number; room?: number }): number {
+  const { radius: r, height: h, aim, pitch: p } = o;
+  const keep = 1 - (o.room ?? 0.08);
+  const [tu, ta] = [Math.tan(o.up * keep), Math.tan(o.across * keep)];
+  // The foot of the drum on the camera's side is the lowest thing in the picture, and nearer than the point looked at.
+  const foot = (aim * Math.cos(p) + r * Math.sin(p)) / tu + r * Math.cos(p) - aim * Math.sin(p);
+  // Its top on the far side is the highest, and further off.
+  const top = ((h - aim) * Math.cos(p) + r * Math.sin(p)) / tu - r * Math.cos(p) + (h - aim) * Math.sin(p);
+  // Its sides, level with the point looked at.
+  const side = r / ta;
+  return Math.max(foot, top, side);
+}
+
+/**
+ * A house next door is faded out once it hides this share (`on`) of what there is to see of ours from where the camera stands,
+ * and shown again when it hides less than `off`; `opacity` is how much of it shows while faded. A party wall has nothing on it to
+ * see: it counts for `party` of an outside wall.
+ */
+export const GHOST = { on: 0.3, off: 0.15, opacity: 0.16, party: 0.5 };
+
+/** Whether a house next door is faded out, from the share of ours it hides and whether it was faded before. */
+export function ghosted(share: number, was: boolean): boolean {
+  return share >= (was ? GHOST.off : GHOST.on);
 }

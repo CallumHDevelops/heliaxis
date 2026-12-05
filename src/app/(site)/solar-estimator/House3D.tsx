@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 import type { MapPlane } from '@/lib/estimator/roof';
-import { openings, pointIn, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { doorWall, openings, pointIn, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
 import { buildNextDoor, drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
-import { edgeFade, gableWindows, hexColour, movedStackDrawn, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, type PanelSeat, type RGB } from './house-finish';
+import { edgeFade, firstView, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelSeat, roofColour, roofTone, roofWindow, seatStack, stackDrawn, stepFaces, viewDistance, type PanelSeat, type RGB } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -19,6 +19,12 @@ const TILE_M = 2.4;
 const FASCIA_M = 0.18;
 /** How far under the roof a wall's top stops (m): hidden behind the fascia and the soffit, or the band along the wall's top. */
 const WALL_TUCK_M = 0.03;
+/** How far out the camera stands, and how far above the ridge, in spans of the house; and the angle it sees, top to bottom (degrees). */
+const VIEW_OUT = 2.7;
+const VIEW_UP = 1.3;
+const VIEW_ANGLE = 34;
+/** The points our house is watched by, to see what next door hides of it: one every so many metres (m) of wall and of roof. */
+const MARK_M = 2;
 
 /** Roof tiles drawn on a canvas: courses with a shadow under each, staggered joints and a little variation from tile to tile. */
 function tileCanvas(base: RGB, seed: number, slate = false): HTMLCanvasElement {
@@ -196,12 +202,11 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       } catch {
         pixels = null;
       }
-      /** The picture's average colour over some roof outlines. */
+      /** The picture's colour over some roof outlines (see roofTone). */
       const avgOver = (outs: V2[][]): RGB | null => {
         if (!pixels) return null;
         const px = pixels;
-        let n = 0;
-        const s = [0, 0, 0];
+        const seen: RGB[] = [];
         for (const r of outs) {
           const xs = r.map((q) => q.x);
           const ys = r.map((q) => q.y);
@@ -212,14 +217,11 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
               const j = Math.floor((0.5 - y / size) * px.height);
               if (i < 0 || j < 0 || i >= px.width || j >= px.height) continue;
               const k = (j * px.width + i) * 4;
-              s[0] += px.data[k];
-              s[1] += px.data[k + 1];
-              s[2] += px.data[k + 2];
-              n++;
+              seen.push([px.data[k], px.data[k + 1], px.data[k + 2]]);
             }
           }
         }
-        return n ? (s.map((v) => v / n) as RGB) : null;
+        return roofTone(seen);
       };
       // The picture fades out towards its edges, into the page behind it: it does not end in a hard square.
       const fade = new THREE.CanvasTexture(fadeCanvas());
@@ -278,8 +280,15 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           scene.add(mesh);
           return m;
         });
+      // What each house next door is made of, as it is added: one standing between the camera and our house is faded out.
+      const theirParts: import('three').Object3D[][] = others.map(() => []);
+      const theirs = (n: number, make: () => unknown) => {
+        const from = scene.children.length;
+        make();
+        theirParts[n].push(...scene.children.slice(from));
+      };
       const ourRoofMats = roofMeshes(house, roofs, ourTiles, ourFelt);
-      theirHouses.forEach((h, n) => roofMeshes(h, others[n].planes, theirTiles, theirFelt));
+      theirHouses.forEach((h, n) => theirs(n, () => roofMeshes(h, others[n].planes, theirTiles, theirFelt)));
 
       /** The lines of a roof: half-round tiles along its ridges and hips, a lead-grey line down each valley. */
       const rod = new THREE.CylinderGeometry(1, 1, 1, 12);
@@ -328,7 +337,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       // Ours a shade darker than the tiles, as ridge tiles usually are; in the planes view, dark, to mark where the planes meet.
       const ourCapColour = toHex(ourColour, 0.72);
       const ourLines = roofLines(house, ourCapColour);
-      theirHouses.forEach((h) => roofLines(h, toHex(theirColour, 0.8)));
+      theirHouses.forEach((h, n) => theirs(n, () => roofLines(h, toHex(theirColour, 0.8))));
       disposables.push(rod, knob);
 
       /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */
@@ -364,10 +373,9 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         const al = Math.hypot(axis.x, axis.y) || 1;
         const facing = (w: HouseMesh['walls'][number]) => (w.out.x * axis.x + w.out.y * axis.y) / al;
         const faces = outside.filter((w) => Math.abs(facing(w)) > 0.7);
-        // A door on the longest wall each way: the front door and the back door.
-        const longest = (ws: HouseMesh['walls']) => ws.reduce<HouseMesh['walls'][number] | undefined>((a, w) => (!a || lenOf(w) > lenOf(a) ? w : a), undefined);
-        const front = longest(faces.filter((w) => facing(w) > 0));
-        const back = longest(faces.filter((w) => facing(w) < 0));
+        // A door each way, the front door and the back door: on the longest wall that way with room for one.
+        const front = doorWall(faces.filter((w) => facing(w) > 0), lenOf, wallClear);
+        const back = doorWall(faces.filter((w) => facing(w) < 0), lenOf, wallClear);
         const frontOpenings = new Map(faces.map((w) => [w, openings(lenOf(w), (t0, t1) => wallClear(w, t0, t1), w === front || w === back)] as const));
         // As many rows of windows as the fronts have: a side wall gets no more (no window in the roof space of a gable).
         const rows = Math.max(1, new Set([...frontOpenings.values()].flat().filter((op) => op.kind === 'window').map((op) => op.h)).size);
@@ -467,7 +475,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         }
       };
       build(house, ourRing, OURS, P, (map.objects ?? []).filter((o) => o.kind === 'dormer').map((o) => o.outline.map(loc)));
-      theirHouses.forEach((h, n) => build(h, others[n].ring, NEXT_DOOR, others[n].planes));
+      theirHouses.forEach((h, n) => theirs(n, () => build(h, others[n].ring, NEXT_DOOR, others[n].planes)));
 
       // The boundary of the property: a gold line round the outline on the ground, and over the roof where it meets a neighbour's.
       if (map.outline?.length) {
@@ -721,17 +729,89 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       });
       scene.add(panelGroup);
 
-      // Camera: round the house, a little above, framing all of it.
-      const span = Math.max(8, ...ourRing.map((q) => Math.hypot(q.x, q.y)));
+      // Camera: round the house, a little above, framing all of it. It turns about the middle of our house, not of the picture: the
+      // point the address gave can be metres to one side of the house, which then sat at the edge of the view behind next door.
+      const xs = ourRing.map((q) => q.x);
+      const ys = ourRing.map((q) => q.y);
+      const mid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+      const radius = Math.max(...ourRing.map((q) => Math.hypot(q.x - mid.x, q.y - mid.y)));
+      const span = Math.max(8, radius);
       const ridge = Math.max(...ourRing.map((q) => house.heightAt(q)), ...P.flatMap((p) => p.outer.map((q) => house.heightAt(q))));
-      const camera = new THREE.PerspectiveCamera(34, W() / H(), 0.1, 500);
-      camera.position.set(span * 1.7, ridge + span * 1.3, span * 2.1);
+      const camera = new THREE.PerspectiveCamera(VIEW_ANGLE, W() / H(), 0.1, 500);
+      const lookAt = V(mid.x, mid.y, ridge * 0.55);
+      /**
+       * Where the camera stands to look at the house from a compass bearing (degrees): out and up by the house's span, and further
+       * along that line where a tall house would otherwise have its foot or its chimneys out of the picture.
+       */
+      const standAt = (bearing: number) => {
+        const r = (bearing * Math.PI) / 180;
+        const off = V(mid.x + Math.sin(r) * span * VIEW_OUT, mid.y + Math.cos(r) * span * VIEW_OUT, ridge + span * VIEW_UP).sub(lookAt);
+        const far = off.length();
+        const up = (VIEW_ANGLE * Math.PI) / 360;
+        const need = viewDistance({ radius, height: ridge + 1, aim: lookAt.y, pitch: Math.asin(off.y / far), up, across: Math.atan(Math.tan(up) * camera.aspect) });
+        return lookAt.clone().addScaledVector(off, Math.max(far, need) / far);
+      };
+
+      // What there is to see of our house: points over its walls and its roof, each with the way it faces and the area it stands
+      // for. A party wall has nothing on it to see, and counts for less.
+      const marks: { at: import('three').Vector3; out: import('three').Vector3; weight: number }[] = [];
+      for (const w of house.walls) {
+        const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+        const top = wallClear(w);
+        if (len < 0.5 || top < 0.5) continue;
+        const m = { x: (w.a.x + w.b.x) / 2 + w.out.x * 0.6, y: (w.a.y + w.b.y) / 2 + w.out.y * 0.6 };
+        const share = others.some((o) => pointIn(m, o.ring)) ? GHOST.party : 1;
+        const n = Math.max(1, Math.round(len / MARK_M));
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.5) / n;
+          for (const f of [0.3, 0.8]) marks.push({ at: V(w.a.x + (w.b.x - w.a.x) * t, w.a.y + (w.b.y - w.a.y) * t, top * f), out: D({ x: w.out.x, y: w.out.y, z: 0 }), weight: ((len / n) * top * share) / 2 });
+        }
+      }
+      for (const p of roofs) {
+        const out = D({ x: -p.plane.a, y: -p.plane.b, z: 1 }).normalize();
+        const weight = MARK_M * MARK_M * Math.hypot(p.plane.a, p.plane.b, 1);
+        const px = p.outer.map((q) => q.x);
+        const py = p.outer.map((q) => q.y);
+        for (let x = Math.min(...px) + MARK_M / 2; x < Math.max(...px); x += MARK_M) {
+          for (let y = Math.min(...py) + MARK_M / 2; y < Math.max(...py); y += MARK_M) {
+            if (pointIn({ x, y }, p.outer)) marks.push({ at: V(x, y, house.heightAt({ x, y }) + 0.05), out, weight });
+          }
+        }
+      }
+      // The walls and roofs of each house next door (not its windows and ridge tiles): what can stand in the way.
+      const theirShells = theirParts.map((parts) => parts.filter((o) => { const g = (o as import('three').Mesh).geometry; return !!g && g !== box3 && g !== rod && g !== knob; }));
+      const theirMats = theirParts.map((parts) => [...new Set(parts.flatMap((o) => { const m = (o as import('three').Mesh).material; return Array.isArray(m) ? m : m ? [m] : []; }))]);
+      // Drawn after the ground (which is see-through at its edges), so that a faded house shows over it.
+      theirParts.flat().forEach((o) => (o.renderOrder = 1));
+      const sight = new THREE.Raycaster();
+      const toMark = new THREE.Vector3();
+      /** The share of what a camera at `cam` would see of our house that each house next door hides. */
+      const hiddenFrom = (cam: import('three').Vector3) => {
+        const seen = marks.map((m) => ({ m, facing: toMark.copy(cam).sub(m.at).normalize().dot(m.out) })).filter((s2) => s2.facing > 0.05);
+        const all2 = seen.reduce((t, s2) => t + s2.m.weight * s2.facing, 0);
+        return theirShells.map((shell) => {
+          if (!shell.length || all2 <= 0) return 0;
+          let hid = 0;
+          for (const s2 of seen) {
+            toMark.copy(s2.m.at).sub(cam);
+            const d = toMark.length();
+            sight.set(cam, toMark.normalize());
+            sight.far = Math.max(0, d - 0.3);
+            if (sight.intersectObjects(shell, false).length) hid += s2.m.weight * s2.facing;
+          }
+          return hid / all2;
+        });
+      };
+      // The first view: from the side the panels face (the plane with the most of them), turned to show two sides of the house.
+      const most = [...planes].filter((p) => p.panels > 0 && Math.hypot(p.plane.a, p.plane.b) > Math.tan((8 * Math.PI) / 180)).sort((p, q) => q.panels - p.panels || q.areaM2 - p.areaM2)[0];
+      const faces = most ? (Math.atan2(-most.plane.a, -most.plane.b) * 180) / Math.PI : null;
+      camera.position.copy(standAt(firstView(faces, (b) => hiddenFrom(standAt(b)).reduce((t, x) => t + x, 0))));
       const controls = new OrbitControls(camera, renderer.domElement);
-      controls.target.set(0, ridge * 0.55, 0);
+      controls.target.copy(lookAt);
       controls.enableDamping = true;
       controls.enablePan = false;
       controls.minDistance = span * 1.2;
-      controls.maxDistance = span * 5;
+      controls.maxDistance = Math.max(span * 5, camera.position.distanceTo(lookAt) * 1.5);
       controls.maxPolarAngle = Math.PI * 0.47;
       const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       controls.autoRotate = !still;
@@ -760,6 +840,31 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       setPlanes(planesView);
       api.current = { setPlanes, setPanels: (n: number) => (shownPanels = n) };
 
+      // Next door, faded while it stands in the way: checked a few times a second, and eased in and out.
+      const ghost = theirParts.map(() => false);
+      const shown = theirParts.map(() => 1);
+      let lookTick = 0;
+      const fadeNextDoor = (ease: boolean) => {
+        if (!theirParts.length) return;
+        if (lookTick++ % 8 === 0) hiddenFrom(camera.position).forEach((share, n) => (ghost[n] = ghosted(share, ghost[n])));
+        theirParts.forEach((parts, n) => {
+          const want = ghost[n] ? GHOST.opacity : 1;
+          const step = ease ? shown[n] + (want - shown[n]) * 0.16 : want;
+          const next = Math.abs(want - step) < 0.01 ? want : step;
+          if (next === shown[n]) return;
+          shown[n] = next;
+          for (const m of theirMats[n]) {
+            m.opacity = next;
+            m.depthWrite = next > 0.6;
+            if (m.transparent !== next < 1) {
+              m.transparent = next < 1;
+              m.needsUpdate = true;
+            }
+          }
+          for (const o of parts) o.userData.faded = next < 0.6;
+        });
+      };
+
       let t0: number | null = null;
       const v = new THREE.Vector3();
       // A label shows only while what it names can be seen: not the letter of a plane at the back through the roof in front of it.
@@ -779,6 +884,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           p.scale.setScalar(Math.max(0.001, 1 - Math.pow(1 - k, 3)));
         });
         controls.update();
+        fadeNextDoor(!still && e > 0);
         renderer.render(scene, camera);
         const check = planesOn && tick++ % 6 === 0;
         for (const tg of tags) {
@@ -789,7 +895,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             const d = look.length();
             ray.set(camera.position, look.normalize());
             ray.far = Math.max(0, d - 0.02);
-            tg.hidden = ray.intersectObjects(blockers, true).length > 0;
+            tg.hidden = ray.intersectObjects(blockers.filter((o) => !o.userData.faded), true).length > 0;
           }
           tg.el.style.opacity = planesOn && v.z < 1 && !tg.hidden ? '1' : '0';
         }
