@@ -5,7 +5,7 @@
  * metres (x east, y north, z up), from the outline the roof analysis gives (a rectangle lined up with the slope), how far the
  * dormer stands clear of the slope, and the main roof's height (so the dormer sits on the roof as drawn).
  */
-import type { V2, V3 } from './house-mesh';
+import { pointIn, type V2, type V3 } from './house-mesh';
 
 export type DormerMesh = {
   /** The front wall and the two cheeks (and a flat roof's fascia): triangles, x, y, z for each corner. */
@@ -45,6 +45,8 @@ const SINK = 0.2;
 /** The roof's overhang over the front and the cheeks; the depth of a flat roof's fascia. */
 const OVER = 0.08;
 const FASCIA = 0.15;
+/** The furthest a dormer built out over the wall below it stands past the house's outline (as the outline gives it). */
+const BUILT_OUT = 1.2;
 
 /**
  * How a dormer W wide and D deep (the part of it the heights show, from above), on a slope rising t a metre, standing heightM clear
@@ -182,6 +184,41 @@ export function dormerMesh(outline: V2[], heightAt: (p: V2) => number, o: { heig
 }
 
 /**
+ * Where a dormer stands past the house's outline at its front while its back is on the roof, its footprint: the house is drawn out
+ * under it there, as under a dormer built out over the wall below it (its front the wall's), so that it stands where it was found,
+ * in line with the others, not set back up the roof. The outline a house is drawn on can cut off the corner of the roof such a
+ * dormer stands on (at an inside corner, say). Null for a dormer on the roof, one past its side or its back, one on no slope, and
+ * one past the outline by more than such a dormer is (its own depth, at most BUILT_OUT).
+ */
+export function builtOut(ring: V2[], outline: V2[], heightAt: (p: V2) => number): V2[] | null {
+  const box = frameOf(outline, heightAt);
+  if (!box) return null;
+  const { back, d, u, D, W } = box;
+  const at = (s: number, v: number) => add(add(back, u, s), d, v);
+  const t = (heightAt(at(0, D / 2 - 0.3)) - heightAt(at(0, D / 2 + 0.3))) / 0.6;
+  if (!(t >= Math.tan((12 * Math.PI) / 180))) return null;
+  const h = W / 2;
+  if (![-h, 0, h].every((s) => pointIn(at(s, 0), ring))) return null;
+  const front = Array.from({ length: 9 }, (_, i) => at(-h + (W * i) / 8, D));
+  const past = front.filter((p) => !pointIn(p, ring));
+  if (!past.length || past.some((p) => toRing(p, ring) > Math.min(BUILT_OUT, D))) return null;
+  return [at(-h, 0), at(h, 0), at(h, D), at(-h, D)];
+}
+
+/** How far a point is from a ring's edge. */
+function toRing(p: V2, r: V2[]): number {
+  let best = Infinity;
+  for (let k = 0; k < r.length; k++) {
+    const a = r[k];
+    const e = sub(r[(k + 1) % r.length], a);
+    const l2 = e.x * e.x + e.y * e.y || 1;
+    const f = Math.max(0, Math.min(1, ((p.x - a.x) * e.x + (p.y - a.y) * e.y) / l2));
+    best = Math.min(best, len(sub(p, add(a, e, f))));
+  }
+  return best;
+}
+
+/**
  * The dormer's rectangle on the roof: its back edge (the middle of it), the way down the slope, the way across it, how deep it is
  * (back to front) and how wide (its front). The outline's two opposite sides that differ most in height are its back (the higher)
  * and its front; an outline that is not four-sided is boxed along the slope first.
@@ -221,10 +258,10 @@ function frameOf(outline: V2[], heightAt: (p: V2) => number): Box | null {
 
 /**
  * The dormer moved across the slope, or up it, or made narrower, as little as it takes for all of it to stand on the roof as drawn
- * (`on`): its walls, its roof's overhang, and the roof behind it that its own roof runs back into. The outline a house is drawn on
- * can cut off a corner of the roof the heights show (its eaves overhang past the wall a dormer's front stands over, say), and a
- * dormer standing there would be left hanging in the air. The smallest move wins, across the slope or up it (a narrower dormer
- * only where no move does). Null where no small change does.
+ * (`on`): its walls, its roof's overhang, and the roof behind it that its own roof runs back into. Where the house is not drawn out
+ * under it (see builtOut: it stands past the side of the roof, say, or far past its wall), a dormer standing where it was found
+ * would be left hanging in the air. The smallest move wins, across the slope or up it (a narrower dormer only where no move does).
+ * Null where no small change does.
  */
 function fitOn(box: Box, heightAt: (p: V2) => number, on: (p: V2) => boolean, o: { heightM: number; top?: 'flat' | 'pitched' }): Box | null {
   const { back, d, u, D, W } = box;

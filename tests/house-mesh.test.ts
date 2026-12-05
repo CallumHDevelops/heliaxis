@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildHouse, openings, pointIn, wallClear } from '@/lib/estimator/house-mesh';
+import { buildHouse, openings, pointIn, ringArea, unionRing, wallClear } from '@/lib/estimator/house-mesh';
 
 const t = Math.tan((35 * Math.PI) / 180);
 // A 10 m × 7 m house, ridge east-west at y = 0, eaves 5 m up. The measured planes stop 0.4 m short of the ridge and are ragged.
@@ -177,3 +177,34 @@ describe('a plane is only roof near where it was measured', () => {
     expect(far).toBe(0);
   });
 });
+
+describe('the outline drawn out under a dormer built out over the wall', () => {
+  const rect = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const has = (r: { x: number; y: number }[], x: number, y: number) => r.some((q) => Math.hypot(q.x - x, q.y - y) < 1e-9);
+
+  it('takes in the part standing past a wall, and only that', () => {
+    const u = unionRing(outline, rect(-1, -4.2, 1, -2.5))!;
+    expect(u).toHaveLength(8);
+    expect(ringArea(u)).toBeCloseTo(70 + 2 * 0.7, 9);
+    for (const [x, y] of [[-1, -4.2], [1, -4.2], [-1, -3.5], [1, -3.5], [-5, -3.5], [5, 3.5]]) expect(has(u, x, y)).toBe(true);
+    expect(pointIn({ x: 0, y: -4 }, u)).toBe(true);
+    expect(pointIn({ x: 1.5, y: -4 }, u)).toBe(false);
+  });
+
+  it('fills in an inside corner where the piece stands over it, either way round', () => {
+    const L = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 4 }, { x: 5, y: 4 }, { x: 5, y: 8 }, { x: 0, y: 8 }];
+    for (const ring of [L, [...L].reverse()]) {
+      const u = unionRing(ring, rect(4, 3.3, 6.5, 5))!;
+      expect(ringArea(u)).toBeCloseTo(60 + 1.5, 9);
+      expect(u).toHaveLength(8);
+      expect(has(u, 5, 4)).toBe(false);
+      for (const [x, y] of [[6.5, 4], [6.5, 5], [5, 5]]) expect(has(u, x, y)).toBe(true);
+    }
+  });
+
+  it('leaves the outline as it is round a piece inside it, and adds nothing it does not touch', () => {
+    expect(unionRing(outline, rect(-1, -2, 1, -1))).toEqual(outline);
+    expect(unionRing(outline, rect(6, -1, 7, 1))).toBeNull();
+  });
+});
+

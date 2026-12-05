@@ -329,7 +329,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
 
       /** Walls, the band along their tops, a plinth, and windows and doors on the walls that face out. */
       const box3 = new THREE.BoxGeometry(1, 1, 1);
-      const build = (h: HouseMesh, ring: V2[], look: Look, pls: RoofIn[]) => {
+      const build = (h: HouseMesh, ring: V2[], look: Look, pls: RoofIn[], dormers: V2[][] = []) => {
         const mat = (c: number, rough = 0.9, metal = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
         const wallMat = new THREE.MeshStandardMaterial({ color: look.wall, roughness: 0.95, side: THREE.DoubleSide });
         const trimMat = new THREE.MeshStandardMaterial({ color: look.trim, roughness: 0.7, side: THREE.DoubleSide });
@@ -376,7 +376,10 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             const B = at(q.t);
             quad(wallPos, V(A.x, A.y, 0), V(B.x, B.y, 0), V(B.x, B.y, q.h), V(A.x, A.y, p.h));
             if (isParty || q.t - p.t < 1e-4) continue;
-            // The fascia and barge boards: a dark band just under the roof's edge.
+            // The fascia and barge boards: a dark band just under the roof's edge; none along the wall under a dormer built out
+            // over it (its front and cheeks stand straight up from the wall, so the eaves stop either side of it).
+            const m = at((p.t + q.t) / 2);
+            if (dormers.some((r) => pointIn({ x: m.x - w.out.x * 0.05, y: m.y - w.out.y * 0.05 }, r))) continue;
             const o = { x: w.out.x * 0.015, y: w.out.y * 0.015 };
             quad(trimPos, V(A.x + o.x, A.y + o.y, p.h - 0.2), V(B.x + o.x, B.y + o.y, q.h - 0.2), V(B.x + o.x, B.y + o.y, q.h + 0.02), V(A.x + o.x, A.y + o.y, p.h + 0.02));
           }
@@ -422,7 +425,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           scene.add(mesh);
         }
       };
-      build(house, ourRing, OURS, P);
+      build(house, ourRing, OURS, P, (map.objects ?? []).filter((o) => o.kind === 'dormer').map((o) => o.outline.map(loc)));
       theirHouses.forEach((h, n) => build(h, others[n].ring, NEXT_DOOR, others[n].planes));
 
       // The boundary of the property: a gold line round the outline on the ground, and over the roof where it meets a neighbour's.
@@ -476,7 +479,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       };
       // Dormers come out of the slope: walls the light colour of a dormer's cheeks and front, its roof in our tiles (felt on a flat
       // one), its ridge and valleys drawn as the main roof's are, and a window in its front.
-      const dormerWall = new THREE.MeshStandardMaterial({ color: 0xf6f3ec, roughness: 0.9, side: THREE.DoubleSide });
+      // Drawn over the house's wall where it stands in line with it (a dormer built out over the wall), so the two do not flicker.
+      const dormerWall = new THREE.MeshStandardMaterial({ color: 0xf6f3ec, roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
       const dormerRoofs: import('three').MeshStandardMaterial[] = [];
       disposables.push(dormerWall);
       const addDormer = (dm: DormerMesh, flat: boolean) => {
@@ -540,8 +544,9 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             tags.push({ el: tag, at: V(c.x, c.y, base + 0.5), seen: V(c.x, c.y, base + 0.06) });
             continue;
           }
-          // A dormer comes out of the slope, all of it on the roof as drawn (moved onto it a little if it has to be). One that cannot
-          // be is left out rather than left hanging in the air; only on a flat roof is a dormer a box.
+          // A dormer comes out of the slope, all of it on the roof as drawn: where it was found (the house is drawn out under one
+          // built out over the wall), or moved onto it a little if it has to be. One that cannot be is left out rather than left
+          // hanging in the air; only on a flat roof is a dormer a box.
           const dm = dormer ? dormerMesh(ring, house.heightAt, { heightM: o.heightM, top: o.top, on: (q) => pointIn(q, ourRing) && !otherDormers(o).some((r) => pointIn(q, r)) }) : null;
           const zs = ring.map((q) => house.heightAt(q));
           if (dm) {

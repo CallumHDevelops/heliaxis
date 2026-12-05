@@ -1,8 +1,9 @@
-import { buildHouse, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
+import { builtOut } from './dormer';
+import { buildHouse, unionRing, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
 import type { MapData, MapPlane } from './roof';
 
 type LL = { lat: number; lng: number };
-type MapIn = Pick<MapData, 'centre' | 'planes' | 'fillers'> & { outline?: LL[] | null };
+type MapIn = Pick<MapData, 'centre' | 'planes' | 'fillers' | 'objects'> & { outline?: LL[] | null };
 export type RoofLine = { a: LL; b: LL; kind: HouseMesh['seams'][number]['kind'] };
 
 /** Metres east (x) and north (y) of the map's centre, and back to latitude and longitude. */
@@ -40,7 +41,7 @@ type Built = {
   P: RoofIn[];
   /** P, then the low roofs the planes missed (3D only). */
   roofs: RoofIn[];
-  /** Our outline (or, without one, the hull of the planes) in metres. */
+  /** Our outline (or, without one, the hull of the planes) in metres, drawn out under any dormer built out past it. */
   ring: V2[];
   house: HouseMesh;
 };
@@ -48,8 +49,9 @@ const built = new WeakMap<object, Built>();
 
 /**
  * Our house as the 3D view builds it from the map data: the measured roof planes over the building's outline (or, without one,
- * over the planes' hull), the low roofs they missed after them. Built once per map: the 3D view, the roof from above and the
- * legend all draw the same house.
+ * over the planes' hull), the low roofs they missed after them. Where a dormer on the roof stands past the outline at its front
+ * (built out over the wall below it, or over a corner of the roof the outline cuts off), the house is drawn out under it, so the
+ * dormer stands where it was found. Built once per map: the 3D view, the roof from above and the legend all draw the same house.
  */
 export function mapHouse(map: MapIn): Built {
   const had = built.get(map);
@@ -58,8 +60,16 @@ export function mapHouse(map: MapIn): Built {
   const planes = (map.planes ?? []).filter((p): p is MapPlane & { plane: NonNullable<MapPlane['plane']> } => !!p.plane);
   const P: RoofIn[] = planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane }));
   const roofs: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane }))];
-  const ring = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
-  const out: Built = { loc, unloc, planes, P, roofs, ring, house: buildHouse(ring, roofs) };
+  const drawn = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
+  let ring = drawn;
+  let house = buildHouse(ring, roofs);
+  for (const o of map.objects ?? []) {
+    if (o.kind !== 'dormer') continue;
+    const under = builtOut(drawn, o.outline.map(loc), house.heightAt);
+    ring = (under && unionRing(ring, under)) || ring;
+  }
+  if (ring !== drawn) house = buildHouse(ring, roofs);
+  const out: Built = { loc, unloc, planes, P, roofs, ring, house };
   built.set(map, out);
   return out;
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { dormerMesh } from '@/lib/estimator/dormer';
+import { pointIn } from '@/lib/estimator/house-mesh';
 import { localFrame, mapHouse, roofLines, roofLinesLabel, type RoofLine } from '@/lib/estimator/map-house';
 import type { MapPlane } from '@/lib/estimator/roof';
 
@@ -84,6 +86,23 @@ describe('the lines of the roof', () => {
     const lines = roofLines(mapOf(null, [south(), north()]));
     expect(lines.map((l) => l.kind)).toEqual(['ridge']);
     expect(lengthOf(lines[0])).toBeCloseTo(8.8, 3);
+  });
+});
+
+describe('a dormer built out over the wall', () => {
+  it('has the house drawn out under it, so it stands where it was found', () => {
+    // The dormer's front stands 50 cm past the south wall (the outline cuts it off there); its back is on the roof.
+    const dormer = box(-0.9, -4, 0.9, -2.4);
+    const map = { ...mapOf(box(-4.5, -3.5, 4.5, 3.5), [south(), north()]), objects: [{ kind: 'dormer' as const, outline: dormer.map(unloc), areaM2: 2.9, heightM: 1.4, top: 'pitched' as const }] };
+    const { ring, house } = mapHouse(map);
+    expect(pointIn({ x: 0, y: -3.8 }, ring)).toBe(true);
+    expect(pointIn({ x: 1.2, y: -3.8 }, ring)).toBe(false);
+    expect(house.heightAt({ x: 0, y: -3.8 })).toBeCloseTo(ridgeH - 3.8 * t, 6);
+    const dm = dormerMesh(dormer, house.heightAt, { heightM: 1.4, top: 'pitched', on: (p) => pointIn(p, ring) })!;
+    expect(dm.centre.x).toBeCloseTo(0, 6);
+    expect(dm.centre.y).toBeCloseTo(-3.2, 6);
+    // The same house without the dormer keeps its outline.
+    expect(mapHouse(mapOf(box(-4.5, -3.5, 4.5, 3.5), [south(), north()])).ring).toHaveLength(4);
   });
 });
 

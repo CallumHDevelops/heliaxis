@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dormerMesh, dormerShape } from '@/lib/estimator/dormer';
-import type { V2, V3 } from '@/lib/estimator/house-mesh';
+import { builtOut, dormerMesh, dormerShape } from '@/lib/estimator/dormer';
+import { pointIn, unionRing, type V2, type V3 } from '@/lib/estimator/house-mesh';
 
 /** A roof falling to the south at 40° from a ridge along y = 0, 9 m up; a dormer 1.8 m wide part-way down it, its front at y = -3. */
 const t = Math.tan((40 * Math.PI) / 180);
@@ -99,7 +99,7 @@ describe('a dormer sits on the roof as drawn', () => {
     expect(dm.walls).toEqual(dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched' })!.walls);
   });
 
-  it('is set back up the slope where its front stands past the roof as drawn (a corner the outline cuts off), not left hanging', () => {
+  it('is set back up the slope where the roof it may stand on stops short of its front, not left hanging', () => {
     const on = (p: V2) => Math.abs(p.x) <= 6 && p.y >= -2.8 && p.y <= 0;
     const dm = dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched', on })!;
     expect(dm).not.toBeNull();
@@ -132,6 +132,32 @@ describe('a dormer sits on the roof as drawn', () => {
     expect(Math.min(...foot.map((p) => p.z))).toBeLessThan(stepped({ x: 0.6, y: -3 }));
     // Its window sits above the roof all along under it.
     expect(dm.window!.at.z - dm.window!.h / 2).toBeGreaterThan(stepped({ x: 0, y: -3 }));
+  });
+});
+
+describe('a dormer built out over the wall below it', () => {
+  // The house's south wall at y = -2.6: the dormer's front (at y = -3) stands 40 cm past it, its back on the roof.
+  const house = rect(-5, -2.6, 5, 3);
+
+  it('gives its footprint, for the house to be drawn out under it, and then it stands where it was found', () => {
+    const under = builtOut(house, outline, heightAt)!;
+    expect(under).toHaveLength(4);
+    for (const q of outline) expect(under.some((p) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-9)).toBe(true);
+    const ring = unionRing(house, under)!;
+    const dm = dormerMesh(outline, heightAt, { heightM: 1.5, top: 'pitched', on: (p) => pointIn(p, ring) })!;
+    expect(dm.centre.x).toBeCloseTo(0, 9);
+    expect(dm.centre.y).toBeCloseTo(-2.2, 9);
+  });
+
+  it('gives nothing for one on the roof, one past the side or the back of the house, or one far past its wall', () => {
+    expect(builtOut(rect(-5, -3.5, 5, 3), outline, heightAt)).toBeNull();
+    // Past its side wall (the house ends at x = 0.5) or its back (the house starts at y = -1.6).
+    expect(builtOut(rect(-5, -2.6, 0.5, 3), outline, heightAt)).toBeNull();
+    expect(builtOut(rect(-5, -1.2, 5, 3), outline, heightAt)).toBeNull();
+    // 1.3 m past the wall: more than a dormer built out over it stands.
+    expect(builtOut(rect(-5, -1.7, 5, 3), rect(-0.9, -3, 0.9, -1.2), heightAt)).toBeNull();
+    // Not on a slope.
+    expect(builtOut(house, outline, () => 5)).toBeNull();
   });
 });
 

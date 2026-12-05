@@ -48,6 +48,75 @@ export function pointIn(p: V2, r: V2[]): boolean {
   return c;
 }
 
+/**
+ * A ring with a convex piece added where the piece stands over its edge (a dormer built out past the wall the outline gives), as
+ * one ring, counter-clockwise. The ring itself where the piece is all inside it; null where the two do not overlap, where they only
+ * touch at a corner or along an edge, or where adding it would leave a hole.
+ */
+export function unionRing(ring: V2[], piece: V2[]): V2[] | null {
+  const P = ringArea(ring) < 0 ? [...ring].reverse() : ring;
+  const R = ringArea(piece) < 0 ? [...piece].reverse() : piece;
+  type X = { p: V2; i: number; s: number; j: number; u: number; into: boolean };
+  const xs: X[] = [];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i];
+    const d = { x: P[(i + 1) % P.length].x - a.x, y: P[(i + 1) % P.length].y - a.y };
+    for (let j = 0; j < R.length; j++) {
+      const c = R[j];
+      const e = { x: R[(j + 1) % R.length].x - c.x, y: R[(j + 1) % R.length].y - c.y };
+      const den = d.x * e.y - d.y * e.x;
+      const dd = d.x * d.x + d.y * d.y;
+      if (Math.abs(den) < 1e-12 * Math.max(1, dd)) {
+        // Parallel: lying along each other (on one line, overlapping) is a case this does not handle.
+        const t0 = ((c.x - a.x) * d.x + (c.y - a.y) * d.y) / dd;
+        const t1 = t0 + (e.x * d.x + e.y * d.y) / dd;
+        if (Math.abs((c.x - a.x) * d.y - (c.y - a.y) * d.x) < 1e-9 * Math.sqrt(dd) && Math.max(t0, t1) > 0 && Math.min(t0, t1) < 1) return null;
+        continue;
+      }
+      const s = ((c.x - a.x) * e.y - (c.y - a.y) * e.x) / den;
+      const u = ((c.x - a.x) * d.y - (c.y - a.y) * d.x) / den;
+      if (s < -1e-9 || s > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) continue;
+      if (s < 1e-9 || s > 1 - 1e-9 || u < 1e-9 || u > 1 - 1e-9) return null;
+      // The ring's edge runs into the piece where it crosses the piece's edge from its right (outside) to its left (inside).
+      xs.push({ p: { x: a.x + d.x * s, y: a.y + d.y * s }, i, s, j, u, into: e.x * d.y - e.y * d.x > 0 });
+    }
+  }
+  if (!xs.length) return R.every((q) => pointIn(q, P)) ? P : null;
+  const alongP = [...xs].sort((p, q) => p.i - q.i || p.s - q.s);
+  const alongR = [...xs].sort((p, q) => p.j - q.j || p.u - q.u);
+  const next = (xs2: X[], x: X) => xs2[(xs2.indexOf(x) + 1) % xs2.length];
+  // The corners of a ring met going on from one crossing (on edge `from` at `t0`) to the next (on edge `to` at `t1`).
+  const walk = (r: V2[], from: number, t0: number, to: number, t1: number) => {
+    const pts: V2[] = [];
+    if (from === to && t1 > t0) return pts;
+    for (let k = (from + 1) % r.length, g = 0; g <= r.length; g++, k = (k + 1) % r.length) {
+      pts.push(r[k]);
+      if (k === to) break;
+    }
+    return pts;
+  };
+  // Round the outside: along the ring from where it leaves the piece to where it runs into it again, then round the piece's edge
+  // (outside the ring) to where the ring comes out of it next.
+  const start = alongP.find((x) => !x.into);
+  if (!start) return null;
+  const out: V2[] = [];
+  const seen = new Set<X>();
+  let cur = start;
+  do {
+    if (seen.has(cur) || cur.into) return null;
+    seen.add(cur);
+    const inn = next(alongP, cur);
+    if (!inn.into || seen.has(inn)) return null;
+    seen.add(inn);
+    out.push(cur.p, ...walk(P, cur.i, cur.s, inn.i, inn.s), inn.p);
+    const back = next(alongR, inn);
+    out.push(...walk(R, inn.j, inn.u, back.j, back.u));
+    cur = back;
+  } while (cur !== start);
+  if (seen.size !== xs.length) return null;
+  return dedupe(out);
+}
+
 function segDist(p: V2, a: V2, b: V2): { d: number; t: number } {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
