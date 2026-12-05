@@ -467,12 +467,11 @@ describe('the roof model', () => {
     const m = buildRoofModel(g, detectFaces(g), { rgb });
     expect(m.objects.map((o) => o.kind)).toContain('skylight');
   });
-  it('finds a small rooflight too, as bright as glass in the sun, and a roof window with a line of shadow along its frame', () => {
-    const small = house();
-    paint(small.g, small.rgb, (x, y) => Math.abs(x + 2) <= 0.3 && Math.abs(y + 1.5) <= 0.2);
-    const found = buildRoofModel(small.g, detectFaces(small.g), { rgb: small.rgb }).objects;
-    expect(found.map((o) => o.kind)).toEqual(['skylight']);
-    expect(found[0].areaM2).toBeCloseTo(0.24, 2);
+  it('finds a roof window with a line of shadow along its frame, but not a white speck: a vent cap is as bright as a sun pipe', () => {
+    // 0.6 m by 0.4 m and as bright as glass in the sun: a white vent cap or tile vent looks just so, so it is no roof window.
+    const speck = house();
+    paint(speck.g, speck.rgb, (x, y) => Math.abs(x + 2) <= 0.3 && Math.abs(y + 1.5) <= 0.2, 230);
+    expect(buildRoofModel(speck.g, detectFaces(speck.g), { rgb: speck.rgb }).objects).toHaveLength(0);
     // Grey glass in a frame, 0.8 m by 0.6 m, with the frame's shadow along its lower edge: the shadow does not count against the glass.
     const framed = house();
     paint(framed.g, framed.rgb, (x, y) => Math.abs(x + 2) <= 0.4 && y >= -1.6 && y <= -1.2, 155);
@@ -495,7 +494,7 @@ describe('the roof model', () => {
     paint(plain.g, plain.rgb, (x, y) => x >= 1.4 && x <= 2.05 && Math.abs(y - 1) <= 0.4);
     expect(buildRoofModel(plain.g, detectFaces(plain.g), { rgb: plain.rgb }).objects.map((o) => o.kind)).toEqual(['skylight']);
   });
-  it('nor a faint streak on plain slate, nor a bright strip longer than any roof window', () => {
+  it('nor a faint streak on plain slate, nor a bright strip longer than any roof window; but sky-blue glass in a pale frame is one', () => {
     // A little brighter than the slates and bluer, as wet or worn slate is: every cell of it counts as unlike the roof, but it is not clearly brighter.
     const streak = house();
     paint(streak.g, streak.rgb, (x, y) => Math.abs(x + 2) <= 0.3 && Math.abs(y + 1.5) <= 0.6, [105, 112, 140]);
@@ -503,19 +502,26 @@ describe('the roof model', () => {
     const long = house();
     paint(long.g, long.rgb, (x, y) => Math.abs(x + 1) <= 1.2 && Math.abs(y + 1.5) <= 0.4);
     expect(buildRoofModel(long.g, detectFaces(long.g), { rgb: long.rgb }).objects).toHaveLength(0);
+    // But glass as blue-grey as that, in a roof window's pale frame, is that window's glass: the window is found whole, frame
+    // and glass, 1.2 m by 1 m.
+    const sky = house();
+    paint(sky.g, sky.rgb, (x, y) => Math.abs(x + 2) <= 0.6 && y >= -2 && y <= -1);
+    paint(sky.g, sky.rgb, (x, y) => Math.abs(x + 2) <= 0.4 && y >= -1.8 && y <= -1.2, [105, 112, 140]);
+    const found = buildRoofModel(sky.g, detectFaces(sky.g), { rgb: sky.rgb }).objects;
+    expect(found.map((o) => o.kind)).toEqual(['skylight']);
+    expect(found[0].areaM2).toBeGreaterThan(1);
   });
   it('tells roof windows from the bright patches the test houses showed', () => {
-    // A roof window with a pale frame and a line of shadow, a big one in the sun, a narrow one on a low roof, and two small rooflights.
+    // A roof window with a pale frame and a line of shadow, a big one in the sun, and a narrow one on a low roof.
     expect(roofWindow({ areaM2: 0.44, along: 0.83, deep: 0.92, pitch: 35, contrast: 44, own: 0.94, past: 0, by: 0 })).toBe(true);
     expect(roofWindow({ areaM2: 1.56, along: 1.54, deep: 1.36, pitch: 26, contrast: 88, own: 1, past: 0, by: 0 })).toBe(true);
     expect(roofWindow({ areaM2: 0.44, along: 0.48, deep: 1.61, pitch: 20, contrast: 44, own: 1, past: 0, by: 0 })).toBe(true);
-    expect(roofWindow({ areaM2: 0.28, along: 0.61, deep: 0.61, pitch: 34, contrast: 72, own: 1, past: 0, by: 0 })).toBe(true);
-    expect(roofWindow({ areaM2: 0.24, along: 0.64, deep: 0.52, pitch: 23, contrast: 75, own: 1, past: 0, by: 0 })).toBe(true);
+    // White specks under 0.3 m², however bright: vent caps as like as sun pipes.
+    expect(roofWindow({ areaM2: 0.28, along: 0.61, deep: 0.61, pitch: 34, contrast: 72, own: 1, past: 0, by: 0 })).toBe(false);
+    expect(roofWindow({ areaM2: 0.24, along: 0.64, deep: 0.52, pitch: 23, contrast: 75, own: 1, past: 0, by: 0 })).toBe(false);
     // Each of these fails one test only. Not clearly brighter than the roof: a faint streak on plain slate, and a pale blotch.
     expect(roofWindow({ areaM2: 0.44, along: 0.63, deep: 1.26, pitch: 33, contrast: 33, own: 0.98, past: 0, by: 0 })).toBe(false);
     expect(roofWindow({ areaM2: 1.24, along: 1.08, deep: 1.69, pitch: 32, contrast: 39, own: 0.95, past: 0, by: 0 })).toBe(false);
-    // Small, and not as bright as glass in the sun: a pale tile.
-    expect(roofWindow({ areaM2: 0.24, along: 0.83, deep: 0.44, pitch: 43, contrast: 43, own: 1, past: 0, by: 0 })).toBe(false);
     // Not set in its slope: pale ridge tiles, the roof's edge, the lit side of a chimney.
     expect(roofWindow({ areaM2: 0.44, along: 1.6, deep: 0.43, pitch: 36, contrast: 42, own: 0.57, past: 0, by: 0 })).toBe(false);
     expect(roofWindow({ areaM2: 0.32, along: 0.79, deep: 0.63, pitch: 28, contrast: 60, own: 0.8, past: 0.2, by: 0 })).toBe(false);

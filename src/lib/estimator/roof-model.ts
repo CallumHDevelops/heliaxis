@@ -117,12 +117,14 @@ export function fittedPanels(p: { areaM2: number; along: number; deep: number; p
  * A roof window as the picture shows it: a bright patch between `min` and `max` m² on one slope, `side` m or more both along the
  * slope and up it and no more than `long` m, filling `fill` of a rectangle square to the slope, and clearly brighter than the
  * roof: on the whole by `contrast` over the slope's middle brightness, which is what makes one cell of the picture count as
- * bright (a patch under `small` m², a sun pipe's dome or a small rooflight, must be as bright as glass in the sun, `glint`). It
- * is set in its slope: `own` or more of what lies just round it is that slope, plain; no more than `past` of it is off the roof,
- * and nothing stands in it (`by`). A ridge's or a hip's pale tiles, a verge, a gutter and the lit side of a chimney or a dormer
- * are as bright, but lie along the edge of a slope or against what stands on it.
+ * bright. Anything smaller is a speck: a white vent cap is as bright as a sun pipe's dome, and the picture cannot tell them
+ * apart. A patch of blue-grey glass only a little brighter than the roof is found only with a brighter frame or glint round it:
+ * worn or wet slate is a little brighter and bluer than the rest of the roof too.
+ * It is set in its slope: `own` or more of what lies just round it is that slope, plain; no more than `past` of it is off the
+ * roof, and nothing stands in it (`by`). A ridge's or a hip's pale tiles, a verge, a gutter and the lit side of a chimney or a
+ * dormer are as bright, but lie along the edge of a slope or against what stands on it.
  */
-const WINDOW = { min: 0.24, small: 0.3, max: 3, side: 0.45, long: 2.2, fill: 0.5, contrast: 40, glint: 60, own: 0.6, past: 0.1, by: 0.02 };
+const WINDOW = { min: 0.3, max: 3, side: 0.45, long: 2.2, fill: 0.5, contrast: 40, own: 0.6, past: 0.1, by: 0.02 };
 
 /**
  * Whether a bright patch on a roof plane is a roof window. `along` and `deep` are how far it runs along the plane's eaves and up
@@ -133,7 +135,7 @@ const WINDOW = { min: 0.24, small: 0.3, max: 3, side: 0.45, long: 2.2, fill: 0.5
 export function roofWindow(p: { areaM2: number; along: number; deep: number; pitch: number; contrast: number; own: number; past: number; by: number }): boolean {
   const up = p.deep / Math.cos((Math.min(60, Math.max(0, p.pitch)) * Math.PI) / 180);
   return p.areaM2 >= WINDOW.min && p.areaM2 <= WINDOW.max && Math.min(p.along, up) >= WINDOW.side && Math.max(p.along, up) <= WINDOW.long
-    && p.areaM2 / (p.along * p.deep) >= WINDOW.fill && p.contrast >= (p.areaM2 < WINDOW.small ? WINDOW.glint : WINDOW.contrast)
+    && p.areaM2 / (p.along * p.deep) >= WINDOW.fill && p.contrast >= WINDOW.contrast
     && p.own >= WINDOW.own && p.past <= WINDOW.past && p.by <= WINDOW.by;
 }
 
@@ -842,6 +844,9 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
       for (const k of f.cells) {
         if (raised[k]) continue;
         const d = lum(k) - med;
+        // Glass that mirrors the sky is blue-grey and only a little brighter than the roof: such cells are counted with the
+        // bright ones round them (a window's pale frame, its glint), so the window is found whole. On their own they are not
+        // clearly brighter than the roof (see WINDOW), as worn or wet slate is not.
         const blue = rgb[k * 3 + 2] - (rgb[k * 3] + rgb[k * 3 + 1]) / 2;
         if (d > WINDOW.contrast || (d > 22 && blue > 12)) { odd[k] = 1; kindOf[k] = 1; }
         else if (d < -45 && med > 70) { odd[k] = 1; kindOf[k] = 2; }
