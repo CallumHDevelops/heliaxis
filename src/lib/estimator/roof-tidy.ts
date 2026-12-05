@@ -203,7 +203,7 @@ export function tidyPlanes(roofs: RoofIn[], th: number): RoofIn[] {
   const into = (p: V2): V2 => ({ x: p.x * co + p.y * si, y: -p.x * si + p.y * co });
   const eq = tidyFrame(roofs.map((r) => ({ outer: r.outer.map(into), plane: { a: r.plane.a * co + r.plane.b * si, b: -r.plane.a * si + r.plane.b * co, c: r.plane.c } })));
   // A plane left as it was keeps its own equation, to the last digit.
-  return roofs.map((r, i) => { const e = eq[i]; return { outer: r.outer, plane: e ? { a: e.a * co - e.b * si, b: e.a * si + e.b * co, c: e.c } : r.plane }; });
+  return roofs.map((r, i) => { const e = eq[i]; return { ...r, plane: e ? { a: e.a * co - e.b * si, b: e.a * si + e.b * co, c: e.c } : r.plane }; });
 }
 
 /** The tidy equations of roofs given in the house's frame (walls along x and y): null for a plane that keeps its own. */

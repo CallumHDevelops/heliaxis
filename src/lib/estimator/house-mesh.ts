@@ -10,7 +10,11 @@
 export type V2 = { x: number; y: number };
 export type V3 = { x: number; y: number; z: number };
 export type PlaneEq = { a: number; b: number; c: number };
-export type RoofIn = { outer: V2[]; plane: PlaneEq };
+/**
+ * A roof plane and the patch it was measured over. `bounded` is for a roof whose patch is all of it (a low roof found from the
+ * heights, which were looked through everywhere inside the outline): it is drawn there only, never carried on to what lies beside it.
+ */
+export type RoofIn = { outer: V2[]; plane: PlaneEq; bounded?: boolean };
 
 export type HouseMesh = {
   /** Triangles per plane (x, y, z for each corner), in the same order as the planes given. */
@@ -233,7 +237,7 @@ export function buildHouse(outline: V2[], planes: RoofIn[], opts: { angle?: numb
   const into = (p: V2): V2 => ({ x: p.x * co + p.y * si, y: -p.x * si + p.y * co });
   const back = (p: V2): V2 => ({ x: p.x * co - p.y * si, y: p.x * si + p.y * co });
   const eaves = typeof opts.eaves === 'number' ? outline.map(() => opts.eaves as number) : opts.eaves && opts.eaves.length === outline.length ? opts.eaves : null;
-  const inner = buildFrame(outline.map(into), planes.map((p) => ({ outer: p.outer.map(into), plane: { a: p.plane.a * co + p.plane.b * si, b: -p.plane.a * si + p.plane.b * co, c: p.plane.c } })), eaves);
+  const inner = buildFrame(outline.map(into), planes.map((p) => ({ ...p, outer: p.outer.map(into), plane: { a: p.plane.a * co + p.plane.b * si, b: -p.plane.a * si + p.plane.b * co, c: p.plane.c } })), eaves);
   const xyz = (arr: number[]) => {
     const out = arr.slice();
     for (let k = 0; k < out.length; k += 3) {
@@ -444,6 +448,7 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
 
   // The outline on a 20 cm grid: each cell with the measured patch nearest to it (and the patch it lies in, if any).
   const G = 0.2;
+  const BOUND_M = 0.3;
   const rx = ring.map((q) => q.x);
   const ry = ring.map((q) => q.y);
   const gx0 = Math.min(...rx) - 0.4;
@@ -463,6 +468,8 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
     for (const m of use) {
       if (boxDist(c, m) > bd) continue;
       const d = pointIn(c, outer[m]) ? 0 : ringDist(c, outer[m]);
+      // A bounded roof is the nearest only on its own patch (and the blur of its edge).
+      if (planes[m].bounded && d > BOUND_M) continue;
       if (d < bd - 1e-9 || (d === 0 && bd === 0 && areaOf[m] < areaOf[bi])) { bd = d; bi = m; }
     }
     nearP[k] = bi;
@@ -806,7 +813,68 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
       if (r.x1 - r.x0 > 0.3 && r.y1 - r.y0 > 0.3 && !strip) rects.push(r);
     }
   }
+  // Where two rectangles overlap the smaller has the say (so they are looked through smallest first).
   rects.sort((p, q) => (p.x1 - p.x0) * (p.y1 - p.y0) - (q.x1 - q.x0) * (q.y1 - q.y0));
+  // 4b. The strips between. A rectangle seldom ends exactly where the next lower roof's begins, or at the building's edge, and what
+  //     is left between them would be drawn as the main roof carried on: a fin or a slot up to a metre or so wide beside the lower
+  //     roof. Such a strip (no deeper than GAP_M, a rectangle on one side of it and another, or one of the outline's walls, on the
+  //     other) goes to the lower roof most of it is nearest, unless the main roof was measured there or most of it is nearest that.
+  //     (Never to a bounded roof: that one is where it was found and nowhere else.) The strips come after every rectangle, so they
+  //     take only what no rectangle has.
+  const GAP_M = 1.2;
+  {
+    const bands: Omit<Rect, 's'>[] = [];
+    // Whether the building carries on past a wall's line (then a strip stops at the line; at the building's edge it takes the eaves too).
+    const past = (x0: number, x1: number, y0: number, y1: number) => {
+      for (let k = 0; k < inR.length; k++) {
+        if (!inR[k]) continue;
+        const c = cellAt(k);
+        if (c.x > x0 && c.x < x1 && c.y > y0 && c.y < y1) return true;
+      }
+      return false;
+    };
+    for (const r of rects) {
+      for (const q of rects) {
+        if (q === r) continue;
+        if (q.y0 - r.y1 > 0.02 && q.y0 - r.y1 <= GAP_M && Math.min(r.x1, q.x1) - Math.max(r.x0, q.x0) >= 0.4) bands.push({ x0: Math.max(r.x0, q.x0), x1: Math.min(r.x1, q.x1), y0: r.y1, y1: q.y0 });
+        if (q.x0 - r.x1 > 0.02 && q.x0 - r.x1 <= GAP_M && Math.min(r.y1, q.y1) - Math.max(r.y0, q.y0) >= 0.4) bands.push({ x0: r.x1, x1: q.x0, y0: Math.max(r.y0, q.y0), y1: Math.min(r.y1, q.y1) });
+      }
+      for (const w of wallsY) {
+        const lo = Math.max(r.x0, w.lo);
+        const hi = Math.min(r.x1, w.hi);
+        if (hi - lo < 0.4) continue;
+        if (w.v - r.y1 > 0.02 && w.v - r.y1 <= GAP_M) bands.push({ x0: lo, x1: hi, y0: r.y1, y1: past(lo, hi, w.v + 0.3, w.v + 0.7) ? w.v : w.v + 0.5 });
+        if (r.y0 - w.v > 0.02 && r.y0 - w.v <= GAP_M) bands.push({ x0: lo, x1: hi, y0: past(lo, hi, w.v - 0.7, w.v - 0.3) ? w.v : w.v - 0.5, y1: r.y0 });
+      }
+      for (const w of wallsX) {
+        const lo = Math.max(r.y0, w.lo);
+        const hi = Math.min(r.y1, w.hi);
+        if (hi - lo < 0.4) continue;
+        if (w.v - r.x1 > 0.02 && w.v - r.x1 <= GAP_M) bands.push({ x0: r.x1, x1: past(w.v + 0.3, w.v + 0.7, lo, hi) ? w.v : w.v + 0.5, y0: lo, y1: hi });
+        if (r.x0 - w.v > 0.02 && r.x0 - w.v <= GAP_M) bands.push({ x0: past(w.v - 0.7, w.v - 0.3, lo, hi) ? w.v : w.v - 0.5, x1: r.x0, y0: lo, y1: hi });
+      }
+    }
+    for (const b of bands) {
+      let free = 0;
+      let mains = 0;
+      let measured = 0;
+      const near = new Map<number, number>();
+      for (let k = 0; k < inR.length; k++) {
+        if (!inR[k]) continue;
+        const c = cellAt(k);
+        if (!(c.x > b.x0 && c.x < b.x1 && c.y > b.y0 && c.y < b.y1)) continue;
+        // Cells a rectangle has already (one of the first, or a strip given before this one) are not this strip's to give.
+        if (rects.some((r) => c.x > r.x0 && c.x < r.x1 && c.y > r.y0 && c.y < r.y1)) continue;
+        free++;
+        if (vor[k] === main) mains++;
+        else if (!secs[vor[k]].planes.every((i) => planes[i].bounded)) near.set(vor[k], (near.get(vor[k]) ?? 0) + 1);
+        if (own[k] >= 0 && secOf.get(own[k]) === main) measured++;
+      }
+      const to = [...near.entries()].sort((p, q) => q[1] - p[1])[0];
+      if (!free || !to || mains > 0.5 * free || measured > 0.3 * free) continue;
+      rects.push({ s: to[0], ...b });
+    }
+  }
   const secAt = (p: V2) => {
     for (const r of rects) if (p.x > r.x0 && p.x < r.x1 && p.y > r.y0 && p.y < r.y1) return r.s;
     return main;

@@ -62,7 +62,8 @@ export function mapHouse(map: MapIn): Built {
   const { loc, unloc } = localFrame(map.centre);
   const planes = (map.planes ?? []).filter((p): p is MapPlane & { plane: NonNullable<MapPlane['plane']> } => !!p.plane);
   const P: RoofIn[] = planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane }));
-  const measured: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane }))];
+  // The low roofs were found from the heights, which were looked through all over the building: each is drawn where it was found only.
+  const measured: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane, bounded: true }))];
   // The house is drawn square: its walls on one pair of axes, and the roof planes set out along them (as a builder sets them out).
   const given = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
   const { ring: drawn, roofs, angle: axis } = drawnFrom(given, measured);

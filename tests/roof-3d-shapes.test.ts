@@ -44,10 +44,11 @@ function grid(f: (x: number, y: number) => number) {
   return v;
 }
 
-function house(name: string, ring: V2[], roof: (x: number, y: number) => number) {
+function house(name: string, ring: V2[], roof: (x: number, y: number) => number, seen: (x: number, y: number) => boolean = () => true) {
   const on = (x: number, y: number) => pointIn({ x, y }, ring);
   rasters.set(`${name}-dsm`, [grid((x, y) => (on(x, y) ? 20 + roof(x, y) : 20))]);
-  rasters.set(`${name}-mask`, [grid((x, y) => (on(x, y) ? 1 : 0))]);
+  // The picture's own building mask: all of the building, less any part of it the picture does not show as one (`seen` false).
+  rasters.set(`${name}-mask`, [grid((x, y) => (on(x, y) && seen(x, y) ? 1 : 0))]);
   rasters.set(`${name}-flux`, [grid((x, y) => (on(x, y) ? (y < 0 ? 1100 : 650) : 0))]);
   vi.stubGlobal('fetch', async (req: string | URL) => {
     const url = String(req);
@@ -60,13 +61,13 @@ function house(name: string, ring: V2[], roof: (x: number, y: number) => number)
 afterEach(() => vi.unstubAllGlobals());
 
 /** Builds the 3D house from what the analysis finds, and compares it with the true roof. */
-async function build(name: string, ring: V2[], roof: (x: number, y: number) => number) {
-  house(name, ring, roof);
+async function build(name: string, ring: V2[], roof: (x: number, y: number) => number, seen?: (x: number, y: number) => boolean) {
+  house(name, ring, roof, seen);
   const { analyseRoof } = await import('@/lib/estimator/layers');
   const out = await analyseRoof(centre, ring.map((p) => ({ lat: centre.lat + p.y / mLat, lng: centre.lng + p.x / mLng })), 'k', 'https://heliaxis.co.uk');
   if (!out.ok) throw new Error(out.why);
   // As the page builds it: the planes, then the low roofs the faces missed, the walls squared and the planes made tidy.
-  const planes = [...out.roof.planes.map((p) => ({ outer: p.outer.map(local), plane: p.plane! })), ...out.roof.fillers.map((f) => ({ outer: f.outer.map(local), plane: f.plane }))];
+  const planes = [...out.roof.planes.map((p) => ({ outer: p.outer.map(local), plane: p.plane! })), ...out.roof.fillers.map((f) => ({ outer: f.outer.map(local), plane: f.plane, bounded: true }))];
   const d = drawnFrom(ring, planes);
   const h = buildHouse(d.ring, d.roofs, { angle: d.angle });
   // Points over the footprint, kept 0.4 m in from its walls (the height map is blurred at the edge of a roof).
@@ -256,5 +257,44 @@ describe('the 3D roof matches the house', () => {
       const onSide = xs.every((x) => Math.abs(x - 4.5) < 0.3) && ys.every((y) => y > -1.8 && y < 0.3);
       expect(onEnd || onSide).toBe(true);
     }
+  });
+
+  it('a flat-roofed extension the picture’s building mask leaves out (in shadow, or glazed): still found, from the outline, and drawn low', async () => {
+    // Main gable 10 × 8 at 35 degrees, eaves 5 m; behind it a flat roof 7 m wide and 2.5 m deep at 2.9 m, which the mask does not show.
+    const ring = [{ x: -5, y: -4 }, { x: 5, y: -4 }, { x: 5, y: 4 }, { x: 3.5, y: 4 }, { x: 3.5, y: 6.5 }, { x: -3.5, y: 6.5 }, { x: -3.5, y: 4 }, { x: -5, y: 4 }];
+    const roof = (x: number, y: number) => (y <= 4 ? 5 + t(35) * (4 - Math.abs(y)) : 2.9);
+    const r = await build('unseen-ext', ring, roof, (_x, y) => y <= 4);
+    // No roof face there (the faces are looked for in the mask), so without a low roof the back slope would be carried on over it.
+    expect(r.planes).toHaveLength(2);
+    expect(r.fillers).toHaveLength(1);
+    for (const p of [{ x: -2.5, y: 5 }, { x: 0, y: 5.5 }, { x: 2.5, y: 6 }]) expect(Math.abs(r.h.heightAt(p) - 2.9)).toBeLessThan(0.3);
+    expect(r.close).toBeGreaterThan(0.92);
+    expect(r.spike).toBeLessThan(0.5);
+    // The wall above it is the back wall of the house.
+    expect(r.h.steps.length).toBeGreaterThan(0);
+    for (let q = 0; q < r.h.steps.length; q += 12) for (const y of [r.h.steps[q + 1], r.h.steps[q + 4]]) expect(Math.abs(y - 4)).toBeLessThan(0.45);
+  });
+
+  it('a low strip whose heights fall evenly from the house wall to its outer edge (the height map blurs every edge) is drawn flat, not as a steep roof', async () => {
+    // Behind the house a part 1.6 m deep whose heights run from 4 m at the wall down to 2.7 m at its edge: 40 degrees over 1.6 m.
+    const ring = [{ x: -5, y: -4 }, { x: 5, y: -4 }, { x: 5, y: 4 }, { x: 3.5, y: 4 }, { x: 3.5, y: 5.6 }, { x: -3.5, y: 5.6 }, { x: -3.5, y: 4 }, { x: -5, y: 4 }];
+    const roof = (x: number, y: number) => (y <= 4 ? 5 + t(35) * (4 - Math.abs(y)) : 4 - t(40) * (y - 4));
+    const r = await build('blurred-strip', ring, roof, (_x, y) => y <= 4);
+    expect(r.fillers).toHaveLength(1);
+    expect(Math.hypot(r.fillers[0].plane.a, r.fillers[0].plane.b)).toBe(0);
+    expect(r.fillers[0].plane.c).toBeGreaterThan(2.7);
+    expect(r.fillers[0].plane.c).toBeLessThan(4);
+  });
+
+  it('a lean-to three metres deep keeps its slope', async () => {
+    const ring = [{ x: -5, y: -4 }, { x: 5, y: -4 }, { x: 5, y: 4 }, { x: 3.5, y: 4 }, { x: 3.5, y: 7 }, { x: -3.5, y: 7 }, { x: -3.5, y: 4 }, { x: -5, y: 4 }];
+    const roof = (x: number, y: number) => (y <= 4 ? 5 + t(35) * (4 - Math.abs(y)) : 3.6 - t(20) * (y - 4));
+    const r = await build('unseen-lean-to', ring, roof, (_x, y) => y <= 4);
+    expect(r.fillers).toHaveLength(1);
+    const f = r.fillers[0].plane;
+    expect(Math.abs(Math.atan(Math.hypot(f.a, f.b)) * (180 / Math.PI) - 20)).toBeLessThan(3);
+    // It falls away from the house.
+    expect(f.b).toBeLessThan(0);
+    for (const p of [{ x: -2, y: 5 }, { x: 2, y: 6 }]) expect(Math.abs(r.h.heightAt(p) - roof(p.x, p.y))).toBeLessThan(0.3);
   });
 });

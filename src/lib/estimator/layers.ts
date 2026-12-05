@@ -365,6 +365,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     let poly = outline;
     // Every building cell in the mask, ours or not: the houses joined on to this one are found from it.
     const built = new Uint8Array(n * n);
+    // Cells inside our building's outline whatever the mask says of them: where the 3D view's low roofs are looked for.
+    const within = new Uint8Array(n * n);
     let shift: { x: number; y: number } | null = null;
     const inOutline = (x: number, y: number) => {
       const area = poly;
@@ -449,7 +451,10 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         g.z[j * n + i] = z;
         const m = mask ? at(mask, e, nn) : 1;
         if (m > 0) built[j * n + i] = 1;
-        if (m > 0 && inOutline(x, y)) g.ok[j * n + i] = 1;
+        if (inOutline(x, y)) {
+          within[j * n + i] = 1;
+          if (m > 0) g.ok[j * n + i] = 1;
+        }
         if (flux) {
           const f = at(flux, e, nn);
           if (f > 0) g.flux[j * n + i] = f;
@@ -465,10 +470,12 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       const inPlot = (x: number, y: number) => pointInRing({ x, y }, plot);
       const ours: number[] = [];
       for (let k = 0; k < n * n; k++) if (g.ok[k]) ours.push(k);
-      const out = ours.filter((k) => { const { x, y } = cellXY(g, k % n, (k - (k % n)) / n); return ![[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dy]) => inPlot(x + dx, y + dy)); });
+      const beyond = (k: number) => { const { x, y } = cellXY(g, k % n, (k - (k % n)) / n); return ![[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([dx, dy]) => inPlot(x + dx, y + dy)); };
+      const out = ours.filter(beyond);
       if (ours.length && out.length < ours.length * 0.7) {
         plotUsed = true;
         for (const k of out) g.ok[k] = 0;
+        for (let k = 0; k < n * n; k++) if (within[k] && beyond(k)) within[k] = 0;
       }
     }
     if (!poly) {
@@ -559,7 +566,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       try {
         const local = (p: LngLat) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat });
         const ours = planes.filter((p) => p.plane).map((p) => ({ outer: p.outer.map(local), plane: p.plane! }));
-        fillers = lowRoofs(g, poly.map(local), ours, ground).map((f) => ({ outer: ring(f.outer), plane: f.plane }));
+        fillers = lowRoofs(g, poly.map(local), ours, ground, within).map((f) => ({ outer: ring(f.outer), plane: f.plane }));
       } catch {
         fillers = [];
       }

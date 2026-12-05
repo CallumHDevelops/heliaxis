@@ -5,6 +5,10 @@
  * it gets a roof of its own (a rectangle along the house's walls, at the best fit to its heights or flat at their middle), kept only
  * when it brings the 3D roof closer to the heights. For the 3D view only: these are not roof faces, so they take no panels and get
  * no letter.
+ *
+ * Where the building is comes from its surveyed outline, not from the roof cells the faces were found in: those leave out parts the
+ * picture's own building mask misses (a flat-roofed extension in shadow, a lean-to, a glazed roof), and it is over just those parts
+ * that the house's roof would otherwise be carried on.
  */
 import { buildHouse, pointIn, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
 import { cellXY, fitPlane, xyCell, type Grid } from './planes';
@@ -19,14 +23,22 @@ const MIN_WIDTH_M = 1;
 /** A sloping fit is used when the heights lie this close to it (rms, m), clearly closer than to a flat roof, and it is no steeper. */
 const FIT_RMS_M = 0.2;
 const MAX_PITCH = 45;
+/**
+ * And only when the roof runs at least this far (m) down its slope. The heights blur for half a metre at every edge, so a strip a
+ * metre or two deep between the house's wall and the ground reads as one even slope from one to the other, which no roof is.
+ */
+const MIN_RUN_M = 2.5;
 
 /**
  * `ring` is the building's outline and `planes` the roof planes the 3D view is built from, in metres east and north of the grid's
- * middle, heights from `ground` (the grid's heights are above sea level). Returns the low roofs to add after them, the same way.
+ * middle, heights from `ground` (the grid's heights are above sea level). `within` marks the cells that are this building's by its
+ * outline (and its plot, where that cuts next door off); without it the grid's own roof cells are used. Returns the low roofs to
+ * add after the planes, the same way.
  */
-export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number): RoofIn[] {
+export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number, within?: Uint8Array): RoofIn[] {
   const { n, cell } = g;
   if (!planes.length || ring.length < 3) return [];
+  const ours = within ?? g.ok;
   // The building's cells inside the outline, with their heights above the ground.
   const xs = ring.map((p) => p.x);
   const ys = ring.map((p) => p.y);
@@ -38,7 +50,7 @@ export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number):
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const k = j * n + i;
-      if (!g.ok[k] || !Number.isFinite(g.z[k])) continue;
+      if (!ours[k] || !Number.isFinite(g.z[k])) continue;
       const p = cellXY(g, i, j);
       if (pointIn(p, ring)) cells.push({ k, p, z: g.z[k] - ground });
     }
@@ -135,7 +147,7 @@ export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number):
         for (let a = 0; a < nu; a++) {
           const p = back({ x: u0 + (a + 0.5) * step, y: v0 + (b + 0.5) * step });
           const k = cellAt(p);
-          const w = k < 0 ? 0 : left.has(k) ? 1 : low[k] ? 0 : g.ok[k] && pointIn(p, ring) ? -1 : 0;
+          const w = k < 0 ? 0 : left.has(k) ? 1 : low[k] ? 0 : ours[k] && pointIn(p, ring) ? -1 : 0;
           pre[(b + 1) * (nu + 1) + a + 1] = w + pre[b * (nu + 1) + a + 1] + pre[(b + 1) * (nu + 1) + a] - pre[b * (nu + 1) + a];
         }
       }
@@ -157,7 +169,7 @@ export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number):
       for (const k of inside) left.delete(k);
       left = new Set(left);
       const outer = [back({ x: rect.u0, y: rect.v0 }), back({ x: rect.u1, y: rect.v0 }), back({ x: rect.u1, y: rect.v1 }), back({ x: rect.u0, y: rect.v1 })];
-      found.push({ cells: inside, roof: { outer, plane: planeOver(g, inside, ground) } });
+      found.push({ cells: inside, roof: { outer, plane: planeOver(g, inside, ground), bounded: true } });
     }
   }
   found.sort((a, b) => b.cells.length - a.cells.length);
@@ -175,11 +187,11 @@ export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number):
 }
 
 /** A plane for some cells: the best fit to their heights away from their edges (where the heights blur), or flat at their middle. */
-function planeOver(g: Grid, cells: number[], ground: number): RoofIn['plane'] {
-  const { n } = g;
+function planeOver(g0: Grid, cells: number[], ground: number): RoofIn['plane'] {
+  const { n } = g0;
   const set = new Set(cells);
   const inner = cells.filter((k) => [1, -1, n, -n].every((d) => set.has(k + d)));
-  let pts = (inner.length >= 12 ? inner : cells).map((k) => ({ ...cellXY(g, k % n, (k - (k % n)) / n), z: g.z[k] - ground }));
+  let pts = (inner.length >= 12 ? inner : cells).map((k) => ({ ...cellXY(g0, k % n, (k - (k % n)) / n), z: g0.z[k] - ground }));
   let plane = fitPlane(pts.map((p) => p.x), pts.map((p) => p.y), pts.map((p) => p.z));
   let rms = Infinity;
   // Twice: fit, then leave out the heights well off the fit (the edge of the roof beside it, a vent) and fit again.
@@ -197,7 +209,17 @@ function planeOver(g: Grid, cells: number[], ground: number): RoofIn['plane'] {
   const rmsFlat = Math.sqrt(zs.reduce((s, v) => s + (v - mean) ** 2, 0) / zs.length);
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   if (plane && rms <= FIT_RMS_M && rms <= 0.75 * rmsFlat && Math.hypot(plane.a, plane.b) <= Math.tan((MAX_PITCH * Math.PI) / 180)) {
-    return { a: r3(plane.a), b: r3(plane.b), c: r3(plane.c) };
+    // How far the cells reach down the slope.
+    const g = Math.hypot(plane.a, plane.b);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const k of cells) {
+      const p = cellXY(g0, k % n, (k - (k % n)) / n);
+      const t = g > 1e-6 ? (p.x * plane.a + p.y * plane.b) / g : 0;
+      lo = Math.min(lo, t);
+      hi = Math.max(hi, t);
+    }
+    if (g <= 1e-6 || hi - lo >= MIN_RUN_M) return { a: r3(plane.a), b: r3(plane.b), c: r3(plane.c) };
   }
   return { a: 0, b: 0, c: r3(zs[Math.floor(zs.length / 2)]) };
 }

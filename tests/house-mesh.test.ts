@@ -315,3 +315,58 @@ describe('the wall between a roof and a lower one', () => {
     for (const s of across) expect(Math.abs(s.x0 + 0.4)).toBeLessThan(0.11);
   });
 });
+
+describe('a low roof found from the heights', () => {
+  // The house above with a single-storey part behind its west half (x -5 to 0, y 3.5 to 6.5). A flat roof was found from the heights
+  // over the west 2.5 m of it only.
+  const big = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: 3.5 }, { x: 0, y: 3.5 }, { x: 0, y: 6.5 }, { x: -5, y: 6.5 }];
+  const found = [{ x: -5, y: 3.5 }, { x: -2.5, y: 3.5 }, { x: -2.5, y: 6.5 }, { x: -5, y: 6.5 }];
+  it('is drawn only where it was found, not carried on over what lies beside it', () => {
+    const h = buildHouse(big, [south, north, { outer: found, plane: { a: 0, b: 0, c: 2.6 }, bounded: true }]);
+    expect(h.heightAt({ x: -4, y: 5 })).toBeCloseTo(2.6, 5);
+    // Half a metre beside it nothing low was found: the house's back slope carries on there.
+    expect(h.heightAt({ x: -2, y: 6 })).toBeCloseTo(ridge - 6 * t, 5);
+    expect(h.heightAt({ x: -1, y: 5 })).toBeCloseTo(ridge - 5 * t, 5);
+  });
+  it('a measured roof, though, is carried on to what lies nearest it', () => {
+    const h = buildHouse(big, [south, north, { outer: found, plane: { a: 0, b: 0, c: 2.6 } }]);
+    expect(h.heightAt({ x: -2, y: 6 })).toBeCloseTo(2.6, 5);
+  });
+});
+
+describe('the strips between a lower roof and the next', () => {
+  // A detached house as it was measured: the main roof to the west (ridge east-west), and down its east side a wing with its own
+  // gabled roof, a porch roof at the wing's south end and a low flat roof at its north end. The patches are ragged and stop short
+  // of each other, and the roof has eaves, as the page draws it.
+  const P = (v: number[][]) => v.map(([x, y]) => ({ x, y }));
+  const ring = P([[-7.89, -5.66], [3.59, -5.66], [3.59, 5.44], [-1.67, 5.44], [-1.67, 3.86], [-7.89, 3.86]]);
+  const mainBack = { outer: P([[-1.23, -1.01], [-1.21, 2.52], [-0.37, 2.51], [-0.52, 2.1], [0.04, 1.9], [0.84, 3.52], [0.46, 3.66], [0.12, 2.72], [-0.44, 2.92], [-0.72, 3.81], [-4.77, 3.84], [-5.61, 4.14], [-5.62, 3.06], [-6.75, 3.69], [-6.35, 4.08], [-7.47, 4.08], [-8.09, 2.9], [-8.12, -0.98]]), plane: { a: 0, b: -0.7493, c: 8.7812 } };
+  const mainFront = { outer: P([[-1.41, -5.95], [-1.39, -2.69], [-1.63, -2.18], [-1.17, -1.01], [-8.07, -0.98], [-7.81, -0.98], [-8.13, -2.96], [-8.15, -5.92]]), plane: { a: 0, b: 0.7261, c: 10.2462 } };
+  const wingBack = { outer: P([[-0.5, -0.23], [3.74, -0.25], [3.75, 1.63], [3.08, 2.08], [2.49, 1.02], [1.07, 2.38], [0.55, 2.14], [0.22, 1.2], [-0.85, 1.79], [-1.2, -0.23]]), plane: { a: 0, b: -0.6875, c: 7.173 } };
+  const wingFront = { outer: P([[3.84, -3.92], [3.85, -0.25], [-0.84, -0.23], [-0.85, -1.57], [0.13, -1.58], [0.77, -2.62], [1.4, -2.62], [1.99, -1.56], [2.55, -1.77], [3.53, -3.18], [3.33, -3.74]]), plane: { a: 0, b: 0.7527, c: 7.5171 } };
+  const porch = { outer: P([[1.07, -5.73], [3.48, -5.7], [3.45, -4], [3.12, -4.43], [1.05, -4.46]]), plane: { a: 0, b: 0.9377, c: 8.799 } };
+  const flat = { outer: P([[-2.27, 3.9], [3.73, 3.9], [3.73, 5.5], [-2.27, 5.5]]), plane: { a: 0, b: 0, c: 3.933 }, bounded: true };
+  const h = buildHouse(ring, [mainBack, mainFront, wingBack, wingFront, porch, flat], { eaves: ring.map(() => 0.22) });
+  const at = (r: { plane: { a: number; b: number; c: number } }, x: number, y: number) => r.plane.a * x + r.plane.b * y + r.plane.c;
+  it('no fin of the main roof stands between the porch roof and the wing’s roof', () => {
+    // The porch roof's rectangle ends 0.4 m short of the wing's. The main roof's front slope, carried on there, would stand 2 m over both.
+    for (const x of [0.5, 1, 2, 3]) {
+      const y = -3.68;
+      expect(at(mainFront, x, y) - Math.max(at(porch, x, y), at(wingFront, x, y))).toBeGreaterThan(2);
+      const top = h.heightAt({ x, y });
+      expect(Math.min(Math.abs(top - at(porch, x, y)), Math.abs(top - at(wingFront, x, y)))).toBeLessThan(0.01);
+    }
+  });
+  it('the main roof stays where it was measured, and the lower roofs where they were', () => {
+    expect(h.heightAt({ x: -4, y: 1 })).toBeCloseTo(at(mainBack, -4, 1), 5);
+    expect(h.heightAt({ x: -4, y: -3 })).toBeCloseTo(at(mainFront, -4, -3), 5);
+    expect(h.heightAt({ x: -0.5, y: 2.4 })).toBeCloseTo(at(mainBack, -0.5, 2.4), 5);
+    expect(h.heightAt({ x: 2, y: -4.8 })).toBeCloseTo(at(porch, 2, -4.8), 5);
+    expect(h.heightAt({ x: 2, y: -2 })).toBeCloseTo(at(wingFront, 2, -2), 5);
+    expect(h.heightAt({ x: 1, y: 4.6 })).toBeCloseTo(3.933, 5);
+  });
+  it('the low flat roof is not carried on over the end of the wing’s roof', () => {
+    // Between the wing's roof and the flat roof nothing low was found: it is not the flat roof's, though that is the nearest patch.
+    expect(h.heightAt({ x: 2, y: 3.4 })).toBeGreaterThan(3.933 + 0.5);
+  });
+});
