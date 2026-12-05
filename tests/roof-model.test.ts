@@ -11,14 +11,23 @@ import { usableAspect } from '@/lib/estimator/roof';
  * our half of a shared stack on the ridge at the east party wall; a flue the same size part-way down the north slope; a stack a
  * metre square as a measurement shows it, its sides blurred out over 0.3 m either way; a low wide gablet part-way down the north
  * slope; and next door to the east either the same roof carrying on with the rest of that stack, or a house two metres taller.
+ * And stacks as the test houses showed them: one `beside` the ridge, its top as high as the other slope carried on over it; one
+ * on a `parapet` along the east gable; a `tall` one, the heights smeared down one side of it; a `broad` one on the ridge and one
+ * low on the south slope by the `eaves`, both blurred at the foot; a narrow one `across` the ridge; and a `block` with a level top
+ * on the south slope, which may be no stack at all. And what is no stack: a metre of the ridge under a rounded `cap`, a parapet
+ * with only a finial on it, and the `coping` of a wall running down the slope.
  */
 type Dormer = { x: number; w: number; tall: number; front?: number };
-function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; soft?: boolean; gablet?: boolean; next?: 'same' | 'taller' } = {}) {
+type Block = { x0: number; x1: number; y0: number; y1: number; clear: number };
+function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]; bump?: boolean; strip?: boolean; lift?: number; stack?: boolean; half?: boolean; flue?: boolean; soft?: boolean; gablet?: boolean; next?: 'same' | 'taller'; beside?: boolean; cap?: boolean; parapet?: 'stack' | 'finial'; coping?: boolean; tall?: boolean; broad?: boolean; eaves?: boolean; across?: { over: number; from: number; to: number }; block?: Block } = {}) {
   const n = 120;
   const cell = 0.2;
   const g: Grid = { n, cell, z: new Float32Array(n * n), ok: new Uint8Array(n * n), flux: new Float32Array(n * n).fill(1000) };
   const rgb = new Uint8Array(n * n * 3).fill(90);
   const t = Math.tan((35 * Math.PI) / 180);
+  // How much of the height of a stack `w` m square a measurement shows `d` m from its middle: all of it within 0.2 m of its sides,
+  // half of it at them, none 0.3 m outside them.
+  const shown = (d: number, w: number) => Math.min(1, Math.max(0, 0.5 - (d - w / 2) / 0.6));
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
@@ -35,13 +44,35 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
         if (opts.half && Math.abs(x - 4.8) <= 0.15 && Math.abs(y) <= 0.45) g.z[k] = 25 + 3.5 * t + 0.9;
         // A flue the same size part-way down the north slope, standing 0.9 m clear of it.
         if (opts.flue && Math.abs(x + 2.4) <= 0.15 && Math.abs(y - 1.8) <= 0.45) g.z[k] += 0.9;
-        // A stack a metre square at (-2.5, 1.1), its level top 1.5 m over the roof under its middle, as a measurement shows it:
-        // all of its height within 0.2 m of its sides, half of it at them, none 0.3 m outside them.
-        if (opts.soft) {
-          const d = Math.max(Math.abs(x + 2.5), Math.abs(y - 1.1));
-          const top = 25 + (3.5 - 1.1) * t + 1.5;
-          g.z[k] += (top - g.z[k]) * Math.min(1, Math.max(0, 0.5 - (d - 0.5) / 0.6));
+        // A stack a metre square at (-2.5, 1.1), its level top 1.5 m over the roof under its middle, as a measurement shows it.
+        if (opts.soft) g.z[k] += (25 + (3.5 - 1.1) * t + 1.5 - g.z[k]) * shown(Math.max(Math.abs(x + 2.5), Math.abs(y - 1.1)), 1);
+        // A stack 1 m by 0.8 m on the south slope right beside the ridge, its top just as high as the north slope carried on over it.
+        if (opts.beside && Math.abs(x - 1.5) <= 0.5 && y < 0 && y >= -0.8) g.z[k] = 25 + (3.5 - y) * t;
+        // A metre of the ridge under a rounded cap: the first two rows of heights south of it lie on the north slope carried on.
+        if (opts.cap && Math.abs(x - 1.5) <= 0.5 && y < 0 && y >= -0.4) g.z[k] = 25 + (3.5 - y) * t;
+        // A parapet along the east gable, 0.4 m wide and 0.6 m over the roof, and on it a stack 0.8 m square part-way down the
+        // south slope, its top 0.9 m over the ridge; or only a finial, one cell of the heights 0.3 m higher.
+        if (opts.parapet && x >= 4.6) g.z[k] += 0.6;
+        if (opts.parapet === 'stack' && x >= 4.2 && Math.abs(y + 1.6) <= 0.4) g.z[k] = 25 + 3.5 * t + 0.9;
+        if (opts.parapet === 'finial' && Math.abs(x - 4.7) < 0.1 && Math.abs(y + 1.5) < 0.1) g.z[k] += 0.3;
+        // The coping of a wall running 2.4 m down the south slope from the ridge, 0.6 m wide: 0.35 m over the roof, and 0.6 m
+        // for its top metre.
+        if (opts.coping && x >= 1 && x <= 1.6 && y < 0 && y >= -2.4) g.z[k] += y >= -1 ? 0.6 : 0.35;
+        // A tall stack 1.2 m square at (-2.6, 1.6), 3.6 m over the roof under its middle, the heights smeared down its east side
+        // over 0.6 m: two thirds of its height beside it, falling to just over half.
+        if (opts.tall) {
+          const top = 25 + (3.5 - 1.6) * t + 3.6;
+          if (Math.abs(x + 2.6) <= 0.6 && Math.abs(y - 1.6) <= 0.6) g.z[k] = top;
+          else if (x > -2 && x < -1.4 && Math.abs(y - 1.6) <= 0.6) g.z[k] += (top - g.z[k]) * (0.66 - 0.3 * (x + 1.9));
         }
+        // A broad stack on the ridge at (-2.5, 0.1), 1.4 m square and 1.2 m over the ridge, as a measurement shows it.
+        if (opts.broad) g.z[k] += (25 + 3.5 * t + 1.2 - g.z[k]) * shown(Math.max(Math.abs(x + 2.5), Math.abs(y - 0.1)), 1.4);
+        // A stack a metre square low on the south slope at (2.5, -2.7), its top 0.4 m over the ridge, as a measurement shows it.
+        if (opts.eaves) g.z[k] += (25 + 3.5 * t + 0.4 - g.z[k]) * shown(Math.max(Math.abs(x - 2.5), Math.abs(y + 2.7)), 1);
+        // A stack 0.8 m wide across the ridge at x = 2.6, from y = `from` to `to`, standing `over` m over the ridge.
+        if (opts.across && Math.abs(x - 2.6) <= 0.4 && y >= opts.across.from && y <= opts.across.to) g.z[k] = 25 + 3.5 * t + opts.across.over;
+        // A block on the south slope with a level top, `clear` m over the slope at its uphill side.
+        if (opts.block && x >= opts.block.x0 && x <= opts.block.x1 && y >= opts.block.y0 && y <= opts.block.y1) g.z[k] = 25 + (3.5 + opts.block.y1) * t + opts.block.clear;
         // A gablet over a window: 1.4 m by 1.2 m part-way down the north slope, standing 0.8 m clear of it.
         if (opts.gablet && Math.abs(x + 2.5) <= 0.7 && Math.abs(y - 1.7) <= 0.6) g.z[k] += 0.8;
         for (const d of opts.dormers ?? []) {
@@ -72,7 +103,20 @@ function darken(g: Grid, rgb: Uint8Array, where: (x: number, y: number) => boole
     if (where(x, y)) rgb.fill(30, (j * g.n + i) * 3, (j * g.n + i) * 3 + 3);
   }
 }
+/** Paints the picture wherever `where` says, in one grey (white glass in the sun unless told otherwise) or a colour. */
+function paint(g: Grid, rgb: Uint8Array, where: (x: number, y: number) => boolean, colour: number | [number, number, number] = 200) {
+  for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {
+    const { x, y } = cellXY(g, i, j);
+    if (where(x, y)) rgb.set(typeof colour === 'number' ? [colour, colour, colour] : colour, (j * g.n + i) * 3);
+  }
+}
 const three: Dormer[] = [{ x: -3, w: 1.8, tall: 1.4 }, { x: 0, w: 1.8, tall: 1.4 }, { x: 3, w: 1.8, tall: 1.4 }];
+/** The size and place of an object's outline on the plan. */
+const box = (o: { outline: { x: number; y: number }[] }) => {
+  const xs = o.outline.map((p) => p.x);
+  const ys = o.outline.map((p) => p.y);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), w: Math.max(...xs) - Math.min(...xs), d: Math.max(...ys) - Math.min(...ys) };
+};
 
 describe('the roof model', () => {
   it('finds the two planes of a gable roof, its eaves and two storeys', () => {
@@ -242,6 +286,148 @@ describe('the roof model', () => {
     const m = buildRoofModel(g, detectFaces(g));
     expect(m.objects.filter((o) => o.kind === 'chimney')).toHaveLength(0);
     expect(m.objects.map((o) => o.kind)).toContain('raised');
+  });
+  it('finds a stack beside the ridge whose top is as high as the other slope carried on over it', () => {
+    // The plane finding takes such a top for more of the other slope, past the ridge; and it is pale in the picture.
+    const { g, rgb } = house({ beside: true });
+    paint(g, rgb, (x, y) => Math.abs(x - 1.5) <= 0.5 && y < 0 && y >= -0.8);
+    const m = buildRoofModel(g, detectFaces(g), { rgb });
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    // It stands on the south slope, where it is, and the north slope stops at the ridge.
+    expect(ch[0].plane).toBe(m.planes.find((p) => p.bearing === 180)!.id);
+    const b = box(ch[0]);
+    expect(b.x0).toBeCloseTo(1, 1);
+    expect(b.x1).toBeCloseTo(2, 1);
+    expect(b.y0).toBeCloseTo(-0.8, 1);
+    expect(b.y1).toBeLessThanOrEqual(0);
+    expect(Math.max(...m.planes.find((p) => p.bearing === 0)!.outer.map((p) => -p.y))).toBeLessThan(0.3);
+    // Its pale top is not a roof window lying flat in the roof.
+    expect(m.objects.filter((o) => o.kind === 'skylight')).toHaveLength(0);
+    expect(m.planes).toHaveLength(2);
+  });
+  it('but a cell or two past the ridge, where it is capped and rounded, is the ridge and nothing standing on the roof', () => {
+    const { g } = house({ cap: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    expect(m.objects).toHaveLength(0);
+    expect(m.planes).toHaveLength(2);
+  });
+  it('finds a stack standing on a parapet along the edge of the roof, apart from the parapet', () => {
+    const { g } = house({ parapet: 'stack' });
+    const m = buildRoofModel(g, detectFaces(g));
+    // One long patch along the gable in the heights; the stack is drawn as the stack it is, 0.8 m square and 2 m tall...
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    const b = box(ch[0]);
+    expect(b.x0).toBeCloseTo(4.2, 1);
+    expect(b.x1).toBeCloseTo(5, 1);
+    expect(b.y0).toBeCloseTo(-2, 1);
+    expect(b.y1).toBeCloseTo(-1.2, 1);
+    expect(ch[0].heightM).toBeCloseTo(2, 1);
+    // ...and the parapet either side of it is a low part of the roof's edge, which the panels keep off.
+    const low = m.objects.filter((o) => o.kind === 'raised');
+    expect(low).toHaveLength(2);
+    for (const o of low) expect(o.heightM).toBeCloseTo(0.6, 1);
+    expect(m.objects).toHaveLength(3);
+    // With only a finial on it (one cell of the heights a little higher), the parapet stays the one strip it is.
+    const bare = house({ parapet: 'finial' });
+    const strip = buildRoofModel(bare.g, detectFaces(bare.g)).objects;
+    expect(strip.map((o) => o.kind)).toEqual(['raised']);
+    expect(box(strip[0]).d).toBeGreaterThan(7);
+  });
+  it('does not take the higher end of a low wall’s coping for a stack: the heights blur a stack out 0.6 m a side at most', () => {
+    const { g } = house({ coping: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    // Its top metre stands half as high again as the rest, as a stack does over the blur at its foot; but the rest runs on 1.4 m.
+    expect(m.objects.map((o) => o.kind)).toEqual(['raised']);
+    expect(box(m.objects[0]).d).toBeCloseTo(2.4, 1);
+  });
+  it('draws a tall stack as wide as it is near its top, not as wide as the heights smear it lower down', () => {
+    const { g } = house({ tall: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    // The smear down its east side stands over half as high as the stack; within a metre of the top there is only the stack.
+    const b = box(ch[0]);
+    expect(b.w).toBeCloseTo(1.2, 1);
+    expect(b.d).toBeCloseTo(1.2, 1);
+    expect((b.x0 + b.x1) / 2).toBeCloseTo(-2.6, 1);
+    expect(ch[0].heightM).toBeCloseTo(3.6, 1);
+    expect(m.objects).toHaveLength(1);
+  });
+  it('takes a broad stack on the ridge for a chimney, as big as its body: the blur round its foot does not make it a dormer', () => {
+    const { g } = house({ broad: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    // What stands clear of the roof is 2 m each way: too big for a stack, big enough for a dormer.
+    expect(m.objects.filter((o) => o.kind === 'dormer')).toHaveLength(0);
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    expect(ch[0].areaM2).toBeGreaterThan(3);
+    const b = box(ch[0]);
+    expect(b.w).toBeCloseTo(1.4, 1);
+    expect(b.d).toBeCloseTo(1.4, 1);
+    // 1.2 m over the ridge, and a little more over the roof under its middle.
+    expect(ch[0].heightM).toBeCloseTo(1.3, 1);
+    expect(m.planes).toHaveLength(2);
+  });
+  it('takes a tall stack low on a slope for a chimney, not a dormer: no dormer that high is so shallow from front to back', () => {
+    const { g } = house({ eaves: true });
+    const m = buildRoofModel(g, detectFaces(g));
+    // A window wide where it rises from the roof, the slope carrying on above it; but a dormer's roof runs back level to meet
+    // the slope, and one standing 2.4 m at its front would run back over 3 m.
+    expect(m.objects.filter((o) => o.kind === 'dormer')).toHaveLength(0);
+    const ch = m.objects.filter((o) => o.kind === 'chimney');
+    expect(ch).toHaveLength(1);
+    const b = box(ch[0]);
+    expect(b.w).toBeCloseTo(1, 1);
+    expect(b.d).toBeCloseTo(1, 1);
+    expect(ch[0].heightM).toBeCloseTo(2.3, 1);
+    // Nor is a stack 1.2 m wide and 1.8 m up the slope, 3 m tall at its front (a party wall's): too narrow for the first test
+    // of a dormer, big enough for the second, and as shallow for its height.
+    const long = house({ block: { x0: -3.2, x1: -2, y0: -3.4, y1: -1.6, clear: 1.72 } });
+    expect(buildRoofModel(long.g, detectFaces(long.g)).objects.map((o) => o.kind)).toEqual(['chimney']);
+    // A real dormer the same width is still a dormer.
+    const d = house({ dormers: [{ x: 2.5, w: 1.4, tall: 1.4 }] });
+    expect(buildRoofModel(d.g, detectFaces(d.g)).objects.map((o) => o.kind)).toEqual(['dormer']);
+  });
+  it('takes a narrow stack across the ridge for a chimney from three quarters of a metre over it, and up to 3 m long', () => {
+    const kinds = (across: { over: number; from: number; to: number }) => {
+      const { g } = house({ across });
+      return buildRoofModel(g, detectFaces(g)).objects.map((o) => o.kind);
+    };
+    // The heights take a little off the top of a stack: 0.85 m over the ridge is on it, and so can be longer than one on a slope.
+    expect(kinds({ over: 0.85, from: -1.2, to: 1.2 })).toEqual(['chimney']);
+    // A party wall's stack with its row of pots, 3 m long.
+    expect(kinds({ over: 1.2, from: -1.4, to: 1.6 })).toEqual(['chimney']);
+    // Longer than that it is a wall, or a higher part of the roof.
+    expect(kinds({ over: 1.2, from: -1.8, to: 1.8 })).toEqual(['raised']);
+    // And what is under half a metre over the ridge and as long is not on the ridge at all.
+    expect(kinds({ over: 0.4, from: -1.2, to: 1.2 })).toEqual(['raised']);
+  });
+  it('a chimney carries its smoke clear of the roof: what is lower than the ridge and not well over the slope behind it is not one', () => {
+    const kinds = (block: Block) => {
+      const { g } = house({ block });
+      const m = buildRoofModel(g, detectFaces(g));
+      // Whatever it is, the panels keep off it.
+      const at = Math.floor(g.n / 2 - (block.y0 + block.y1) / 2 / g.cell) * g.n + Math.floor((block.x0 + block.x1) / 2 / g.cell + g.n / 2);
+      expect(m.keepOut[at]).toBe(1);
+      return m.objects.map((o) => o.kind);
+    };
+    // A block 0.8 m by 1 m low on the south slope: 0.9 m over the slope behind it, it is a stack; half a metre, a low part of the roof.
+    expect(kinds({ x0: -3, x1: -2.2, y0: -3, y1: -2, clear: 0.9 })).toEqual(['chimney']);
+    expect(kinds({ x0: -3, x1: -2.2, y0: -3, y1: -2, clear: 0.5 })).toEqual(['raised']);
+    // Near the top of the slope, with its top level with the ridge (to within 0.3 m), it is a stack again, little as it stands
+    // over the slope behind it: it is as high as the roof goes.
+    expect(kinds({ x0: -3, x1: -2.2, y0: -1.2, y1: -0.4, clear: 0.2 })).toEqual(['chimney']);
+  });
+  it('nor what stands at the very edge of the roof, lower than the ridge: next door’s roof or the wall between, showing over the edge', () => {
+    const kinds = (block: Block) => {
+      const { g } = house({ block });
+      return buildRoofModel(g, detectFaces(g)).objects.map((o) => o.kind);
+    };
+    // 0.6 m square and 0.95 m over the slope behind it: at the corner of the roof it is no stack; 0.6 m in from both edges it is.
+    expect(kinds({ x0: 4.4, x1: 5, y0: -3.6, y1: -3, clear: 0.95 })).toEqual(['raised']);
+    expect(kinds({ x0: 3.8, x1: 4.4, y0: -3, y1: -2.4, clear: 0.95 })).toEqual(['chimney']);
   });
   it('finds a skylight from the picture', () => {
     const { g, rgb } = house({ skylight: true });

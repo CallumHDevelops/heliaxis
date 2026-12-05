@@ -55,8 +55,11 @@ export type RoofModel = {
 export type Rgb = Uint8Array;
 
 const RAISED_M = 0.3;
-/** What stands this far (m) over the highest of the slope it is on is on the ridge or the wall at its top, not out of the slope. */
-const OVER_RIDGE_M = 1;
+/** Something standing up from the roof, not just lifted a little by the blur of what stands beside it, stands this far (m) clear of it. */
+const STANDS_M = 0.8;
+/** What stands this far (m) over the highest of the slope it is on is on the ridge or the wall at its top, not out of the slope: no
+ *  dormer's roof goes over the ridge. (Under a metre, as the heights take a little off the top of a stack.) */
+const OVER_RIDGE_M = 0.75;
 /** What is too small to be told from a vent by its size is a chimney stack if it stands this far (m) over the top of its slope. */
 const OVER_RIDGE_SMALL_M = 0.5;
 /** What is this wide (m) both ways and stands less than this clear of its slope is too squat for a chimney stack. */
@@ -65,6 +68,25 @@ const SQUAT_M = 1;
 const STACK_MIN_M = 0.45;
 /** The most (m²) that can stand as high as our part of a shared stack close by it: the rest of the stack, over the party wall. */
 const REST_OF_STACK_M2 = 2.5;
+/** The heights blur and smear a stack out at its foot by this much (m) a side at most; what spreads further has low parts of its own. */
+const FOOT_BLUR_M = 0.6;
+/** A stack's sides are taken half way up it, or this far (m) under its top where that is higher: the smear at the foot of a tall
+ *  stack reaches further up it. */
+const BODY_UNDER_TOP_M = 1;
+/**
+ * A chimney carries its smoke clear of the roof: its top is as high as the ridge of the slope it stands on (to within `asHigh` m),
+ * or stands `clear` m over the slope on its uphill side (the building rules ask a metre; the heights take a little off). What
+ * does neither is a low part of the roof. And what stands at the very edge of our roof (`edge` of it or more) lower than the ridge
+ * is next door's roof or the wall between us, showing over the edge.
+ */
+const SMOKE = { asHigh: 0.3, clear: 0.75, edge: 0.5 };
+/** A dormer's roof runs back level from its front to meet the slope. The heights show it at least this share of that way back. */
+const DORMER_BACK = 0.55;
+/** The least (m²) of a face found standing over the next slope, past the ridge between them, that is something standing there. */
+const PAST_RIDGE_M2 = 0.4;
+/** A low strip along the edge of the roof, told apart from a stack that stands on that edge: at least this much (m²) of the patch,
+ *  further than `foot` m from what stands up, and `share` of it within `reach` m of the edge. */
+const EDGE_STRIP = { area: 0.4, foot: 0.4, share: 0.7, reach: 0.4 };
 const STOREY_M = 2.6;
 /**
  * Panels already fitted, as the picture shows them: a dark patch of at least `area` m² on one plane, a module's shorter side
@@ -124,9 +146,9 @@ function fill(cells: number[], n: number): number {
 }
 
 /**
- * The roof model from the grid and its faces. `faces` is changed where a face turns out to be part of another: the strip of a slope
- * between a row of dormers joins that slope (so whatever is done with the faces after this, the panels laid on them included,
- * sees the roof as it is).
+ * The roof model from the grid and its faces. `faces` is changed where a face turns out to be part of another (the strip of a slope
+ * between a row of dormers joins that slope) or to run on past its ridge over something standing there (which is taken out of it),
+ * so whatever is done with the faces after this, the panels laid on them included, sees the roof as it is.
  */
 export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null; clearance?: number } = {}): RoofModel {
   const { n, cell } = g;
@@ -135,12 +157,68 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
   for (const f of faces) for (const k of f.cells) label[k] = f.id;
   const byId = new Map(faces.map((f) => [f.id, f]));
 
+  // A roof plane stops at its ridge. Where the top of something standing just past the ridge happens to be as high as the plane
+  // carried on over it, the plane finding takes it for more of that plane: a stack beside the ridge is half hidden so. Two faces
+  // meet at a ridge or a hip where each lies under the other's plane carried on over it; a cell of one that stands well over the
+  // other's plane, past the line where they cross, is not roof of either but something standing on the other. Where there is a
+  // patch of such cells (the ridge itself, capped and a little rounded, gives only a cell or two), they are taken out of their
+  // face, to be measured from the slope they stand on.
+  const past = new Map<number, number>();
+  {
+    const under = new Map<string, boolean>();
+    // Nearly all of a face lies under another's plane.
+    const liesUnder = (F: Face, G: Face) => {
+      const key = `${F.id} under ${G.id}`;
+      let u = under.get(key);
+      if (u === undefined) {
+        let below = 0;
+        for (const k of F.cells) { const { x, y } = cellXY(g, k % n, (k - (k % n)) / n); if (planeZ(F, x, y) < planeZ(G, x, y)) below++; }
+        u = below >= 0.9 * F.cells.length;
+        under.set(key, u);
+      }
+      return u;
+    };
+    const r3 = Math.round(0.6 / cell);
+    const over = new Int32Array(N).fill(-1);
+    const on = new Uint8Array(N);
+    for (const F of faces) {
+      for (const k of F.cells) {
+        if (!Number.isFinite(g.z[k])) continue;
+        const i = k % n;
+        const j = (k - i) / n;
+        const { x, y } = cellXY(g, i, j);
+        const zF = planeZ(F, x, y);
+        for (let dj = -r3; dj <= r3 && !on[k]; dj++) for (let di = -r3; di <= r3 && !on[k]; di++) {
+          const ni = i + di;
+          const nj = j + dj;
+          if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
+          const l = label[nj * n + ni];
+          if (l < 0 || l === F.id) continue;
+          const G = byId.get(l)!;
+          const zG = planeZ(G, x, y);
+          if (zF - zG > RAISED_M && g.z[k] - zG > RAISED_M && liesUnder(F, G) && liesUnder(G, F)) { on[k] = 1; over[k] = G.id; }
+        }
+      }
+    }
+    for (const comp of components(on, n)) {
+      if (comp.length * cell * cell >= PAST_RIDGE_M2) for (const k of comp) past.set(k, over[k]);
+    }
+    for (const F of faces) {
+      const kept = F.cells.filter((k) => !past.has(k));
+      if (kept.length === F.cells.length) continue;
+      F.areaM2 *= kept.length / F.cells.length;
+      F.cells = kept;
+    }
+    for (const k of past.keys()) label[k] = -1;
+  }
+
   // The face each roof cell belongs with: its own, or the nearest face within 1.4 m for the cells no face claimed (ridges, chimneys).
   const R = Math.round(1.4 / cell);
   const near = new Int32Array(N).fill(-1);
   for (let k = 0; k < N; k++) {
     if (!g.ok[k]) continue;
     if (label[k] >= 0) { near[k] = label[k]; continue; }
+    if (past.has(k)) { near[k] = past.get(k)!; continue; }
     const i = k % n;
     const j = (k - i) / n;
     let best = -1;
@@ -374,15 +452,52 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     for (const k of cells) votes.set(near[k], (votes.get(near[k]) ?? 0) + 1);
     return [...votes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null;
   };
+  // Along the edge of our roof the heights often show a low strip standing up: the wall between us and next door, or next door's
+  // roof a little higher. A stack on that edge is joined to it into one long patch, too long for a stack. So a patch that is both
+  // is taken apart: what stands up (with the foot the heights blur round it), and the low strip along the edge away from it.
+  const byEdge = (k: number, r: number) => {
+    const i = k % n;
+    const j = (k - i) / n;
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= n || nj >= n || !g.ok[nj * n + ni]) return true;
+    }
+    return false;
+  };
+  const apart = (comp: number[]): number[][] => {
+    // What stands up: at least half as high as the highest of the patch (a strip beside a tall stack is lifted more).
+    const most = Math.max(...comp.map((k) => rise[k]));
+    const up = comp.filter((k) => rise[k] >= Math.max(STANDS_M, most / 2));
+    if (area(up) < 0.2) return [comp];
+    const foot = Math.round(EDGE_STRIP.foot / cell);
+    const kept = new Uint8Array(N);
+    for (const k of up) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (let dj = -foot; dj <= foot; dj++) for (let di = -foot; di <= foot; di++) {
+        if (i + di >= 0 && j + dj >= 0 && i + di < n && j + dj < n) kept[(j + dj) * n + i + di] = 1;
+      }
+    }
+    const strip = comp.filter((k) => !kept[k]);
+    const reach = Math.round(EDGE_STRIP.reach / cell);
+    if (area(strip) < EDGE_STRIP.area || strip.filter((k) => byEdge(k, reach)).length < EDGE_STRIP.share * strip.length) return [comp];
+    const on = new Uint8Array(N);
+    for (const k of comp) if (kept[k]) on[k] = 1;
+    const stands = components(on, n);
+    on.fill(0);
+    for (const k of strip) on[k] = 1;
+    return [...stands, ...components(on, n)];
+  };
   const pieces: number[][] = [];
-  for (const comp of components(raised, n)) {
+  for (const comp of components(raised, n).flatMap(apart)) {
     if (area(comp) < 4) { pieces.push(comp); continue; }
     const { a: ax } = frame(majority(comp));
     const u = comp.map((k) => { const p = cellXY(g, k % n, (k - (k % n)) / n); return p.x * ax.x + p.y * ax.y; });
     const u0 = Math.min(...u);
     const bins = Math.floor((Math.max(...u) - u0) / cell) + 1;
     const tall = new Array(bins).fill(0);
-    comp.forEach((k, i) => { if (rise[k] >= 0.8) tall[Math.floor((u[i] - u0) / cell)]++; });
+    comp.forEach((k, i) => { if (rise[k] >= STANDS_M) tall[Math.floor((u[i] - u0) / cell)]++; });
     // Runs of bins with something standing up; the bins between are gaps.
     const runOf = new Int32Array(bins).fill(-1);
     let run = -1;
@@ -452,17 +567,31 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
       }
     }
     const slopeAbove = up > 0 && same >= 0.6 * up;
-    // A dormer comes out of its slope below the ridge. Something narrow that stands a metre over the highest of the slope it is on
+    // Its body: where it stands at least half as high as its top (what nearly all of it lies under: not a pot, or an aerial's
+    // mast, over it), or within a metre of that top if it is taller. The heights blur a stack out at its foot, so where it first
+    // rises from the roof it measures up to twice its width; a stack is as big as its body. A patch that spreads much further
+    // than its body has low parts of its own (a roof with slopes, a tree's canopy) and is measured whole.
+    const peak = Math.max(...comp.map((k) => g.z[k]));
+    const zs = comp.map((k) => g.z[k]).sort((p, q) => p - q);
+    const topZ = zs[Math.floor((zs.length - 1) * 0.9)];
+    const level = Math.max(0.5, 1 - BODY_UNDER_TOP_M / h);
+    const core = comp.map((_, m) => m).filter((m) => rise[comp[m]] >= level * (topZ - g.z[comp[m]] + rise[comp[m]]));
+    const cu = core.map((m) => us[m]);
+    const cv = core.map((m) => vs[m]);
+    const blurred = core.length > 0 && wide - (Math.max(...cu) - Math.min(...cu) + cell) <= 2 * FOOT_BLUR_M + 1e-6 && deep - (Math.max(...cv) - Math.min(...cv) + cell) <= 2 * FOOT_BLUR_M + 1e-6;
+    const [bw, bd, ba] = blurred ? [Math.max(...cu) - Math.min(...cu) + cell, Math.max(...cv) - Math.min(...cv) + cell, core.length * cell * cell] : [wide, deep, a];
+    // A dormer comes out of its slope below the ridge. Something narrow that stands well over the highest of the slope it is on
     // stands on the ridge, or on the wall at the top of the slope: a stack, or (too long for one) a row of them or a parapet.
     // Something that high and wide both ways is left to the rules below: a part of the roof with a top of its own.
-    const onRidge = !!f && f.pitch >= 20 && Math.min(wide, deep) <= 1.6 && Math.max(...comp.map((k) => g.z[k])) - ridgeOf(f.id) >= OVER_RIDGE_M;
+    const onRidge = !!f && f.pitch >= 20 && Math.min(bw, bd) <= 1.6 && peak - ridgeOf(f.id) >= OVER_RIDGE_M;
+    // A dormer's roof runs back level from its front to where it meets the slope, so it is deep for its height. A stack is not.
+    const runsBack = !!f && deep >= (DORMER_BACK * (h - RAISED_M)) / Math.tan((f.pitch * Math.PI) / 180);
     // A chimney stack is small both ways; a dormer is at least a window wide and comes out from the roof; a patch too big or too
     // tall for either is a higher part of the roof the plane finding did not take as a plane.
     // Something small that still stands half a metre over the top of a pitched roof is a stack too: a slender one, or the part
     // of a shared one on our side of the party wall. No vent or flue stands over the ridge.
     // Nothing round it stands as high but the rest of the stack next door: something by a higher wall or roof (at the top of a
     // lean-to, say) is the foot of that, not a stack.
-    const peak = Math.max(...comp.map((k) => g.z[k]));
     const stackTop = !!f && f.pitch >= 20 && a >= 0.2 && a < 0.35 && h >= 0.6 && peak - ridgeOf(f.id) >= OVER_RIDGE_SMALL_M && highAround(comp, peak - 0.25) <= REST_OF_STACK_M2;
     let kind: RoofObjectKind;
     if (stackTop) kind = 'chimney';
@@ -472,26 +601,27 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     else if (Math.min(wide, deep) < 0.5) kind = 'raised';
     // A dormer comes out of a pitched roof part-way up it, a window wide and a storey high at most, the slope carrying on above
     // it. What stands clear of the slope can be small (the slope meets its roof at the back, and a pitched one is low at its sides).
-    else if (!onRidge && (f?.pitch ?? 0) >= 20 && slopeAbove && wide >= 1.35 && deep >= 0.8 && h >= 1 && h <= 3.5) kind = 'dormer';
+    else if (!onRidge && (f?.pitch ?? 0) >= 20 && slopeAbove && runsBack && wide >= 1.35 && deep >= 0.8 && h >= 1 && h <= 3.5) kind = 'dormer';
     // A stack is narrow one way at least, or tall: something a metre wide both ways that stands under a metre clear of a slope
     // carrying on above it is a low, wide part of the roof (a gablet over a window, the housing of a roof window), not a chimney.
     else if (!onRidge && slopeAbove && Math.min(wide, deep) >= SQUAT_M && h < SQUAT_M) kind = 'raised';
-    else if (wide <= 1.6 && deep <= 1.6 && a <= 2.6 && ownFaces.size === 0) kind = 'chimney';
+    else if (bw <= 1.6 && bd <= 1.6 && ba <= 2.6 && ownFaces.size === 0) kind = 'chimney';
     // A dormer comes out of the roof by a storey at most; much more is a taller part of the house.
-    else if (!onRidge && wide >= 1.1 && deep >= 0.9 && a >= 1.5) kind = h > 3.5 ? 'raised' : 'dormer';
+    else if (!onRidge && (runsBack || (f?.pitch ?? 0) < 20) && wide >= 1.1 && deep >= 0.9 && a >= 1.5) kind = h > 3.5 ? 'raised' : 'dormer';
     // A stack is small both ways: something long and low (along the eaves, say) is part of the roof, not a chimney. One on the
     // ridge can be longer: a stack shared along a party wall, with a row of pots.
-    else kind = a <= 2.6 && Math.max(wide, deep) <= (onRidge ? 2.8 : 2) ? 'chimney' : 'raised';
+    else kind = ba <= 2.6 && Math.max(bw, bd) <= (onRidge ? 3 : 2) + 1e-6 ? 'chimney' : 'raised';
+    // And a chimney carries its smoke clear of the roof (see SMOKE).
+    if (kind === 'chimney' && f && core.length && peak - ridgeOf(f.id) < -SMOKE.asHigh) {
+      const [um, vUp] = [(Math.min(...cu) + Math.max(...cu)) / 2, Math.min(...cv) - cell / 2];
+      const clear = peak - planeZ(f, um * ax.x + vUp * dx.x, um * ax.y + vUp * dx.y);
+      if (clear < SMOKE.clear || comp.filter((k) => byEdge(k, 1)).length >= SMOKE.edge * comp.length) kind = 'raised';
+    }
     const top = kind === 'dormer' ? topOf(us, comp.map((k) => rise[k]), u0, wide, h) : undefined;
-    // A chimney is drawn as wide as the stack is. The heights blur a stack out at its foot, so where it first rises from the roof
-    // it measures up to twice its width: its sides are taken where it stands half way from the roof under it to its top (what
-    // nearly all of it lies under: not a pot, or an aerial's mast, over it). The panels still keep clear of all of it.
+    // A chimney is drawn as wide as the stack is: its sides are those of its body. The panels still keep clear of all of it.
     let [bu0, bu1, bv0, bv1] = [u0, u1, v0, v1];
     let tall = h;
     if (kind === 'chimney') {
-      const zs = comp.map((k) => g.z[k]).sort((p, q) => p - q);
-      const topZ = zs[Math.floor((zs.length - 1) * 0.9)];
-      const core = comp.map((_, m) => m).filter((m) => rise[comp[m]] >= topZ - g.z[comp[m]]);
       if (core.length) {
         const span = (xs: number[], lo: number, hi: number) => {
           const mid = (Math.min(...xs) + Math.max(...xs)) / 2;
