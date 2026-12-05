@@ -83,16 +83,16 @@ function sunlitHalf(samples: RGB[]): RGB {
 }
 
 /**
- * The colour a roof is drawn. The AI check of the picture names the colour when it ran, and that is used as it is (only kept
- * light and dark enough for the courses to show). Otherwise it is the colour the picture shows over the roof (see roofTone), as
- * it is: the house stands on that picture, and a roof drawn browner or redder than the picture beside it reads as the wrong roof.
- * A plum stays a plum and a dusky pink a dusky pink. Only what no roof is is taken out: a colour stronger than roofs come in is
- * drawn weaker, and a green not at all (see STRONGEST); and the lightness is kept within what shows the courses. `mute` (0 to 1)
- * takes colour out, for the houses next door.
+ * The colour a roof is drawn: the colour the picture shows over the roof (see roofTone), as it is. The house stands on that
+ * picture, and a roof drawn browner or redder than the picture beside it reads as the wrong roof: a plum stays a plum and a
+ * dusky pink a dusky pink. Only what no roof is is taken out: a colour stronger than roofs come in is drawn weaker, and a green
+ * not at all (see STRONGEST); and the lightness is kept within what shows the courses. The colour the AI check of the picture
+ * names is used only where there is no picture to measure: a named colour is a description, and the measured one is the roof.
+ * `mute` (0 to 1) takes colour out, for the houses next door.
  */
 export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: number }): RGB {
   const keep = 1 - clamp(o.mute ?? 0, 0, 1);
-  if (o.ai) {
+  if (!o.picture && o.ai) {
     const { h, s, l } = toHsl(o.ai);
     return fromHsl(h, Math.min(0.6, s) * keep, clamp(l, 0.16, 0.6));
   }
@@ -104,22 +104,13 @@ export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: nu
 const THEIR_MUTE = 0.3;
 
 /**
- * The roof of a house next door is the same roof as ours (the other half of one we share, or one of a row built alike) when the
- * picture shows it within this distance of our roof's colour (red, green and blue each 0 to 255).
- */
-const SAME_ROOF = 24;
-
-/**
  * The colour the roof of a house next door is drawn, from the picture over its own roof (points sampled over it): the colour it
- * is there, a little muted. The other half of a roof we share is then the same roof as ours, a shade quieter. Drawn grey beside
- * our coloured half, as every roof next door once was, one roof read as two materials. Where ours is drawn in the colour the AI
- * check named (`ours.ai`), a roof the picture shows as ours is (`ours.picture`, see SAME_ROOF) takes that colour too: drawn in
- * the picture's colour beside ours in the check's, the halves of one roof would again be two materials.
+ * is there, a little muted. The other half of a roof we share is then the same roof as ours, a shade quieter, since ours is
+ * drawn from the same picture. Drawn grey beside our coloured half, as every roof next door once was, one roof read as two
+ * materials.
  */
-export function theirRoofColour(seen: RGB[], ours: { ai?: RGB | null; picture?: RGB | null } = {}): RGB {
-  const tone = roofTone(seen);
-  const same = !!tone && !!ours.picture && Math.hypot(...tone.map((v, i) => v - ours.picture![i])) <= SAME_ROOF;
-  return roofColour(ours.ai && same ? { ai: ours.ai, mute: THEIR_MUTE } : { picture: tone, mute: THEIR_MUTE });
+export function theirRoofColour(seen: RGB[]): RGB {
+  return roofColour({ picture: roofTone(seen), mute: THEIR_MUTE });
 }
 
 /**

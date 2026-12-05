@@ -60,13 +60,18 @@ describe('the roof colour', () => {
     }
   });
 
-  it('the colour from the AI check wins over the picture, and is not changed', () => {
+  it('the colour measured in the picture wins over the one the AI check names, which is used only with no picture', () => {
     const ai = hexColour('#6a5550');
     expect(ai).toEqual([106, 85, 80]);
-    const out = roofColour({ ai, picture: [134, 106, 127] });
-    out.forEach((v, i) => expect(Math.abs(v - ai![i])).toBeLessThanOrEqual(1));
-    // Even a colour roofs seldom are (a green metal roof): the check looked at the picture.
-    const green = roofColour({ ai: hexColour('#4f6b57'), picture: [134, 106, 127] });
+    // A plum roof the check called a brown: the roof is the plum the picture beside it shows.
+    const plum: RGB = [134, 106, 127];
+    expect(roofColour({ ai, picture: plum })).toEqual(roofColour({ picture: plum }));
+    // With no picture to measure, the named colour, as it is.
+    const named = roofColour({ ai });
+    named.forEach((v, i) => expect(Math.abs(v - ai![i])).toBeLessThanOrEqual(1));
+    expect(roofColour({ ai, picture: null })).toEqual(named);
+    // Even a colour roofs seldom are (a green metal roof), when the check is all there is to go by.
+    const green = roofColour({ ai: hexColour('#4f6b57') });
     expect(green[1]).toBeGreaterThan(green[0]);
     expect(hexColour('6a5550')).toBeNull();
     expect(hexColour('#6a555')).toBeNull();
@@ -133,22 +138,18 @@ describe('the roof colour', () => {
     expect(toHsl(theirRoofColour([])).s).toBeLessThan(0.09);
   });
 
-  it('a house next door the picture shows with a roof like ours takes the AI check\'s colour with ours; one unlike it keeps its own', () => {
+  it('the other half of a roof we share is drawn the hue ours is, a shade quieter, whatever the AI check named', () => {
     // Our half and next door's half of one plum roof, which the AI check named a brown.
     const half = [...Array(40).fill([150, 104, 128] as RGB), ...Array(40).fill([96, 84, 106] as RGB)];
-    const ai = hexColour('#6a5550');
-    const ours = { ai, picture: roofTone(half) };
-    const drawnOurs = toHsl(roofColour(ours));
-    const theirs = toHsl(theirRoofColour(half, ours));
-    // One roof, one material: the hue ours is drawn, a shade quieter. In the picture's plum it would be another roof.
-    expect(Math.abs(theirs.h - drawnOurs.h)).toBeLessThan(3);
-    expect(theirs.s).toBeLessThan(drawnOurs.s);
-    expect(Math.abs(theirs.h - toHsl(theirRoofColour(half)).h)).toBeGreaterThan(20);
-    // A grey slate roof next door is not ours: it keeps the grey the picture shows, whatever the check said of ours.
-    const slate = Array(40).fill([101, 109, 142]) as RGB[];
-    expect(theirRoofColour(slate, ours)).toEqual(theirRoofColour(slate));
-    // With no AI colour, the picture as before.
-    expect(theirRoofColour(half, { picture: roofTone(half) })).toEqual(theirRoofColour(half));
+    const ours = toHsl(roofColour({ ai: hexColour('#6a5550'), picture: roofTone(half) }));
+    const theirs = toHsl(theirRoofColour(half));
+    // One roof, one material: both halves are the plum the picture shows.
+    expect(Math.abs(theirs.h - ours.h)).toBeLessThan(3);
+    expect(theirs.s).toBeLessThan(ours.s);
+    expect(Math.abs(theirs.h - toHsl(hexColour('#6a5550')!).h)).toBeGreaterThan(20);
+    // A grey slate roof next door is not ours: it keeps the grey the picture shows.
+    const slate = toHsl(theirRoofColour(Array(40).fill([101, 109, 142]) as RGB[]));
+    expect(Math.abs(slate.h - ours.h)).toBeGreaterThan(40);
   });
 
   it('a flat roof is the colour the picture shows over it, pale or dark, and dark felt with no picture', () => {

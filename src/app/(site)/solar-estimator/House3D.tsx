@@ -262,7 +262,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const ourSeen = { ai: hexColour(map.review?.colour), picture: covers.tone };
       const ourColour = roofColour(ourSeen);
       // Next door's roofs from the picture over each; one the picture shows as ours is takes the AI check's colour with ours.
-      const theirColours = others.map((o) => theirRoofColour(seenOver(o.planes.map((p) => p.outer)), ourSeen));
+      const theirColours = others.map((o) => theirRoofColour(seenOver(o.planes.map((p) => p.outer))));
       const ourTiles = tileTex(ourColour, 7, map.review?.material === 'slate');
       const theirTiles = theirColours.map((c) => tileTex(c, 11));
       const ourFelt = feltTex(sheetColour(null));
