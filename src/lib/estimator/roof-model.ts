@@ -78,10 +78,12 @@ const BODY_UNDER_TOP_M = 1;
 /**
  * A chimney carries its smoke clear of the roof: its top is as high as the ridge of the slope it stands on (to within `asHigh` m),
  * or stands `clear` m over the slope on its uphill side (the building rules ask a metre; the heights take a little off). What
- * does neither is a low part of the roof. And what stands at the very edge of our roof (`edge` of it or more) lower than the ridge
- * is next door's roof or the wall between us, showing over the edge.
+ * does neither is a low part of the roof. And what stands at the edge of our roof lower than the ridge, where just past the edge
+ * the heights carry on about as high (`beyond` of what lies there no more than `carry` m lower), is next door's roof or the wall
+ * between us, showing over the edge. Where they drop away past it (to the ground, or a lower roof), it is our own stack on our
+ * own outside wall.
  */
-const SMOKE = { asHigh: 0.3, clear: 0.75, edge: 0.5 };
+const SMOKE = { asHigh: 0.3, clear: 0.75, beyond: 0.5, carry: 0.3 };
 /** A dormer's roof runs back level from its front to meet the slope. The heights show it at least this share of that way back. */
 const DORMER_BACK = 0.55;
 /** The least (m²) of a face found standing over the next slope, past the ridge between them, that is something standing there. */
@@ -491,6 +493,23 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     }
     return false;
   };
+  /** Of the heights just past our roof's edge beside some cells, the share that stands about as high as the cell beside it (none
+   *  where the cells are not at the edge). */
+  const carriesOn = (comp: number[]) => {
+    let all = 0;
+    let high = 0;
+    for (const k of comp) {
+      const i = k % n;
+      const j = (k - i) / n;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const q = (j + dj) * n + i + di;
+        if (i + di < 0 || j + dj < 0 || i + di >= n || j + dj >= n || g.ok[q] || !Number.isFinite(g.z[q])) continue;
+        all++;
+        if (g.z[q] >= g.z[k] - SMOKE.carry) high++;
+      }
+    }
+    return all ? high / all : 0;
+  };
   const apart = (comp: number[]): number[][] => {
     // What stands up: at least half as high as the highest of the patch (a strip beside a tall stack is lifted more).
     const most = Math.max(...comp.map((k) => rise[k]));
@@ -668,7 +687,7 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
     if (kind === 'chimney' && f && core.length && peak - ridgeOf(f.id) < -SMOKE.asHigh) {
       const [um, vUp] = [(Math.min(...cu) + Math.max(...cu)) / 2, Math.min(...cv) - cell / 2];
       const clear = peak - planeZ(f, um * ax.x + vUp * dx.x, um * ax.y + vUp * dx.y);
-      if (clear < SMOKE.clear || comp.filter((k) => byEdge(k, 1)).length >= SMOKE.edge * comp.length) kind = 'raised';
+      if (clear < SMOKE.clear || carriesOn(comp) >= SMOKE.beyond) kind = 'raised';
     }
     const top = kind === 'dormer' ? topOf(us, comp.map((k) => rise[k]), u0, wide, h) : undefined;
     // A chimney is drawn as wide as the stack is: its sides are those of its body. The panels still keep clear of all of it.

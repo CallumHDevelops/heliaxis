@@ -447,13 +447,19 @@ describe('the roof model', () => {
     // over the slope behind it: it is as high as the roof goes.
     expect(kinds({ x0: -3, x1: -2.2, y0: -1.2, y1: -0.4, clear: 0.2 })).toEqual(['chimney']);
   });
-  it('nor what stands at the very edge of the roof, lower than the ridge: next door’s roof or the wall between, showing over the edge', () => {
-    const kinds = (block: Block) => {
-      const { g } = house({ block });
+  it('nor what stands at the very edge of the roof, lower than the ridge, where the heights carry on as high past it: next door’s roof or the wall between', () => {
+    const kinds = (block: Block, next?: 'taller') => {
+      const { g } = house({ block, next });
       return buildRoofModel(g, detectFaces(g)).objects.map((o) => o.kind);
     };
-    // 0.6 m square and 0.95 m over the slope behind it: at the corner of the roof it is no stack; 0.6 m in from both edges it is.
-    expect(kinds({ x0: 4.4, x1: 5, y0: -3.6, y1: -3, clear: 0.95 })).toEqual(['raised']);
+    // 0.6 m square and 0.95 m over the slope behind it, on the east edge of the roof: where next door's taller roof carries on
+    // past that edge it is no stack, but where the ground lies past it, it is our own stack on our own outside wall.
+    const edge = { x0: 4.4, x1: 5, y0: -2.6, y1: -2, clear: 0.95 };
+    expect(kinds(edge, 'taller')).toEqual(['raised']);
+    expect(kinds(edge)).toEqual(['chimney']);
+    // So too at the corner of the roof, with the ground past both edges (a stack on a bungalow's side wall, or at the end of an
+    // outrigger); and 0.6 m in from both edges.
+    expect(kinds({ x0: 4.4, x1: 5, y0: -3.6, y1: -3, clear: 0.95 })).toEqual(['chimney']);
     expect(kinds({ x0: 3.8, x1: 4.4, y0: -3, y1: -2.4, clear: 0.95 })).toEqual(['chimney']);
   });
   it('finds a skylight from the picture', () => {
