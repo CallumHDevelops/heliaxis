@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, SUN_WAY, theirRoofColour, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { edgeFade, firstView, fitPlane, fromHsl, gableWindows, hexColour, IN_THE_WAY, inTheWay, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofTone, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, toHsl, viewDistance, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -797,18 +797,90 @@ describe('how far back the camera stands', () => {
   });
 });
 
-describe('fading a house next door that stands in the way', () => {
-  it('fades it once it hides enough of ours, and keeps it faded until it hides little', () => {
-    expect(ghosted(0, false)).toBe(false);
-    expect(ghosted(GHOST.on - 0.01, false)).toBe(false);
-    expect(ghosted(GHOST.on, false)).toBe(true);
-    // Between the two marks it stays as it was: no flicker as the view turns slowly past one of them.
-    const between = (GHOST.on + GHOST.off) / 2;
-    expect(ghosted(between, true)).toBe(true);
-    expect(ghosted(between, false)).toBe(false);
-    expect(ghosted(GHOST.off - 0.01, true)).toBe(false);
-    expect(GHOST.off).toBeLessThan(GHOST.on);
-    expect(GHOST.opacity).toBeGreaterThan(0);
-    expect(GHOST.opacity).toBeLessThan(0.3);
+describe('taking a house next door out of the picture while it stands in the way', () => {
+  // Our house as a camera off one front corner sees it: 60 m2 of its outside turned to the camera, and 20 m2 of a shared wall.
+  const seen = { outside: 60, shared: 20 };
+  const nothing = { outside: 0, shared: 0 };
+
+  it('leaves standing a house that hides nothing, and one beside ours that hides only some of the wall they share', () => {
+    expect(inTheWay(seen, nothing, false)).toBe(false);
+    expect(inTheWay({ outside: 60, shared: 0 }, nothing, false)).toBe(false);
+    // From off the front corner of a terrace: all of the shared wall is behind next door, and that is under a third of what
+    // is turned to the camera with a shared wall counting half.
+    expect(inTheWay(seen, { outside: 0, shared: 20 }, false)).toBe(false);
+  });
+
+  it('takes out a block that hides a corner of our house, long before it hides a third of it', () => {
+    // A tall block close by: a twentieth of the outside is enough. It was left standing, solid, until it hid three tenths.
+    expect(inTheWay(seen, { outside: 60 * IN_THE_WAY.outside.on, shared: 0 }, false)).toBe(true);
+    expect(inTheWay(seen, { outside: 6, shared: 0 }, false)).toBe(true);
+    expect(IN_THE_WAY.outside.on).toBeLessThanOrEqual(0.06);
+    // A sliver is not a corner: the foot of one wall behind a porch.
+    expect(inTheWay(seen, { outside: 1.5, shared: 0 }, false)).toBe(false);
+  });
+
+  it('takes out the house joined on once the camera has come round to its side, where the shared wall is most of what is turned to it', () => {
+    // From next door's side: little of our outside faces the camera, and the wall we share is square to it.
+    const side = { outside: 22, shared: 44 };
+    expect(inTheWay(side, { outside: 0, shared: 44 }, false)).toBe(true);
+    // A shared wall counts for less than an outside one: as much hidden outside wall would be in the way much sooner.
+    expect(IN_THE_WAY.shared).toBeLessThan(1);
+    expect(inTheWay({ outside: 60, shared: 30 }, { outside: 0, shared: 30 }, false)).toBe(false);
+  });
+
+  it('brings it back only when it hides little: it does not come and go as the view turns slowly past a mark', () => {
+    const between = { outside: (60 * (IN_THE_WAY.outside.on + IN_THE_WAY.outside.off)) / 2, shared: 0 };
+    expect(inTheWay(seen, between, true)).toBe(true);
+    expect(inTheWay(seen, between, false)).toBe(false);
+    expect(inTheWay(seen, { outside: 60 * IN_THE_WAY.outside.off * 0.9, shared: 0 }, true)).toBe(false);
+    // The same from next door's side.
+    const side = { outside: 40, shared: 40 };
+    const all = side.outside + side.shared * IN_THE_WAY.shared;
+    const part = (share: number) => ({ outside: 0, shared: (all * share) / IN_THE_WAY.shared });
+    expect(inTheWay(side, part((IN_THE_WAY.all.on + IN_THE_WAY.all.off) / 2), true)).toBe(true);
+    expect(inTheWay(side, part((IN_THE_WAY.all.on + IN_THE_WAY.all.off) / 2), false)).toBe(false);
+    expect(inTheWay(side, part(IN_THE_WAY.all.off * 0.9), true)).toBe(false);
+    expect(IN_THE_WAY.outside.off).toBeLessThan(IN_THE_WAY.outside.on);
+    expect(IN_THE_WAY.all.off).toBeLessThan(IN_THE_WAY.all.on);
+  });
+
+  it('has nothing in the way of a house with none of it turned to the camera', () => {
+    expect(inTheWay(nothing, nothing, false)).toBe(false);
+  });
+});
+
+describe('letting a house next door down into its footprint', () => {
+  it('goes down in about a quarter of a second, and stands up again as quickly: seen to move, not left hanging', () => {
+    // Frames a sixtieth of a second apart.
+    let stands = 1;
+    let frames = 0;
+    while (stands > 0 && frames < 100) {
+      stands = standing(stands, true, 1000 / 60);
+      frames++;
+    }
+    expect(frames).toBeGreaterThan(6);
+    expect(frames).toBeLessThan(24);
+    while (stands < 1 && frames < 200) {
+      stands = standing(stands, false, 1000 / 60);
+      frames++;
+    }
+    expect(stands).toBe(1);
+    expect(frames).toBeLessThan(48);
+  });
+
+  it('never goes below the ground or above itself, and stays where it is once there', () => {
+    expect(standing(0.1, true, 500)).toBe(0);
+    expect(standing(0.9, false, 500)).toBe(1);
+    expect(standing(0, true, 16)).toBe(0);
+    expect(standing(1, false, 16)).toBe(1);
+    // Half way down and wanted back: it turns round from where it is.
+    expect(standing(0.5, false, 16)).toBeGreaterThan(0.5);
+    expect(standing(0.5, true, 16)).toBeLessThan(0.5);
+  });
+
+  it('is put straight where it belongs when no time is to be taken over it: at the first frame, or for someone who has asked for no motion', () => {
+    expect(standing(1, true, Infinity)).toBe(0);
+    expect(standing(0, false, Infinity)).toBe(1);
+    expect(standing(1, true, 0)).toBe(1);
   });
 });

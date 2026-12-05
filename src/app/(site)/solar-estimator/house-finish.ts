@@ -658,13 +658,38 @@ export function viewDistance(o: { radius: number; height: number; aim: number; p
 }
 
 /**
- * A house next door is faded out once it hides this share (`on`) of what there is to see of ours from where the camera stands,
- * and shown again when it hides less than `off`; `opacity` is how much of it shows while faded. A party wall has nothing on it to
- * see: it counts for `party` of an outside wall.
+ * A house next door that stands in the way is taken out of the picture, down to its footprint on the ground: nothing see-through
+ * is laid over our house, and nothing solid left in front of it. It stands in the way when it hides `outside.on` of the outside
+ * of our house that the camera would otherwise see (a tall block close by hides a corner of ours long before it hides a third of
+ * it), or `all.on` of all of our house that is turned to the camera, a wall we share with next door counting `shared` of an
+ * outside wall (the camera has come round to next door's side, and left standing next door would be most of the picture). It
+ * comes back when it hides less than the `off` of both: it does not come and go as the view turns slowly past a mark.
  */
-export const GHOST = { on: 0.3, off: 0.15, opacity: 0.16, party: 0.5 };
+export const IN_THE_WAY = { outside: { on: 0.05, off: 0.015 }, all: { on: 0.3, off: 0.15 }, shared: 0.5 };
 
-/** Whether a house next door is faded out, from the share of ours it hides and whether it was faded before. */
-export function ghosted(share: number, was: boolean): boolean {
-  return share >= (was ? GHOST.off : GHOST.on);
+/** Some of our house as it is turned to the camera, in square metres as the camera sees them: of its outside (walls and roofs), and of the walls it shares with next door. */
+export type Turned = { outside: number; shared: number };
+
+/**
+ * Whether a house next door is out of the picture: from what there is of our house on the camera's side (`seen`), what that
+ * house hides of it (`hid`), and whether it was out before.
+ */
+export function inTheWay(seen: Turned, hid: Turned, was: boolean): boolean {
+  const mark = was ? 'off' : 'on';
+  const all = seen.outside + seen.shared * IN_THE_WAY.shared;
+  const outside = seen.outside > 0 ? hid.outside / seen.outside : 0;
+  return outside >= IN_THE_WAY.outside[mark] || (all > 0 && (hid.outside + hid.shared * IN_THE_WAY.shared) / all >= IN_THE_WAY.all[mark]);
+}
+
+/** How long a house next door takes to go down into its footprint, or to stand up again (milliseconds). */
+const SINK_MS = 240;
+
+/**
+ * How much of a house next door stands a moment later: 1 is all of it, 0 only its footprint. It goes down while it is in the way
+ * (`down`) and stands up again when it is not, in SINK_MS either way: quick, but seen to move, where a house that blinks out of
+ * the picture reads as a fault in it. `ms` is how long ago `stands` of it stood; it is never see-through on the way.
+ */
+export function standing(stands: number, down: boolean, ms: number): number {
+  const step = Math.max(0, ms) / SINK_MS;
+  return down ? Math.max(0, stands - step) : Math.min(1, stands + step);
 }

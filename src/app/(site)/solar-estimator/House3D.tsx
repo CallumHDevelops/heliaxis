@@ -6,7 +6,7 @@ import type { MapPlane } from '@/lib/estimator/roof';
 import { doorWall, openings, pointIn, ringArea, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
 import { buildNextDoor, drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
-import { edgeFade, firstView, fitPlane, FLAT_ROOF, gableWindows, ghosted, GHOST, hexColour, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, stepFaces, SUN_WAY, theirRoofColour, viewDistance, type PanelSeat, type RGB } from './house-finish';
+import { edgeFade, firstView, fitPlane, FLAT_ROOF, gableWindows, hexColour, inTheWay, movedStackDrawn, panelGlass, panelSeat, roofColour, roofCovers, roofWindow, seatStack, sheetColour, stackDrawn, standing, stepFaces, SUN_WAY, theirRoofColour, viewDistance, type PanelSeat, type RGB, type Turned } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -113,6 +113,10 @@ function fadeCanvas(): HTMLCanvasElement {
 type Look = { wall: number; plinth: number; trim: number; frame: number; glass: number; door: number; sill: number };
 const OURS: Look = { wall: 0xffffff, plinth: 0x56585a, trim: 0x2f3133, frame: 0xffffff, glass: 0x33414c, door: 0x2f3a33, sill: 0xd9d4ca };
 const NEXT_DOOR: Look = { wall: 0xcac7c1, plinth: 0xa9a49a, trim: 0xa29d94, frame: 0xe6e2da, glass: 0x7d848a, door: 0xa8a399, sill: 0xcdc8be };
+/** How high the footprint left of a house next door stands when the house itself is out of the picture (metres). */
+const SLAB_M = 0.25;
+/** How often what stands in the way of the camera is looked for (milliseconds). */
+const LOOK_EVERY_MS = 120;
 
 /**
  * The house in 3D from what we measured: a clean roof over the whole outline (each plane at its real pitch, meeting its
@@ -288,7 +292,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           scene.add(mesh);
           return m;
         });
-      // What each house next door is made of, as it is added: one standing between the camera and our house is faded out.
+      // What each house next door is made of, as it is added: one standing between the camera and our house is taken out.
       const theirParts: import('three').Object3D[][] = others.map(() => []);
       const theirs = (n: number, make: () => unknown) => {
         const from = scene.children.length;
@@ -774,19 +778,19 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         return lookAt.clone().addScaledVector(off, Math.max(far, need) / far);
       };
 
-      // What there is to see of our house: points over its walls and its roof, each with the way it faces and the area it stands
-      // for. A party wall has nothing on it to see, and counts for less.
-      const marks: { at: import('three').Vector3; out: import('three').Vector3; weight: number }[] = [];
+      // What there is to see of our house: points over its walls and its roof, each with the way it faces, the area it stands for,
+      // and whether it is on a wall shared with next door (nothing on that to see, but it is ours all the same).
+      const marks: { at: import('three').Vector3; out: import('three').Vector3; weight: number; shared: boolean }[] = [];
       for (const w of house.walls) {
         const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
         const top = wallClear(w);
         if (len < 0.5 || top < 0.5) continue;
         const m = { x: (w.a.x + w.b.x) / 2 + w.out.x * 0.6, y: (w.a.y + w.b.y) / 2 + w.out.y * 0.6 };
-        const share = others.some((o) => pointIn(m, o.ring)) ? GHOST.party : 1;
+        const shared = others.some((o) => pointIn(m, o.ring));
         const n = Math.max(1, Math.round(len / MARK_M));
         for (let k = 0; k < n; k++) {
           const t = (k + 0.5) / n;
-          for (const f of [0.3, 0.8]) marks.push({ at: V(w.a.x + (w.b.x - w.a.x) * t, w.a.y + (w.b.y - w.a.y) * t, top * f), out: D({ x: w.out.x, y: w.out.y, z: 0 }), weight: ((len / n) * top * share) / 2 });
+          for (const f of [0.3, 0.8]) marks.push({ at: V(w.a.x + (w.b.x - w.a.x) * t, w.a.y + (w.b.y - w.a.y) * t, top * f), out: D({ x: w.out.x, y: w.out.y, z: 0 }), weight: ((len / n) * top) / 2, shared });
         }
       }
       for (const p of roofs) {
@@ -796,38 +800,57 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         const py = p.outer.map((q) => q.y);
         for (let x = Math.min(...px) + MARK_M / 2; x < Math.max(...px); x += MARK_M) {
           for (let y = Math.min(...py) + MARK_M / 2; y < Math.max(...py); y += MARK_M) {
-            if (pointIn({ x, y }, p.outer)) marks.push({ at: V(x, y, house.heightAt({ x, y }) + 0.05), out, weight });
+            if (pointIn({ x, y }, p.outer)) marks.push({ at: V(x, y, house.heightAt({ x, y }) + 0.05), out, weight, shared: false });
           }
         }
       }
-      // The walls and roofs of each house next door (not its windows and ridge tiles): what can stand in the way.
-      const theirShells = theirParts.map((parts) => parts.filter((o) => { const g = (o as import('three').Mesh).geometry; return !!g && g !== box3 && g !== rod && g !== knob; }));
-      const theirMats = theirParts.map((parts) => [...new Set(parts.flatMap((o) => { const m = (o as import('three').Mesh).material; return Array.isArray(m) ? m : m ? [m] : []; }))]);
-      // Drawn after the ground (which is see-through at its edges), so that a faded house shows over it.
-      theirParts.flat().forEach((o) => (o.renderOrder = 1));
+      // The walls and roofs of each house next door (not its windows and ridge tiles): what can stand in the way. Copies that are
+      // never drawn and never moved, so that a house hides what it stands in front of also while it is let down out of the picture.
+      const theirShells = theirParts.map((parts) =>
+        parts.flatMap((o) => {
+          const { geometry: g, material: m } = o as import('three').Mesh;
+          return g && g !== box3 && g !== rod && g !== knob ? [new THREE.Mesh(g, m)] : [];
+        }),
+      );
+      // Each house next door in a group of its own, to be let down into its footprint and stood up again as one.
+      const theirGroups = theirParts.map((parts) => {
+        const g = new THREE.Group();
+        g.add(...parts);
+        scene.add(g);
+        return g;
+      });
+      const theirTops = theirGroups.map((g) => Math.max(SLAB_M, new THREE.Box3().setFromObject(g).max.y));
       const sight = new THREE.Raycaster();
       const toMark = new THREE.Vector3();
-      /** The share of what a camera at `cam` would see of our house that each house next door hides. */
+      /**
+       * What there is of our house on the side of a camera at `cam` (`seen`), and what each house next door hides of that (`hid`).
+       * A house next door hides what it stands in front of whether or not it is drawn just now.
+       */
       const hiddenFrom = (cam: import('three').Vector3) => {
-        const seen = marks.map((m) => ({ m, facing: toMark.copy(cam).sub(m.at).normalize().dot(m.out) })).filter((s2) => s2.facing > 0.05);
-        const all2 = seen.reduce((t, s2) => t + s2.m.weight * s2.facing, 0);
-        return theirShells.map((shell) => {
-          if (!shell.length || all2 <= 0) return 0;
-          let hid = 0;
-          for (const s2 of seen) {
+        const turned = marks.map((m) => ({ m, facing: toMark.copy(cam).sub(m.at).normalize().dot(m.out) })).filter((s2) => s2.facing > 0.05);
+        const sum = (of: typeof turned): Turned => ({
+          outside: of.reduce((t, s2) => t + (s2.m.shared ? 0 : s2.m.weight * s2.facing), 0),
+          shared: of.reduce((t, s2) => t + (s2.m.shared ? s2.m.weight * s2.facing : 0), 0),
+        });
+        const behind = (shell: import('three').Object3D[]) =>
+          turned.filter((s2) => {
             toMark.copy(s2.m.at).sub(cam);
             const d = toMark.length();
             sight.set(cam, toMark.normalize());
             sight.far = Math.max(0, d - 0.3);
-            if (sight.intersectObjects(shell, false).length) hid += s2.m.weight * s2.facing;
-          }
-          return hid / all2;
-        });
+            return sight.intersectObjects(shell, false).length > 0;
+          });
+        return { seen: sum(turned), hid: theirShells.map((shell) => sum(shell.length ? behind(shell) : [])) };
+      };
+      /** How many houses next door stand in the way of a camera at a compass bearing. */
+      const inTheWayFrom = (bearing: number) => {
+        const { seen, hid } = hiddenFrom(standAt(bearing));
+        return hid.filter((h) => inTheWay(seen, h, false)).length;
       };
       // The first view: from the side the panels face (the plane with the most of them), turned to show two sides of the house.
       const most = [...planes].filter((p) => p.panels > 0 && Math.hypot(p.plane.a, p.plane.b) > Math.tan((8 * Math.PI) / 180)).sort((p, q) => q.panels - p.panels || q.areaM2 - p.areaM2)[0];
       const faces = most ? (Math.atan2(-most.plane.a, -most.plane.b) * 180) / Math.PI : null;
-      camera.position.copy(standAt(firstView(faces, (b) => hiddenFrom(standAt(b)).reduce((t, x) => t + x, 0))));
+      camera.position.copy(standAt(firstView(faces, inTheWayFrom)));
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.target.copy(lookAt);
       controls.enableDamping = true;
@@ -862,42 +885,67 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       setPlanes(planesView);
       api.current = { setPlanes, setPanels: (n: number) => (shownPanels = n) };
 
-      // Next door, faded while it stands in the way: checked a few times a second, and eased in and out.
-      const ghost = theirParts.map(() => false);
-      const shown = theirParts.map(() => 1);
-      let lookTick = 0;
-      const fadeNextDoor = (ease: boolean) => {
-        if (!theirParts.length) return;
-        if (lookTick++ % 8 === 0) hiddenFrom(camera.position).forEach((share, n) => (ghost[n] = ghosted(share, ghost[n])));
-        theirParts.forEach((parts, n) => {
-          const want = ghost[n] ? GHOST.opacity : 1;
-          const step = ease ? shown[n] + (want - shown[n]) * 0.16 : want;
-          const next = Math.abs(want - step) < 0.01 ? want : step;
-          if (next === shown[n]) return;
-          shown[n] = next;
-          for (const m of theirMats[n]) {
-            m.opacity = next;
-            m.depthWrite = next > 0.6;
-            if (m.transparent !== next < 1) {
-              m.transparent = next < 1;
-              m.needsUpdate = true;
-            }
-          }
-          for (const o of parts) o.userData.faded = next < 0.6;
+      // Next door, taken out of the picture while it stands in the way (see inTheWay) and put back when it no longer does. What
+      // is left of it is its footprint, a low slab on the ground in the grey of the foot of its walls. Checked several times a
+      // second by the clock, not every so many frames: on a slow machine a house would otherwise stand in the way for a second
+      // or more.
+      const slabMat = new THREE.MeshStandardMaterial({ color: NEXT_DOOR.plinth, roughness: 0.95, side: THREE.DoubleSide });
+      disposables.push(slabMat);
+      const slabs = others.map((o) => {
+        const pos: number[] = [];
+        const add = (...pts: import('three').Vector3[]) => pts.forEach((q) => pos.push(q.x, q.y, q.z));
+        for (const t of triangulate(o.ring)) add(...t.map((q) => V(q.x, q.y, SLAB_M)));
+        o.ring.forEach((a, i) => {
+          const b = o.ring[(i + 1) % o.ring.length];
+          add(V(a.x, a.y, 0), V(b.x, b.y, 0), V(b.x, b.y, SLAB_M), V(a.x, a.y, 0), V(b.x, b.y, SLAB_M), V(a.x, a.y, SLAB_M));
+        });
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.computeVertexNormals();
+        const slab = new THREE.Mesh(geo, slabMat);
+        slab.receiveShadow = true;
+        slab.visible = false;
+        scene.add(slab);
+        return slab;
+      });
+      const out = theirParts.map(() => false);
+      let looked = -Infinity;
+      const clearTheWay = (now: number) => {
+        if (!theirParts.length || now - looked < LOOK_EVERY_MS) return;
+        looked = now;
+        const { seen, hid } = hiddenFrom(camera.position);
+        hid.forEach((h, n) => (out[n] = inTheWay(seen, h, out[n])));
+      };
+      // How much of each stands (see standing). A house going down is pressed flat into its footprint, never thinner than the
+      // slab, which takes its place once it is down.
+      const stands = theirParts.map(() => 1);
+      const letDown = (ms: number) => {
+        stands.forEach((was, n) => {
+          const next = standing(was, out[n], ms);
+          if (next === was) return;
+          stands[n] = next;
+          theirGroups[n].visible = next > 0;
+          theirGroups[n].scale.y = Math.max(next, SLAB_M / theirTops[n]);
+          slabs[n].visible = next === 0;
         });
       };
 
       let t0: number | null = null;
       const v = new THREE.Vector3();
       // A label shows only while what it names can be seen: not the letter of a plane at the back through the roof in front of it.
-      // Everything but the ground and the panels can hide one; checked a few times a second (the labels fade in and out anyway).
+      // Everything drawn but the ground and the panels can hide one; checked a few times a second (the labels fade in and out anyway).
       const blockers = scene.children.filter((o) => o !== ground && o !== panelGroup);
       const ray = new THREE.Raycaster();
       const look = new THREE.Vector3();
       let raf = 0;
+      let before: number | null = null;
       const frame = (t: number) => {
         if (t0 === null) t0 = t;
         const e = t - t0;
+        // The time since the frame before. At the first frame, and for someone who has asked for no motion, no time is taken
+        // over anything: all is put straight where it belongs.
+        const since = still || before === null ? Infinity : t - before;
+        before = t;
         all.forEach((p, i) => {
           if (!p) return;
           if (i >= shownPanels) { p.visible = false; return; }
@@ -906,7 +954,8 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
           p.scale.setScalar(Math.max(0.001, 1 - Math.pow(1 - k, 3)));
         });
         controls.update();
-        fadeNextDoor(!still && e > 0);
+        clearTheWay(t);
+        letDown(since);
         renderer.render(scene, camera);
         const check = planesOn && tick++ % 6 === 0;
         for (const tg of tags) {
@@ -917,7 +966,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             const d = look.length();
             ray.set(camera.position, look.normalize());
             ray.far = Math.max(0, d - 0.02);
-            tg.hidden = ray.intersectObjects(blockers.filter((o) => !o.userData.faded), true).length > 0;
+            tg.hidden = ray.intersectObjects(blockers.filter((o) => o.visible), true).length > 0;
           }
           tg.el.style.opacity = planesOn && v.z < 1 && !tg.hidden ? '1' : '0';
         }
