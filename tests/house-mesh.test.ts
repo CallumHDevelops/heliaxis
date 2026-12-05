@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildHouse, openings, pointIn, ringArea, unionRing, wallClear } from '@/lib/estimator/house-mesh';
+import { buildHouse, clearOf, inLineWith, openings, pointIn, ringArea, ringDist, unionRing, wallClear } from '@/lib/estimator/house-mesh';
 
 const t = Math.tan((35 * Math.PI) / 180);
 // A 10 m × 7 m house, ridge east-west at y = 0, eaves 5 m up. The measured planes stop 0.4 m short of the ridge and are ragged.
@@ -368,5 +368,84 @@ describe('the strips between a lower roof and the next', () => {
   it('the low flat roof is not carried on over the end of the wing’s roof', () => {
     // Between the wing's roof and the flat roof nothing low was found: it is not the flat roof's, though that is the nearest patch.
     expect(h.heightAt({ x: 2, y: 3.4 })).toBeGreaterThan(3.933 + 0.5);
+  });
+});
+
+describe('next door’s footprint, cut clear of ours', () => {
+  const R = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const ours = R(-4, -3.5, 4, 3.5);
+  /** The share of a ring's area that lies inside ours, by sampling. */
+  const lap = (r: { x: number; y: number }[]) => {
+    let hit = 0;
+    for (let x = -3.95; x < 4; x += 0.1) for (let y = -3.45; y < 3.5; y += 0.1) if (pointIn({ x, y }, r) && ringDist({ x, y }, ours) > 0.03) hit++;
+    return hit * 0.01;
+  };
+  it('leaves alone a footprint that only shares our wall', () => {
+    const theirs = R(4, -3.5, 12, 3.5);
+    expect(clearOf(theirs, ours)).toBe(theirs);
+    const apart = R(6, -3.5, 12, 3.5);
+    expect(clearOf(apart, ours)).toBe(apart);
+  });
+  it('takes off a corner that stands inside our walls', () => {
+    // Traced half a metre into our house along the party wall, and a metre in at one corner.
+    const theirs = [{ x: 3.5, y: -3.5 }, { x: 12, y: -3.5 }, { x: 12, y: 3.5 }, { x: 3, y: 3.5 }, { x: 3, y: 1 }, { x: 3.5, y: 1 }];
+    expect(lap(theirs)).toBeGreaterThan(4);
+    const out = clearOf(theirs, ours)!;
+    expect(lap(out)).toBeLessThan(0.05);
+    // What is left is their house beside our wall, all of it.
+    expect(Math.abs(ringArea(out))).toBeCloseTo(8 * 7, 0);
+    for (const p of out) expect(pointIn(p, ours) && ringDist(p, ours) > 0.03).toBe(false);
+  });
+  it('goes round our corner where its edge cuts across it', () => {
+    // A footprint that wraps our north-east corner, its edge crossing the corner on the slant.
+    const theirs = [{ x: 2, y: 3.5 }, { x: 4, y: 1.5 }, { x: 10, y: 1.5 }, { x: 10, y: 9 }, { x: 2, y: 9 }];
+    const out = clearOf(theirs, ours)!;
+    expect(lap(out)).toBeLessThan(0.05);
+    expect(out.some((p) => Math.hypot(p.x - 4, p.y - 3.5) < 1e-6)).toBe(true);
+    // Their footprint less the corner of our house it stood over (a triangle 2 m by 2 m).
+    expect(Math.abs(ringArea(out))).toBeCloseTo(Math.abs(ringArea(theirs)) - 2, 1);
+  });
+  it('goes round the side of our house that lies inside it, not the shorter way', () => {
+    // Their building runs behind ours and over its back 1 m deep: the cut follows our back wall, the long way between the crossings.
+    const theirs = [{ x: -9, y: 2.5 }, { x: 9, y: 2.5 }, { x: 9, y: 9 }, { x: -9, y: 9 }];
+    const out = clearOf(theirs, ours)!;
+    expect(lap(out)).toBeLessThan(0.05);
+    expect(Math.abs(ringArea(out))).toBeCloseTo(18 * 6.5 - 8 * 1, 1);
+    for (const c of [{ x: -4, y: 3.5 }, { x: 4, y: 3.5 }]) expect(out.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < 1e-6)).toBe(true);
+  });
+  it('leaves out a strip that lies along our wall inside it, with no spike left behind', () => {
+    // Our own roof's edge traced as next door's: a strip 0.4 m inside our front wall, joined to their house.
+    const theirs = [{ x: 4, y: -3.5 }, { x: 12, y: -3.5 }, { x: 12, y: 3.5 }, { x: 4, y: 3.5 }, { x: 4, y: -3.1 }, { x: -4, y: -3.1 }, { x: -4, y: -3.5 }];
+    const out = clearOf(theirs, ours)!;
+    expect(lap(out)).toBeLessThan(0.05);
+    expect(Math.abs(ringArea(out))).toBeCloseTo(8 * 7, 1);
+    // No corner of it is left out along our front wall.
+    expect(out.every((p) => p.x >= 4 - 1e-6)).toBe(true);
+  });
+  it('draws nothing of a footprint inside our walls, or one that has our house inside it', () => {
+    expect(clearOf(R(-2, -2, 2, 2), ours)).toBeNull();
+    expect(clearOf(R(-12, -12, 12, 12), ours)).toBeNull();
+  });
+});
+
+describe('next door’s walls in line with ours', () => {
+  const ours = [{ x: -4, y: -3.5 }, { x: 4, y: -3.5 }, { x: 4, y: 3.5 }, { x: -4, y: 3.5 }];
+  it('puts a front that stands a little proud of ours on our line', () => {
+    // Traced at the roof: their front and back 0.4 m outside our wall lines, starting at our corners.
+    const theirs = [{ x: 4, y: -3.5 }, { x: 12, y: -3.9 }, { x: 12, y: 3.9 }, { x: 4, y: 3.5 }];
+    const out = inLineWith(theirs, ours);
+    expect(out[1].y).toBeCloseTo(-3.5, 6);
+    expect(out[2].y).toBeCloseTo(3.5, 6);
+    expect(out[1].x).toBeCloseTo(12, 1);
+    expect(out[0]).toEqual(theirs[0]);
+  });
+  it('keeps a real step in the row', () => {
+    const theirs = [{ x: 4, y: -4.7 }, { x: 12, y: -4.7 }, { x: 12, y: 2.3 }, { x: 4, y: 2.3 }];
+    expect(inLineWith(theirs, ours)).toEqual(theirs);
+  });
+  it('leaves alone what runs at an angle to our walls', () => {
+    const theirs = [{ x: 4, y: -3.5 }, { x: 10, y: -2.0 }, { x: 10, y: 3.5 }, { x: 4, y: 3.5 }];
+    const out = inLineWith(theirs, ours);
+    expect(out[1]).toEqual(theirs[1]);
   });
 });

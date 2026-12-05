@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { metresPerPixel, MAP_SIZE } from '@/lib/estimator/overlay';
 import type { MapPlane } from '@/lib/estimator/roof';
-import { buildHouse, openings, pointIn, tidyRing, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
+import { buildHouse, openings, pointIn, ringDist, triangulate, wallClear, type HouseMesh, type RoofIn, type V2 } from '@/lib/estimator/house-mesh';
 import { dormerMesh, type DormerMesh } from '@/lib/estimator/dormer';
-import { drawnSeams, mapHouse } from '@/lib/estimator/map-house';
-import { edgeFade, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stepFaces, type PanelSeat, type RGB } from './house-finish';
+import { drawnSeams, mapHouse, nextDoor } from '@/lib/estimator/map-house';
+import { edgeFade, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, type PanelSeat, type RGB } from './house-finish';
 import { OBJECT_NAMES, planeLetter, type RoofMap } from './RoofMap';
 
 const PLANE_TINTS = [0xf8bc1e, 0xe39a0c, 0xc77f04, 0xf0c86e];
@@ -15,6 +15,10 @@ const UNUSED_TINT = 0xa69f8e;
 const LINE_INK = 0x211f18;
 /** The tile texture covers 2.4 m of roof each way: eight courses of 300 mm tiles. */
 const TILE_M = 2.4;
+/** How deep the board along the roof's edge is (m): the fascia at the eaves, the barge board up a gable. */
+const FASCIA_M = 0.18;
+/** How far under the roof a wall's top stops (m): hidden behind the fascia and the soffit, or the band along the wall's top. */
+const WALL_TUCK_M = 0.03;
 
 /** Roof tiles drawn on a canvas: courses with a shadow under each, staggered joints and a little variation from tile to tile. */
 function tileCanvas(base: RGB, seed: number, slate = false): HTMLCanvasElement {
@@ -143,10 +147,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       };
 
       // The houses joined on.
-      const others = (map.neighbours ?? [])
-        // Next door's footprint is traced from the picture: straightened, with its side against ours put exactly on our wall.
-        .map((nb) => ({ ring: tidyRing(nb.outline.map(loc), { snapTo: ourRing, tol: 0.7 }), planes: nb.planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane })) }))
-        .filter((nb) => nb.ring.length >= 3 && nb.planes.length);
+      const others = nextDoor(map, ourRing, loc);
       const theirHouses = others.map((nb) => buildHouse(nb.ring, nb.planes, { angle: house.angle }));
       const rings = [ourRing, ...others.map((o) => o.ring)];
 
@@ -370,6 +371,28 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
         const frontOpenings = new Map(faces.map((w) => [w, openings(lenOf(w), (t0, t1) => wallClear(w, t0, t1), w === front || w === back)] as const));
         // As many rows of windows as the fronts have: a side wall gets no more (no window in the roof space of a gable).
         const rows = Math.max(1, new Set([...frontOpenings.values()].flat().filter((op) => op.kind === 'window').map((op) => op.h)).size);
+        // Where the roof stands out past the walls (its eaves and verges), the fascia and barge boards hang from the roof's edge and
+        // the soffit runs back from their foot to the wall. Where it stops at the wall they are a band along the top of the wall.
+        const roofEdge = (h.edge ?? []).map((e) => e.a);
+        const oversails = (q: V2) => roofEdge.length >= 3 && ringDist(q, roofEdge) > 0.03;
+        for (const e of h.edge ?? []) {
+          const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
+          if (len < 1e-6) continue;
+          const at = (t: number) => ({ x: e.a.x + ((e.b.x - e.a.x) * t) / len, y: e.a.y + ((e.b.y - e.a.y) * t) / len });
+          // How far the roof stands out along here: nothing along a party wall or the front of a dormer built out over the wall.
+          const d = ringDist(at(len / 2), ring);
+          if (d < 0.03) continue;
+          const back = { x: -e.out.x * d, y: -e.out.y * d };
+          for (let k = 0; k < e.tops.length - 1; k++) {
+            const p = e.tops[k];
+            const q = e.tops[k + 1];
+            if (q.t - p.t < 1e-4) continue;
+            const A = at(p.t);
+            const B = at(q.t);
+            quad(trimPos, V(A.x, A.y, p.h - FASCIA_M), V(B.x, B.y, q.h - FASCIA_M), V(B.x, B.y, q.h + 0.012), V(A.x, A.y, p.h + 0.012));
+            quad(trimPos, V(A.x, A.y, p.h - FASCIA_M), V(A.x + back.x, A.y + back.y, p.h - FASCIA_M), V(B.x + back.x, B.y + back.y, q.h - FASCIA_M), V(B.x, B.y, q.h - FASCIA_M));
+          }
+        }
         for (const w of h.walls) {
           const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
           const dir = { x: (w.b.x - w.a.x) / len, y: (w.b.y - w.a.y) / len };
@@ -380,11 +403,14 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
             const q = w.tops[k + 1];
             const A = at(p.t);
             const B = at(q.t);
-            quad(wallPos, V(A.x, A.y, 0), V(B.x, B.y, 0), V(B.x, B.y, q.h), V(A.x, A.y, p.h));
+            // The wall stops just under the roof: a top edge lying in the roof's own surface shows through the tiles as a pale
+            // broken line a little in from the roof's edge.
+            quad(wallPos, V(A.x, A.y, 0), V(B.x, B.y, 0), V(B.x, B.y, Math.max(0, q.h - WALL_TUCK_M)), V(A.x, A.y, Math.max(0, p.h - WALL_TUCK_M)));
             if (isParty || q.t - p.t < 1e-4) continue;
-            // The fascia and barge boards: a dark band just under the roof's edge; none along the wall under a dormer built out
-            // over it (its front and cheeks stand straight up from the wall, so the eaves stop either side of it).
+            // The band along the top of a wall the roof stops at; none along the wall under a dormer built out over it (its front
+            // and cheeks stand straight up from the wall, so the eaves stop either side of it).
             const m = at((p.t + q.t) / 2);
+            if (oversails(m)) continue;
             if (dormers.some((r) => pointIn({ x: m.x - w.out.x * 0.05, y: m.y - w.out.y * 0.05 }, r))) continue;
             const o = { x: w.out.x * 0.015, y: w.out.y * 0.015 };
             quad(trimPos, V(A.x + o.x, A.y + o.y, p.h - 0.2), V(B.x + o.x, B.y + o.y, q.h - 0.2), V(B.x + o.x, B.y + o.y, q.h + 0.02), V(A.x + o.x, A.y + o.y, p.h + 0.02));
@@ -538,6 +564,7 @@ export function House3D({ map, panels, planesView = false, className = '' }: { m
       const skyGlass = new THREE.MeshStandardMaterial({ color: 0x6f8798, roughness: 0.2, metalness: 0.3 });
       disposables.push(skyFrame, skyGlass);
       for (const o of map.objects ?? []) {
+        if (!stackDrawn(o)) continue;
         const ring = o.outline.map(loc);
         let c = ring.reduce((s, q) => ({ x: s.x + q.x / ring.length, y: s.y + q.y / ring.length }), { x: 0, y: 0 });
         const base = house.heightAt(c);

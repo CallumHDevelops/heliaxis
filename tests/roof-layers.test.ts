@@ -130,6 +130,32 @@ describe('analyseRoof on a semi', () => {
   });
 });
 
+describe('ground the mask takes in', () => {
+  it('is no house joined on, and no party wall for the panels to keep clear of', async () => {
+    // Google's mask spills 4 m over the garden at the east end of the house, where the heights are the ground's.
+    const wide = layer('mask-wide', (x, y) => (onHouse(x, y) || (x > 5 && x <= 9 && Math.abs(y) <= 3.5) ? 1 : 0));
+    const serve = (maskBuf: ArrayBuffer) => async (req: string | URL) => {
+      const url = String(req);
+      if (url.includes('dataLayers:get')) return new Response(JSON.stringify({ dsmUrl: 'https://x/dsm', maskUrl: 'https://x/mask', annualFluxUrl: 'https://x/flux', imageryQuality: 'HIGH' }));
+      const buf = url.includes('/dsm') ? dsm : url.includes('/mask') ? maskBuf : url.includes('/flux') ? flux : null;
+      return buf ? new Response(buf) : new Response('', { status: 404 });
+    };
+    const { analyseRoof } = await import('@/lib/estimator/layers');
+    const mLat = 111320;
+    const mLng = 111320 * Math.cos((centre.lat * Math.PI) / 180);
+    const ll = (x: number, y: number) => ({ lat: centre.lat + y / mLat, lng: centre.lng + x / mLng });
+    const outline = [ll(-5, -3.5), ll(5, -3.5), ll(5, 3.5), ll(-5, 3.5)];
+    vi.stubGlobal('fetch', serve(mask));
+    const plain = await analyseRoof(centre, outline, 'k', 'https://heliaxis.co.uk');
+    vi.stubGlobal('fetch', serve(wide));
+    const out = await analyseRoof(centre, outline, 'k', 'https://heliaxis.co.uk');
+    if (!out.ok || !plain.ok) throw new Error('analysis failed');
+    expect(out.roof.neighbours).toHaveLength(0);
+    expect(out.roof.panels.length).toBe(plain.roof.panels.length);
+    expect(out.roof.panels.length).toBeGreaterThan(4);
+  });
+});
+
 describe('lining the map up with the picture', () => {
   it('slides a semi’s outline 4 m back onto the building when the map and picture disagree', async () => {
     vi.stubGlobal('fetch', async (req: string | URL) => {

@@ -1,5 +1,5 @@
 import { builtOut } from './dormer';
-import { buildHouse, pointIn, ringArea, ringDist, unionRing, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
+import { buildHouse, clearOf, inLineWith, pointIn, ringArea, ringDist, tidyRing, unionRing, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
 import { drawnFrom } from './roof-tidy';
 import type { MapData, MapPlane } from './roof';
 
@@ -94,6 +94,21 @@ export function mapHouse(map: MapIn): Built {
   const out: Built = { loc, unloc, planes, P, roofs, ring, house };
   built.set(map, out);
   return out;
+}
+
+/**
+ * The houses joined on, as the 3D view draws them beside ours (`ours` is our outline as drawn, `loc` the map's metres). Each
+ * footprint is traced from the picture, so it is made fit to build: straightened, its side against ours put exactly on our wall,
+ * its walls that carry on from ours put in line with them, and nothing of it left standing inside our walls. One with nothing left
+ * to draw is left out.
+ */
+export function nextDoor(map: Pick<MapData, 'neighbours'>, ours: V2[], loc: (g: LL) => V2): { ring: V2[]; planes: RoofIn[] }[] {
+  return (map.neighbours ?? [])
+    .map((nb) => {
+      const tidy = inLineWith(tidyRing(nb.outline.map(loc), { snapTo: ours, tol: 0.7 }), ours);
+      return { ring: clearOf(tidy, ours) ?? [], planes: nb.planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane })) };
+    })
+    .filter((nb) => nb.ring.length >= 3 && nb.planes.length > 0);
 }
 
 /**

@@ -267,18 +267,47 @@ export type RoofAnalysis = {
   review: ReviewSummary | null;
 };
 
+/** A building stands at least this far over the ground (m). Google's mask also takes in ground beside a house, which is no building. */
+const STANDS_M = 1.8;
 /**
- * The houses joined on to this one (a semi's other half, the next houses in a terrace): building cells that touch ours but lie outside
- * our outline, within 16 m. Each is drawn in 3D as plain context, so ours is the only house in colour. Their roof planes come from the
- * same plane finding as ours; heights are from the ground.
+ * A house joined on is more than twice this wide (m) wherever it runs. The mask is drawn at the roof and the outline at the walls,
+ * so our own roof's edge past our walls is left over round the outline as a strip of building: narrower than this, it is no house.
  */
-function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: number; y: number }[]; planes: { outer: { x: number; y: number }[]; plane: { a: number; b: number; c: number } }[] }[] {
+const SLIVER_M = 0.8;
+
+/**
+ * The houses joined on to this one (a semi's other half, the next houses in a terrace): building that stands (`stands`: the mask where
+ * the heights are a storey over the ground) and touches ours but lies outside our outline (`ours`), within 16 m. Each is drawn in 3D
+ * as plain context, so ours is the only house in colour. Their roof planes come from the same plane finding as ours; heights are
+ * from the ground. Strips too narrow to be a house are left out, and no house's outline is drawn round ours.
+ */
+export function joinedOn(g: Grid, stands: Uint8Array, ground: number, ours: { x: number; y: number }[] = []): { outline: { x: number; y: number }[]; planes: { outer: { x: number; y: number }[]; plane: { a: number; b: number; c: number } }[] }[] {
   const { n, cell } = g;
   const near = Math.round(16 / cell);
+  // Our house's own lines (along its longest wall, and across): next door's row is cut off square to them, REACH_M past our walls
+  // each way, as a builder's section would cut it, and not on the slant where the picture's north happens to fall.
+  let far = { len: 0, ux: 1, uy: 0 };
+  for (let k = 0; k < ours.length; k++) {
+    const a = ours[k];
+    const b = ours[(k + 1) % ours.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len > far.len) far = { len, ux: (b.x - a.x) / len, uy: (b.y - a.y) / len };
+  }
+  const along = (p: { x: number; y: number }) => p.x * far.ux + p.y * far.uy;
+  const across = (p: { x: number; y: number }) => -p.x * far.uy + p.y * far.ux;
+  const box = ours.length >= 3 ? { u0: Math.min(...ours.map(along)), u1: Math.max(...ours.map(along)), v0: Math.min(...ours.map(across)), v1: Math.max(...ours.map(across)) } : null;
+  const REACH_M = 12;
+  const inReach = (i: number, j: number) => {
+    if (!box) return Math.abs(i - n / 2) <= near && Math.abs(j - n / 2) <= near;
+    const p = cellXY(g, i, j);
+    const u = along(p);
+    const v = across(p);
+    return u >= box.u0 - REACH_M && u <= box.u1 + REACH_M && v >= box.v0 - REACH_M && v <= box.v1 + REACH_M;
+  };
   const seen = new Uint8Array(n * n);
   const queue: number[] = [];
   for (let k = 0; k < n * n; k++) if (g.ok[k]) { seen[k] = 1; queue.push(k); }
-  const theirs: number[] = [];
+  const touching: number[] = [];
   for (let q = 0; q < queue.length; q++) {
     const k = queue[q];
     const i = k % n;
@@ -288,34 +317,66 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
       const nj = j + dj;
       if (ni < 0 || nj < 0 || ni >= n || nj >= n) continue;
       const m = nj * n + ni;
-      if (seen[m] || !built[m] || Math.abs(ni - n / 2) > near || Math.abs(nj - n / 2) > near) continue;
+      if (seen[m] || !stands[m] || !inReach(ni, nj)) continue;
       seen[m] = 1;
       queue.push(m);
-      theirs.push(m);
+      touching.push(m);
     }
   }
-  if (!theirs.length) return [];
-  // Split into separate houses where they do not touch each other (the two sides of a mid-terrace).
+  if (!touching.length) return [];
+  // Only what a disc of SLIVER_M fits inside: a strip along our walls goes, a house (and the corners of it) stays.
   const mine = new Uint8Array(n * n);
-  for (const k of theirs) mine[k] = 1;
-  const groups: number[][] = [];
-  const done = new Uint8Array(n * n);
-  for (const s of theirs) {
-    if (done[s]) continue;
-    const grp = [s];
-    done[s] = 1;
-    for (let q = 0; q < grp.length; q++) {
-      const k = grp[q];
-      const i = k % n;
-      const j = (k - i) / n;
-      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const m = (j + dj) * n + i + di;
-        if (i + di >= 0 && j + dj >= 0 && i + di < n && j + dj < n && mine[m] && !done[m]) { done[m] = 1; grp.push(m); }
-      }
-    }
-    if (grp.length * cell * cell >= 12) groups.push(grp);
+  for (const k of touching) mine[k] = 1;
+  const r = Math.max(1, Math.round(SLIVER_M / cell));
+  const disc: [number, number][] = [];
+  for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if (di * di + dj * dj <= r * r) disc.push([di, dj]);
+  const wide = new Uint8Array(n * n);
+  for (const k of touching) {
+    const i = k % n;
+    const j = (k - i) / n;
+    if (!disc.every(([di, dj]) => i + di >= 0 && j + dj >= 0 && i + di < n && j + dj < n && mine[(j + dj) * n + i + di])) continue;
+    for (const [di, dj] of disc) wide[(j + dj) * n + i + di] = 1;
   }
-  return groups.slice(0, 4).map((grp) => {
+  const theirs = touching.filter((k) => wide[k]);
+  for (const k of touching) if (!wide[k]) mine[k] = 0;
+  /** The cells of `from` in pieces that hold together (edge to edge), each of 12 m² or more. `same` says which cells may join. */
+  const pieces = (from: number[], same: (a: number, b: number) => boolean = () => true) => {
+    const inSet = new Uint8Array(n * n);
+    for (const k of from) inSet[k] = 1;
+    const done = new Uint8Array(n * n);
+    const out: number[][] = [];
+    for (const s of from) {
+      if (done[s]) continue;
+      const grp = [s];
+      done[s] = 1;
+      for (let q = 0; q < grp.length; q++) {
+        const k = grp[q];
+        const i = k % n;
+        const j = (k - i) / n;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const m = (j + dj) * n + i + di;
+          if (i + di >= 0 && j + dj >= 0 && i + di < n && j + dj < n && inSet[m] && !done[m] && same(k, m)) { done[m] = 1; grp.push(m); }
+        }
+      }
+      if (grp.length * cell * cell >= 12) out.push(grp);
+    }
+    return out;
+  };
+  // Split into separate houses where they do not touch each other (the two sides of a mid-terrace).
+  let groups = pieces(theirs);
+  // A building that runs all round ours (ours is one part of it) would be drawn as one outline with our house inside it. It is cut
+  // along the lines of our two end walls instead: the building to each side of us, and what stands before and behind us.
+  if (box) {
+    const mid = { x: ours.reduce((t, p) => t + p.x, 0) / ours.length, y: ours.reduce((t, p) => t + p.y, 0) / ours.length };
+    const probes = [mid, ...ours.map((p) => ({ x: p.x + (mid.x - p.x) * 0.2, y: p.y + (mid.y - p.y) * 0.2 }))];
+    const side = (k: number) => { const u = along(cellXY(g, k % n, (k - (k % n)) / n)); return u < box.u0 ? 0 : u > box.u1 ? 1 : 2; };
+    groups = groups.flatMap((grp) => {
+      const round = outlineOf(grp, n, cell, { tol: 0.45 })?.outer ?? [];
+      if (round.length < 3 || probes.filter((p) => pointInRing(p, round)).length * 2 < probes.length) return [grp];
+      return pieces(grp, (a, b) => side(a) === side(b));
+    });
+  }
+  return groups.sort((p, q) => q.length - p.length).slice(0, 4).map((grp) => {
     const ok = new Uint8Array(n * n);
     for (const k of grp) ok[k] = 1;
     const faces = detectFaces({ ...g, ok });
@@ -522,10 +583,17 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     // Every plane as an outline with holes, the objects on the roof, and the eaves; panels are kept 30 cm clear of every object. (The
     // strip of a slope between a row of dormers joins that slope, in `faces` too.)
     const model = buildRoofModel(g, faces, { rgb: col, clearance: 0.3 });
+    // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
+    const zs = faces.flatMap((f) => f.cells.map((k) => g.z[k])).filter(Number.isFinite).sort((p, q) => p - q);
+    const ground = model.groundZ ?? (zs[0] ?? 0) - 5;
+    // Building that stands: the mask where the heights are a storey or more over the ground. The mask alone also takes in ground
+    // beside a house (a hedge, a shadow), which is neither a party wall's other side nor a house joined on.
+    const stands = new Uint8Array(n * n);
+    for (let k = 0; k < n * n; k++) if (built[k] && g.z[k] - ground >= STANDS_M) stands[k] = 1;
     // The party walls: edges of our outline with next door's building straight the other side of them.
-    const walls: WallLine[] = poly ? partyWalls(poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), g, built, opts.partyGap ?? PARTY_GAP_M) : [];
+    const walls: WallLine[] = poly ? partyWalls(poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat })), g, stands, opts.partyGap ?? PARTY_GAP_M) : [];
     // And the plot's own lines that run across a building (building both sides of them): a party wall the outline may not show.
-    if (plot && plotUsed) walls.push(...plotWalls(plot, g, built, opts.partyGap ?? PARTY_GAP_M));
+    if (plot && plotUsed) walls.push(...plotWalls(plot, g, stands, opts.partyGap ?? PARTY_GAP_M));
     // The AI check of the picture: it confirms, corrects or adds to what is on the roof before the panels are laid.
     let found = model.objects;
     let keepOut = model.keepOut;
@@ -544,9 +612,6 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     const placed = packFaces(g, faces.map((f) => ({ ...f, cells: f.cells.filter((k) => !keepOut[k]) })), { panelW, panelH, clearance: EDGE_CLEARANCE_M, gap: 0.02, walls });
     const toLL = (x: number, y: number): LngLat => ({ lat: centre.lat + y / mPerLat, lng: centre.lng + x / mPerLng });
     const ring = (r: { x: number; y: number }[]) => r.map((p) => toLL(p.x, p.y));
-    // Heights in the 3D view are from the ground (or, without one, from five metres under the lowest eaves).
-    const zs = faces.flatMap((f) => f.cells.map((k) => g.z[k])).filter(Number.isFinite).sort((p, q) => p - q);
-    const ground = model.groundZ ?? (zs[0] ?? 0) - 5;
     // Planes meet along their ridges, hips and valleys instead of stopping short of them.
     const seamed = closeSeams(model.planes);
     const planes: MapPlane[] = seamed
@@ -558,7 +623,7 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
       })
       .sort((a, b) => b.panels - a.panels || b.areaM2 - a.areaM2);
     const objects: MapObject[] = found.map((o) => ({ kind: o.kind, outline: ring(o.outline), areaM2: o.areaM2, heightM: o.heightM, ...(o.kind === 'dormer' && o.top ? { top: o.top } : {}), ...((o as AiMarked).ai ? { ai: (o as AiMarked).ai } : {}) }));
-    const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, built, ground).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
+    const neighbours: MapNeighbour[] = poly && mask ? joinedOn(g, stands, ground, poly.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat }))).map((nb) => ({ outline: ring(nb.outline), planes: nb.planes.map((p) => ({ outer: ring(p.outer), plane: p.plane })) })) : [];
     // The 3D view's low roofs: parts of the building the faces missed (a small flat-roofed extension, a lean-to), where the roof built
     // from the faces would stand metres above the heights. Never allowed to stop the analysis.
     let fillers: MapFiller[] = [];

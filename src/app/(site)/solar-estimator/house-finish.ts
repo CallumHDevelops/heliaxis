@@ -287,6 +287,17 @@ function movesWithin(reach: number, step = 0.05): V2[] {
 }
 
 /**
+ * Whether a thing found on the roof is drawn. Everything is, but the small things standing on it (a vent, a flue, an aerial) only
+ * when they could be one: up to 0.6 m² and 1.2 m tall, or confirmed by the check of the picture. A bigger low patch is a bump in
+ * the heights and a thin tall reading is the edge of a higher roof beside it: drawn as boxes they are dark slabs and posts on a
+ * roof that has neither. (The panels still keep clear of them: that is decided where the roof is measured, not here.)
+ */
+export function stackDrawn(o: { kind: string; areaM2: number; heightM: number; ai?: string }): boolean {
+  if (o.kind !== 'vent' && o.kind !== 'aerial') return true;
+  return !!o.ai || (o.areaM2 <= 0.6 && o.heightM <= 1.2);
+}
+
+/**
  * Where a chimney stack (or a vent, a flue, an aerial's mast) stands so that it is seated in the roof. `footprint` is its outline
  * from above as it was found, `outline` the building's, `heightAt` the roof as drawn and `tall` how far it stands above the roof.
  *

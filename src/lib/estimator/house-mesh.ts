@@ -1206,3 +1206,160 @@ export function tidyRing(ring: V2[], opts: { tol?: number; snapTo?: V2[]; reach?
   }
   return r.length >= 3 && Math.abs(ringArea(r)) > 1 ? r : ring;
 }
+
+/**
+ * Next door's walls that carry on from ours, put in line with them. Their footprint is traced at the roof and ours is surveyed at the
+ * walls, so their front stands a little proud of ours where the two are really one straight frontage: an edge of `ring` lying
+ * within `within` of the line of one of `ours` walls (near enough parallel to it, and not past `reach` from that wall) is moved
+ * onto that line. A real step in a terrace is bigger than `within`, and stays.
+ */
+export function inLineWith(ring: V2[], ours: V2[], opts: { within?: number; reach?: number } = {}): V2[] {
+  const within = opts.within ?? 0.6;
+  const reach = opts.reach ?? 20;
+  if (ring.length < 3 || ours.length < 3) return ring;
+  const out = ring.map((p) => ({ ...p }));
+  const moved = out.map(() => false);
+  const walls = ours
+    .map((a, i) => {
+      const b = ours[(i + 1) % ours.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      return { a, len, d: { x: (b.x - a.x) / (len || 1), y: (b.y - a.y) / (len || 1) } };
+    })
+    .filter((w) => w.len >= 1.5)
+    .sort((p, q) => q.len - p.len);
+  for (let i = 0; i < out.length; i++) {
+    const j = (i + 1) % out.length;
+    const p = out[i];
+    const q = out[j];
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len < 1) continue;
+    for (const w of walls) {
+      const off = (v: V2) => (v.x - w.a.x) * -w.d.y + (v.y - w.a.y) * w.d.x;
+      const run = (v: V2) => (v.x - w.a.x) * w.d.x + (v.y - w.a.y) * w.d.y;
+      const sp = off(p);
+      const sq = off(q);
+      if (Math.abs(sp) > within || Math.abs(sq) > within || Math.abs(sp - sq) > 0.21 * len) continue;
+      // Beside the wall itself it is our own wall's line already (or a party wall); this is for what runs on past its ends.
+      const beyond = (t: number) => (t < 0 ? -t : t > w.len ? t - w.len : 0);
+      if (Math.min(beyond(run(p)), beyond(run(q))) > reach || (beyond(run(p)) === 0 && beyond(run(q)) === 0)) continue;
+      for (const [k, s] of [[i, sp], [j, sq]] as const) {
+        if (moved[k] || Math.abs(s) < 1e-9) continue;
+        out[k] = { x: out[k].x + w.d.y * s, y: out[k].y - w.d.x * s };
+        moved[k] = true;
+      }
+      break;
+    }
+  }
+  return Math.abs(ringArea(out)) > 1 ? out : ring;
+}
+
+/**
+ * A ring with what lies over another ring taken off it: next door's footprint, traced from the picture, may never stand inside our
+ * walls (a grey wall through ours, flickering where the two lie in one plane). Its corners inside `keep` are moved out to the edge
+ * of it, and where one of its edges would still cut across `keep` it goes round the edge of it instead (the way that lies inside
+ * the ring). The ring itself when none of it is inside; null when too little is left to draw, or when `keep` lies wholly inside
+ * the ring (which would leave a hole).
+ */
+export function clearOf(ring: V2[], keep: V2[]): V2[] | null {
+  if (ring.length < 3 || keep.length < 3) return ring;
+  const DEEP = 0.02;
+  const inside = (p: V2) => pointIn(p, keep) && ringDist(p, keep) > DEEP;
+  // 1. Every crossing of the two rings is a corner of ours.
+  const cut: V2[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const d = { x: b.x - a.x, y: b.y - a.y };
+    const ts: number[] = [];
+    for (let k = 0; k < keep.length; k++) {
+      const p = keep[k];
+      const q = keep[(k + 1) % keep.length];
+      const e = { x: q.x - p.x, y: q.y - p.y };
+      const den = d.x * e.y - d.y * e.x;
+      if (Math.abs(den) < 1e-12) continue;
+      const s = ((p.x - a.x) * e.y - (p.y - a.y) * e.x) / den;
+      const u = ((p.x - a.x) * d.y - (p.y - a.y) * d.x) / den;
+      if (s > 1e-9 && s < 1 - 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) ts.push(s);
+    }
+    cut.push(a);
+    for (const s of ts.sort((x, y) => x - y)) cut.push({ x: a.x + d.x * s, y: a.y + d.y * s });
+  }
+  const pts = dedupe(cut);
+  const mids = pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; });
+  if (!pts.some(inside) && !mids.some(inside)) {
+    // Nothing of it is inside: unless ours is wholly inside it.
+    return keep.every((p) => pointIn(p, ring) && ringDist(p, ring) > DEEP) ? null : ring;
+  }
+  // All of it is inside.
+  const outside = (p: V2) => !pointIn(p, keep) && ringDist(p, keep) > DEEP;
+  if (!pts.some(outside) && !mids.some(outside)) return null;
+  // 2. Its corners inside are moved out to the edge.
+  const moved = pts.map((p) => (inside(p) ? nearestOn(p, keep).q : p));
+  // 3. An edge that still cuts across goes round the edge instead.
+  /** Where a point on the edge of `keep` is: which edge, and how far along it. */
+  const place = (p: V2) => {
+    let best = { k: 0, t: 0, d: Infinity };
+    for (let k = 0; k < keep.length; k++) {
+      const s = segDist(p, keep[k], keep[(k + 1) % keep.length]);
+      if (s.d < best.d) best = { k, t: s.t, d: s.d };
+    }
+    return best;
+  };
+  const lenOf = (path: V2[]) => path.reduce((s, p, i) => (i ? s + Math.hypot(p.x - path[i - 1].x, p.y - path[i - 1].y) : 0), 0);
+  const round = (p: V2, q: V2): V2[] | null => {
+    const a = place(p);
+    const b = place(q);
+    if (a.d > 0.05 || b.d > 0.05) return null;
+    const n = keep.length;
+    // Forwards: the corners after a's edge up to b's edge's first corner. Backwards: the other way.
+    const fwd: V2[] = [p];
+    if (!(a.k === b.k && b.t >= a.t)) for (let k = (a.k + 1) % n, g = 0; g < n; g++, k = (k + 1) % n) { fwd.push(keep[k]); if (k === b.k) break; }
+    fwd.push(q);
+    const back: V2[] = [p];
+    if (!(a.k === b.k && b.t <= a.t)) for (let k = a.k, g = 0; g < n; g++, k = (k + n - 1) % n) { back.push(keep[k]); if (k === (b.k + 1) % n) break; }
+    back.push(q);
+    const within = (path: V2[]) => {
+      let hit = 0;
+      let all = 0;
+      for (let i = 0; i + 1 < path.length; i++) {
+        const m = { x: (path[i].x + path[i + 1].x) / 2, y: (path[i].y + path[i + 1].y) / 2 };
+        if (Math.hypot(path[i + 1].x - path[i].x, path[i + 1].y - path[i].y) < 1e-6) continue;
+        all++;
+        if (pointIn(m, ring)) hit++;
+      }
+      return all ? hit / all : 0;
+    };
+    const wf = within(fwd);
+    const wb = within(back);
+    const way = Math.abs(wf - wb) > 0.25 ? (wf > wb ? fwd : back) : lenOf(fwd) <= lenOf(back) ? fwd : back;
+    return way.slice(1, -1);
+  };
+  const out: V2[] = [];
+  for (let i = 0; i < moved.length; i++) {
+    const p = moved[i];
+    const q = moved[(i + 1) % moved.length];
+    out.push(p);
+    if (inside({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })) out.push(...(round(p, q) ?? []));
+  }
+  // 4. Corners that now lie on one another, and spikes that run out along our wall and back, are dropped.
+  let r = dedupe(out);
+  for (let pass = 0; pass < 8 && r.length > 3; pass++) {
+    let changed = false;
+    for (let i = 0; i < r.length && r.length > 3; i++) {
+      const a = r[(i + r.length - 1) % r.length];
+      const p = r[i];
+      const b = r[(i + 1) % r.length];
+      const cross = (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x);
+      const dot = (p.x - a.x) * (b.x - p.x) + (p.y - a.y) * (b.y - p.y);
+      const tiny = Math.hypot(p.x - a.x, p.y - a.y) < 0.01;
+      if (tiny || (Math.abs(cross) < 1e-6 * (1 + Math.hypot(p.x - a.x, p.y - a.y) * Math.hypot(b.x - p.x, b.y - p.y)) + 1e-9) || (dot < 0 && Math.abs(cross) < 0.02 * Math.hypot(p.x - a.x, p.y - a.y) * Math.hypot(b.x - p.x, b.y - p.y))) {
+        r.splice(i, 1);
+        i--;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  r = dedupe(r);
+  return r.length >= 3 && Math.abs(ringArea(r)) > 1 ? r : null;
+}

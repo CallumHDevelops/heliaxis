@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edgeFade, fitPlane, fromHsl, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stepFaces, toHsl, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { edgeFade, fitPlane, fromHsl, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stackDrawn, stepFaces, toHsl, type RGB } from '@/app/(site)/solar-estimator/house-finish';
 import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
 
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -530,5 +530,22 @@ describe("the ground picture's soft edge", () => {
     expect(edgeFade(0.9, 0)).toBeLessThan(0.7);
     // The corners go first.
     expect(edgeFade(0.85, 0.85)).toBeLessThan(edgeFade(0.85, 0));
+  });
+});
+
+describe('the small things drawn standing on the roof', () => {
+  it('draws a flue or a vent of a likely size', () => {
+    expect(stackDrawn({ kind: 'vent', areaM2: 0.2, heightM: 0.7 })).toBe(true);
+    expect(stackDrawn({ kind: 'aerial', areaM2: 0.12, heightM: 1.1 })).toBe(true);
+  });
+  it('does not draw a slab or a post: a wide low patch, or a thin reading metres tall', () => {
+    expect(stackDrawn({ kind: 'vent', areaM2: 3.48, heightM: 0.4 })).toBe(false);
+    expect(stackDrawn({ kind: 'vent', areaM2: 0.2, heightM: 3.6 })).toBe(false);
+  });
+  it('draws one the check of the picture confirmed, whatever its size', () => {
+    expect(stackDrawn({ kind: 'vent', areaM2: 0.9, heightM: 1.6, ai: 'confirmed' })).toBe(true);
+  });
+  it('draws everything else as before', () => {
+    for (const kind of ['chimney', 'dormer', 'skylight', 'panels', 'raised']) expect(stackDrawn({ kind, areaM2: 5, heightM: 3 })).toBe(true);
   });
 });
