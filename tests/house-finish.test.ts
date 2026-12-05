@@ -1,0 +1,534 @@
+import { describe, expect, it } from 'vitest';
+import { edgeFade, fitPlane, fromHsl, gableWindows, hexColour, panelSeat, roofColour, roofWindow, seatStack, stepFaces, toHsl, type RGB } from '@/app/(site)/solar-estimator/house-finish';
+import { buildHouse, pointIn, wallClear, type V2 } from '@/lib/estimator/house-mesh';
+
+const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
+const box = (x0: number, y0: number, x1: number, y1: number): V2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+
+describe('the roof colour', () => {
+  // The picture's average over the roofs of four real houses: brown and red-brown tiles, which the aerial picture shows purple-pink.
+  const seen: RGB[] = [[117, 100, 116], [134, 106, 127], [147, 110, 128], [128, 109, 124]];
+
+  it('never shows the purple-pink of the aerial picture: such a roof is a neutral warm grey', () => {
+    for (const c of seen) {
+      const [r, g, b] = roofColour({ picture: c });
+      const { s } = toHsl([r, g, b]);
+      // Warm (red at least green at least blue), and close to grey.
+      expect(r).toBeGreaterThanOrEqual(g);
+      expect(g).toBeGreaterThanOrEqual(b);
+      expect(s).toBeLessThan(0.09);
+    }
+  });
+
+  it('a purple, a pink, a green and a bright blue are not shown as they are', () => {
+    for (const c of [[120, 80, 150], [200, 120, 170], [70, 130, 80]] as RGB[]) {
+      const out = roofColour({ picture: c });
+      expect(toHsl(out).s).toBeLessThan(0.09);
+      expect(out[0]).toBeGreaterThanOrEqual(out[2]);
+    }
+    // A turquoise is all but grey too (with what little colour it keeps on the slate side).
+    expect(toHsl(roofColour({ picture: [60, 200, 190] })).s).toBeLessThan(0.09);
+    // A bright blue is a slate's blue-grey at most.
+    const blue = toHsl(roofColour({ picture: [60, 100, 190] }));
+    expect(blue.s).toBeLessThanOrEqual(0.17);
+    expect(blue.h).toBeGreaterThan(195);
+    expect(blue.h).toBeLessThan(240);
+  });
+
+  it('keeps the colours roofs are made of: terracotta, brown, slate grey and blue-grey', () => {
+    const terracotta = toHsl(roofColour({ picture: [150, 88, 62] }));
+    expect(terracotta.h).toBeGreaterThan(8);
+    expect(terracotta.h).toBeLessThan(25);
+    expect(terracotta.s).toBeGreaterThan(0.25);
+    // A brown and a slate within what roofs are come back as they went in.
+    for (const c of [[106, 85, 80], [84, 92, 104], [98, 96, 94]] as RGB[]) {
+      const out = roofColour({ picture: c });
+      out.forEach((v, i) => expect(Math.abs(v - c[i])).toBeLessThanOrEqual(1));
+    }
+  });
+
+  it('the colour from the AI check wins over the picture, and is not changed', () => {
+    const ai = hexColour('#6a5550');
+    expect(ai).toEqual([106, 85, 80]);
+    const out = roofColour({ ai, picture: [134, 106, 127] });
+    out.forEach((v, i) => expect(Math.abs(v - ai![i])).toBeLessThanOrEqual(1));
+    // Even a colour roofs seldom are (a green metal roof): the check looked at the picture.
+    const green = roofColour({ ai: hexColour('#4f6b57'), picture: [134, 106, 127] });
+    expect(green[1]).toBeGreaterThan(green[0]);
+    expect(hexColour('6a5550')).toBeNull();
+    expect(hexColour('#6a555')).toBeNull();
+    expect(hexColour(null)).toBeNull();
+  });
+
+  it('keeps a roof light and dark enough for the tiles to show, and mutes the houses next door', () => {
+    expect(toHsl(roofColour({ picture: [250, 250, 250] })).l).toBeLessThanOrEqual(0.47);
+    expect(toHsl(roofColour({ picture: [5, 5, 5] })).l).toBeGreaterThanOrEqual(0.23);
+    expect(toHsl(roofColour({ ai: [255, 255, 255] })).l).toBeLessThanOrEqual(0.61);
+    const ours = toHsl(roofColour({ picture: [150, 88, 62] }));
+    const theirs = toHsl(roofColour({ picture: [150, 88, 62], mute: 0.6 }));
+    expect(theirs.s).toBeLessThan(ours.s * 0.5);
+    // No picture at all: a plain grey.
+    expect(toHsl(roofColour({})).s).toBeLessThan(0.09);
+  });
+
+  it('changes smoothly round the colour wheel: no hue sits on a sudden change of colour', () => {
+    let last = roofColour({ picture: fromHsl(0, 0.3, 0.4) });
+    for (let h = 1; h <= 360; h++) {
+      const c = roofColour({ picture: fromHsl(h, 0.3, 0.4) });
+      c.forEach((v, i) => expect(Math.abs(v - last[i])).toBeLessThanOrEqual(6));
+      last = c;
+    }
+  });
+});
+
+describe('the best plane through some points', () => {
+  it('finds a plane the points lie on, and how far the worst of them is off it', () => {
+    const z = (x: number, y: number) => 0.4 * x - 0.7 * y + 6;
+    const pts = [[0, 0], [1, 0], [0, 2], [1, 2], [0.5, 1]].map(([x, y]) => ({ x, y, z: z(x, y) }));
+    const f = fitPlane(pts)!;
+    expect(f.a).toBeCloseTo(0.4, 9);
+    expect(f.b).toBeCloseTo(-0.7, 9);
+    expect(f.c).toBeCloseTo(6, 9);
+    expect(f.off).toBeLessThan(1e-9);
+    // One point lifted: the plane no longer fits them all.
+    expect(fitPlane([...pts.slice(0, 4), { x: 0.5, y: 1, z: z(0.5, 1) + 0.5 }])!.off).toBeGreaterThan(0.09);
+  });
+  it('is null for points that do not span a plane', () => {
+    expect(fitPlane([{ x: 0, y: 0, z: 1 }, { x: 1, y: 1, z: 2 }])).toBeNull();
+    expect(fitPlane([{ x: 0, y: 0, z: 1 }, { x: 1, y: 1, z: 2 }, { x: 2, y: 2, z: 9 }])).toBeNull();
+  });
+});
+
+describe('a panel on the roof as drawn', () => {
+  const size = { across: 1.05, along: 1.76 };
+  // The panel's corners in 3D, from its seat.
+  const corners = (at: V2, s: NonNullable<ReturnType<typeof panelSeat>>) =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({
+      x: at.x + s.across.x * i * (size.across / 2) + s.up.x * j * (size.along / 2),
+      y: at.y + s.across.y * i * (size.across / 2) + s.up.y * j * (size.along / 2),
+      z: s.z + s.across.z * i * (size.across / 2) + s.up.z * j * (size.along / 2),
+    }));
+  const unit = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z);
+  const dot = (p: { x: number; y: number; z: number }, q: { x: number; y: number; z: number }) => p.x * q.x + p.y * q.y + p.z * q.z;
+
+  it('lies on the measured plane where that is the roof drawn: a south slope at 35°', () => {
+    const t = tan(35);
+    const roof = (p: V2) => 8 + t * p.y;
+    const s = panelSeat(roof, { x: 1, y: -2 }, { az: 180, pt: 35 }, size)!;
+    expect(s.on).toBe('drawn');
+    expect(s.z).toBeCloseTo(roof({ x: 1, y: -2 }), 9);
+    // Facing south and up, at 35° from straight up.
+    expect(s.normal.x).toBeCloseTo(0, 9);
+    expect(s.normal.y).toBeCloseTo(-Math.sin((35 * Math.PI) / 180), 9);
+    expect(s.normal.z).toBeCloseTo(Math.cos((35 * Math.PI) / 180), 9);
+    expect(s.up.y).toBeGreaterThan(0);
+    expect(s.up.z).toBeGreaterThan(0);
+    for (const c of corners({ x: 1, y: -2 }, s)) expect(c.z).toBeCloseTo(roof(c), 9);
+  });
+
+  it('takes its tilt from the roof drawn under it where that differs from the measured slope, so it neither floats nor cuts in', () => {
+    // Measured at 35° facing south; drawn there, another plane: 22°, facing a little west of south.
+    const roof = (p: V2) => 6 + tan(22) * (0.94 * p.y + 0.34 * p.x);
+    const at = { x: 2, y: 1 };
+    const s = panelSeat(roof, at, { az: 180, pt: 35 }, size)!;
+    expect(s.on).toBe('drawn');
+    for (const c of corners(at, s)) expect(c.z).toBeCloseTo(roof(c), 9);
+    // Its heading is still the layout's: its sides run north-south on the plan, its top edge east-west.
+    expect(s.across.y).toBeCloseTo(0, 9);
+    expect(Math.abs(s.across.x)).toBeGreaterThan(0.9);
+    // Three axes one unit long, square to each other, the right way round.
+    for (const v of [s.across, s.up, s.normal]) expect(unit(v)).toBeCloseTo(1, 9);
+    expect(dot(s.across, s.up)).toBeCloseTo(0, 9);
+    expect(dot(s.across, s.normal)).toBeCloseTo(0, 9);
+    expect(dot(s.up, s.normal)).toBeCloseTo(0, 9);
+    const cr = { x: s.across.y * s.up.z - s.across.z * s.up.y, y: s.across.z * s.up.x - s.across.x * s.up.z, z: s.across.x * s.up.y - s.across.y * s.up.x };
+    expect(dot(cr, s.normal)).toBeCloseTo(1, 9);
+  });
+
+  it('lies level on a roof drawn level', () => {
+    const s = panelSeat(() => 3, { x: 0, y: 0 }, { az: 250, pt: 30 }, size)!;
+    expect(s.on).toBe('drawn');
+    expect(s.normal.z).toBeCloseTo(1, 9);
+    expect(s.z).toBeCloseTo(3, 9);
+  });
+
+  it('keeps the measured tilt over a fold of the drawn roof, at the height most of it agrees on', () => {
+    // A ridge along y = 0, 35° each side; the panel belongs to the south slope and its top edge reaches 0.3 m past the ridge.
+    const t = tan(35);
+    const roof = (p: V2) => 8 - t * Math.abs(p.y);
+    const half = (size.along / 2) * Math.cos((35 * Math.PI) / 180);
+    const at = { x: 0, y: 0.3 - half };
+    const s = panelSeat(roof, at, { az: 180, pt: 35 }, size)!;
+    expect(s.on).toBe('measured');
+    expect(s.normal.y).toBeCloseTo(-Math.sin((35 * Math.PI) / 180), 9);
+    // On its own slope: its bottom corners are on the roof.
+    const cs = corners(at, s);
+    for (const c of cs.filter((q) => q.y < 0)) expect(c.z).toBeCloseTo(roof(c), 6);
+    // The same when its middle is just past the ridge but most of it is not: it still lies on its own slope.
+    const far = { x: 0, y: 0.05 };
+    const s2 = panelSeat(roof, far, { az: 180, pt: 35 }, { across: 1.76, along: 1.05 })!;
+    expect(s2.on).toBe('measured');
+    expect(s2.z).toBeCloseTo(8 + t * 0.05, 6);
+  });
+
+  it('bridges a slight bend, resting on the highest of the roof under it', () => {
+    // 35° below y = 0 and 33° above it: the two meet in a hump the panel sits across.
+    const roof = (p: V2) => 8 + (p.y < 0 ? tan(35) : tan(33)) * p.y;
+    const at = { x: 0, y: 0 };
+    const s = panelSeat(roof, at, { az: 180, pt: 35 }, size)!;
+    expect(s.on).toBe('drawn');
+    const plane = (p: V2) => s.z - ((p.x - at.x) * s.normal.x + (p.y - at.y) * s.normal.y) / s.normal.z;
+    for (let y = -0.7; y <= 0.7; y += 0.1) expect(plane({ x: 0, y })).toBeGreaterThanOrEqual(roof({ x: 0, y }) - 1e-9);
+    expect(plane(at) - roof(at)).toBeLessThan(0.04);
+  });
+
+  it('on a real mesh: a panel on the south slope of a gable roof lies on it; none where there is no roof', () => {
+    const t = tan(35);
+    const outline = box(-5, -3.5, 5, 3.5);
+    const ridge = 5 + 3.5 * t;
+    const h = buildHouse(outline, [{ outer: box(-4.8, -3.5, 4.8, -0.4), plane: { a: 0, b: t, c: ridge } }, { outer: box(-4.8, 0.4, 4.8, 3.5), plane: { a: 0, b: -t, c: ridge } }]);
+    const at = { x: 1, y: -1.8 };
+    const s = panelSeat(h.heightAt, at, { az: 180, pt: 35 }, size)!;
+    expect(s.on).toBe('drawn');
+    for (const c of corners(at, s)) expect(c.z).toBeCloseTo(h.heightAt(c), 6);
+    expect(panelSeat(() => NaN, at, { az: 180, pt: 35 }, size)).toBeNull();
+  });
+});
+
+describe('step walls', () => {
+  // A run of step quads along y = 0 from x0, each `w` long, with the heights (above a foot at `foot`) at each joint.
+  const run = (x0: number, w: number, foot: number, talls: number[], along: 'x' | 'y' = 'x') => {
+    const out: number[] = [];
+    for (let k = 0; k < talls.length - 1; k++) {
+      const [a, b] = [x0 + k * w, x0 + (k + 1) * w];
+      const [ax, ay, bx, by] = along === 'x' ? [a, 0, b, 0] : [0, a, 0, b];
+      out.push(ax, ay, foot, bx, by, foot, bx, by, foot + talls[k + 1], ax, ay, foot + talls[k]);
+    }
+    return out;
+  };
+  const area = (quads: number[]) => {
+    let s = 0;
+    for (let k = 0; k < quads.length; k += 12) s += (Math.hypot(quads[k + 3] - quads[k], quads[k + 4] - quads[k + 1]) * (quads[k + 11] - quads[k + 2] + quads[k + 8] - quads[k + 5])) / 2;
+    return s;
+  };
+
+  it('a step low all along its length is all roof edge: no white sliver on the tiles', () => {
+    const steps = run(0, 0.5, 4, [0.05, 0.1, 0.3, 0.4, 0.1]);
+    const f = stepFaces(steps);
+    expect(f.wall).toHaveLength(0);
+    expect(f.edge).toHaveLength(steps.length);
+    expect(area(f.edge)).toBeCloseTo(area(steps), 9);
+  });
+
+  it('a tall step is wall, with the roof edge in a band along its top', () => {
+    const steps = run(0, 0.6, 3, [2, 2, 2]);
+    const f = stepFaces(steps);
+    expect(area(f.wall)).toBeCloseTo(1.2 * 1.8, 9);
+    expect(area(f.edge)).toBeCloseTo(1.2 * 0.2, 9);
+    // The band sits on the wall: the wall's top is the band's foot.
+    expect(f.wall[8]).toBeCloseTo(4.8, 9);
+    expect(f.edge[2]).toBeCloseTo(4.8, 9);
+    expect(f.edge[8]).toBeCloseTo(5, 9);
+  });
+
+  it('a tall step running down to nothing ends in roof edge, not in a sliver of wall', () => {
+    const steps = run(0, 0.5, 4, [1.6, 0.8, 0.2, 0.1, 0]);
+    const f = stepFaces(steps);
+    // The last two quads (0.2 m tall and less) are all edge; the first two have wall under the band.
+    expect(f.wall).toHaveLength(2 * 12);
+    expect(f.edge).toHaveLength(4 * 12);
+    expect(area(f.wall) + area(f.edge)).toBeCloseTo(area(steps), 9);
+    for (let k = 0; k < f.wall.length; k += 12) expect(f.wall[k]).toBeLessThan(1);
+  });
+
+  it('a low step meeting a tall one at a corner stays low; quads with no length are left out', () => {
+    const tall = run(0, 0.5, 3, [2, 2, 2]);
+    const low = run(0, 0.5, 5, [0.1, 0.1, 0.1], 'y');
+    const none = [3, 3, 1, 3, 3, 1, 3, 3, 4, 3, 3, 4];
+    const f = stepFaces([...tall, ...low, ...none]);
+    expect(area(f.edge)).toBeCloseTo(1 * 0.2 + 1 * 0.1, 9);
+    expect(area(f.wall)).toBeCloseTo(1 * 1.8, 9);
+    expect(f.wall.length + f.edge.length).toBe(2 * 12 + 2 * 12 + 2 * 12);
+  });
+
+  it('on a real mesh: the wall between a house and its flat extension is wall with a band; every quad is kept', () => {
+    const t = tan(35);
+    const ridge = 5 + 3.5 * t;
+    const h = buildHouse(box(-5, -3.5, 5, 7.5), [
+      { outer: box(-4.8, -3.5, 4.8, -0.4), plane: { a: 0, b: t, c: ridge } },
+      { outer: box(-4.8, 0.4, 4.8, 3.5), plane: { a: 0, b: -t, c: ridge } },
+      { outer: box(-4.9, 3.6, 4.9, 7.4), plane: { a: 0, b: 0, c: 3 } },
+    ]);
+    expect(h.steps.length).toBeGreaterThan(0);
+    const f = stepFaces(h.steps);
+    expect(area(f.wall) + area(f.edge)).toBeCloseTo(area(h.steps), 6);
+    // 10 m of step, 2 m tall: a band 0.2 m deep along all of it.
+    expect(area(f.edge)).toBeCloseTo(10 * 0.2, 3);
+  });
+});
+
+describe('seating a chimney in the roof', () => {
+  const t = tan(35);
+  // A 10 m × 7 m house, ridge east-west along y = 0, eaves 5 m up.
+  const outline = box(-5, -3.5, 5, 3.5);
+  const roof = (p: V2) => 5 + (3.5 - Math.abs(p.y)) * t;
+  const heights = (ring: V2[], f: (p: V2) => number) => ring.map(f);
+
+  it('on a slope it stays where it was found: sides from below the roof under it, top above', () => {
+    const ring = box(1, -2.4, 1.8, -1.6);
+    const s = seatStack(ring, outline, roof, 1.2)!;
+    expect(s.ring).toEqual(ring);
+    expect(s.centre.x).toBeCloseTo(1.4, 9);
+    expect(s.base).toBeLessThan(Math.min(...heights(ring, roof)) - 0.1);
+    expect(s.roof).toBeCloseTo(roof({ x: 1.4, y: -2 }), 9);
+    expect(s.top).toBeCloseTo(roof({ x: 1.4, y: -2 }) + 1.2, 9);
+  });
+
+  it('over the ridge it is not moved, and stands clear of the ridge however short it measured', () => {
+    const ring = box(-0.4, -0.4, 0.4, 0.4);
+    const s = seatStack(ring, outline, roof, 0.3)!;
+    expect(s.ring).toEqual(ring);
+    expect(s.top).toBeGreaterThanOrEqual(roof({ x: 0, y: 0 }) + 0.25 - 1e-9);
+    expect(s.base).toBeLessThan(roof({ x: 0.4, y: 0.4 }) - 0.1);
+  });
+
+  it('a footprint on or past the outline is brought inside it, as little as it takes', () => {
+    // Half over the east gable wall.
+    const ring = box(4.7, 1, 5.3, 1.6);
+    const s = seatStack(ring, outline, roof, 1)!;
+    for (const q of s.ring) expect(pointIn(q, outline)).toBe(true);
+    const moved = { x: s.ring[0].x - ring[0].x, y: s.ring[0].y - ring[0].y };
+    expect(moved.x).toBeLessThan(-0.3);
+    expect(moved.x).toBeGreaterThan(-0.5);
+    expect(Math.abs(moved.y)).toBeLessThan(1e-9);
+    // Its side is clear of the wall line, not in it.
+    expect(Math.max(...s.ring.map((q) => q.x))).toBeLessThan(5 - 0.03);
+    // One with a side exactly on the wall line is moved in too.
+    const flush = seatStack(box(4.4, 1, 5, 1.6), outline, roof, 1)!;
+    expect(Math.max(...flush.ring.map((q) => q.x))).toBeLessThan(5 - 0.03);
+  });
+
+  it('one far outside the outline is left out', () => {
+    expect(seatStack(box(8, 1, 8.6, 1.6), outline, roof, 1)).toBeNull();
+    expect(seatStack([{ x: 0, y: 0 }, { x: 1, y: 0 }], outline, roof, 1)).toBeNull();
+  });
+
+  // The house with a lean-to behind it: north of y = 3.5 the roof is a low slope, 3 m at the wall falling to 2.4 m.
+  const both = box(-5, -3.5, 5, 6.5);
+  const withLeanTo = (p: V2) => (p.y > 3.5 ? 3 - (p.y - 3.5) * 0.2 : roof(p));
+
+  it('a stack found over the step between the eaves and a lean-to stands on the higher roof, not against its wall', () => {
+    // As found: a thin strip along the step, most of it over the lean-to.
+    const ring = box(1, 3.4, 1.6, 3.8);
+    const s = seatStack(ring, both, withLeanTo, 1.2)!;
+    // All of it over the main roof now, moved only as far as that takes.
+    for (const q of s.ring) expect(q.y).toBeLessThan(3.5);
+    expect(Math.max(...s.ring.map((q) => q.y))).toBeGreaterThan(3.5 - 0.15);
+    expect(Math.abs(s.ring[0].x - ring[0].x)).toBeLessThan(1e-9);
+    // Seated in the main roof at its eaves: its sides start under the roof there, and it rises above it.
+    expect(s.base).toBeLessThan(5);
+    expect(s.base).toBeGreaterThan(4.5);
+    expect(s.top).toBeCloseTo(withLeanTo(s.centre) + 1.2, 9);
+    expect(s.top).toBeGreaterThan(6);
+  });
+
+  it('where the higher roof has no room for it, it stands on the lower one', () => {
+    // A tower 0.5 m wide and 3 m taller in the middle of a flat roof: narrower than the stack.
+    const flat = (p: V2) => (Math.abs(p.x) < 0.25 ? 6 : 3);
+    const ring = box(-0.1, -0.4, 0.7, 0.4);
+    const s = seatStack(ring, box(-5, -5, 5, 5), flat, 1)!;
+    for (const q of s.ring) expect(flat(q)).toBe(3);
+    expect(s.base).toBeLessThan(3);
+    expect(s.top).toBeCloseTo(4, 9);
+  });
+
+  it('a small step under it is no reason to move it: it stands over both', () => {
+    const stepped = (p: V2) => (p.x > 0 ? 5.4 : 5);
+    const ring = box(-0.3, -0.3, 0.3, 0.3);
+    const s = seatStack(ring, box(-5, -5, 5, 5), stepped, 1)!;
+    expect(s.ring).toEqual(ring);
+    expect(s.base).toBeLessThan(5 - 0.1);
+    expect(s.top).toBeGreaterThanOrEqual(5.4 + 0.25);
+  });
+
+  it('on a real mesh: no part of the roof under a seated stack is below its foot', () => {
+    const h = buildHouse(box(-5, -3.5, 5, 7.5), [
+      { outer: box(-4.8, -3.5, 4.8, -0.4), plane: { a: 0, b: t, c: 5 + 3.5 * t } },
+      { outer: box(-4.8, 0.4, 4.8, 3.5), plane: { a: 0, b: -t, c: 5 + 3.5 * t } },
+      { outer: box(-4.9, 3.6, 4.9, 7.4), plane: { a: 0, b: 0, c: 3 } },
+    ]);
+    const ring = box(2, 3.3, 2.6, 3.7);
+    const s = seatStack(ring, box(-5, -3.5, 5, 7.5), h.heightAt, 1.2)!;
+    const xs = s.ring.map((q) => q.x);
+    const ys = s.ring.map((q) => q.y);
+    let lowest = Infinity;
+    for (let x = Math.min(...xs); x <= Math.max(...xs) + 1e-9; x += 0.02) for (let y = Math.min(...ys); y <= Math.max(...ys) + 1e-9; y += 0.02) lowest = Math.min(lowest, h.heightAt({ x, y }));
+    expect(s.base).toBeLessThan(lowest);
+    // On the house's roof at its eaves (5 m), not on the extension (3 m).
+    expect(lowest).toBeGreaterThan(4.9);
+    expect(s.top).toBeGreaterThan(6);
+  });
+});
+
+describe('windows on a gable end', () => {
+  const t = tan(35);
+  const outline = box(-5, -3.5, 5, 3.5);
+  const ridge = 5.2 + 3.5 * t;
+  const house = buildHouse(outline, [{ outer: box(-4.8, -3.5, 4.8, -0.4), plane: { a: 0, b: t, c: ridge } }, { outer: box(-4.8, 0.4, 4.8, 3.5), plane: { a: 0, b: -t, c: ridge } }]);
+  const gable = house.walls.find((w) => w.a.x === 5 && w.b.x === 5)!;
+  const clear = (t0: number, t1: number) => wallClear(gable, t0, t1);
+
+  it('a 7 m gable gets one window to each storey, under the ridge', () => {
+    const ws = gableWindows(7, clear);
+    expect(ws).toHaveLength(2);
+    for (const w of ws) expect(w.t).toBeCloseTo(3.5, 6);
+    expect(ws.map((w) => w.h).sort()).toEqual([1.45, 4.05]);
+    expect(ws.every((w) => w.kind === 'window')).toBe(true);
+  });
+
+  it('every window is well under the roof line over it; none in the roof space', () => {
+    for (const w of gableWindows(7, clear)) expect(w.h + w.tall / 2).toBeLessThanOrEqual(clear(w.t - w.w / 2, w.t + w.w / 2) - 0.4);
+    // A wall under a lean-to or a porch roof 2.4 m up has no room for one; under a roof 2.6 m up, the ground floor only.
+    expect(gableWindows(6, () => 2.4)).toHaveLength(0);
+    expect(gableWindows(6, () => 2.6).map((w) => w.h)).toEqual([1.45]);
+    // A wall tall enough for three storeys of them gets as many as the front has.
+    expect(gableWindows(6, () => 9)).toHaveLength(3);
+    expect(gableWindows(6, () => 9, { rows: 2 }).map((w) => w.h)).toEqual([1.45, 4.05]);
+    expect(gableWindows(6, () => 9, { rows: 1 }).map((w) => w.h)).toEqual([1.45]);
+  });
+
+  it('a long side wall gets a few, evenly spaced; a short one none', () => {
+    const places = (len: number) => [...new Set(gableWindows(len, () => 5.4, { rows: 2 }).map((w) => Math.round(w.t * 1000) / 1000))].sort((p, q) => p - q);
+    expect(places(8.3)).toEqual([4.15]);
+    expect(places(11.31)).toEqual([5.655]);
+    expect(places(15)).toEqual([3.75, 11.25]);
+    expect(places(18)).toEqual([3, 9, 15]);
+    // No more than three, however long; far fewer than a front that long would have (six places in 15 m).
+    expect(places(40)).toHaveLength(3);
+    expect(gableWindows(15, () => 5.4, { rows: 2 })).toHaveLength(4);
+    expect(places(2.9)).toEqual([]);
+    expect(places(3.2)).toEqual([1.6]);
+  });
+
+  it('a place under a lower roof keeps only the storeys that fit there', () => {
+    // 12 m of wall: the roof 5.4 m up over the first half, a lean-to 2.6 m up over the second.
+    const ws = gableWindows(12, (t0, t1) => (Math.max(t0, t1) > 6 ? 2.6 : 5.4));
+    expect(ws.filter((w) => w.t < 6).map((w) => w.h)).toEqual([1.45, 4.05]);
+    expect(ws.filter((w) => w.t > 6).map((w) => w.h)).toEqual([1.45]);
+  });
+});
+
+describe('a skylight as a roof window', () => {
+  const t = tan(35);
+  const cos = Math.cos((35 * Math.PI) / 180);
+  // A ridge along y = 0, 7 m up, 35° each side.
+  const roof = (p: V2) => 7 - t * Math.abs(p.y);
+  // The rectangle from above: its four corners.
+  const corners = (w: NonNullable<ReturnType<typeof roofWindow>>) =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({
+      x: w.at.x + w.seat.across.x * i * (w.across / 2) + w.seat.up.x * j * (w.along / 2),
+      y: w.at.y + w.seat.across.y * i * (w.across / 2) + w.seat.up.y * j * (w.along / 2),
+      z: w.seat.z + w.seat.across.z * i * (w.across / 2) + w.seat.up.z * j * (w.along / 2),
+    }));
+
+  it('a skewed patch on one slope becomes a rectangle square to it, as big, in the same place', () => {
+    // A parallelogram on the south slope: 0.8 m wide, 1 m deep from above, leaning 0.4 m to one side.
+    const patch = [{ x: 1, y: -3 }, { x: 1.8, y: -3 }, { x: 2.2, y: -2 }, { x: 1.4, y: -2 }];
+    const w = roofWindow(patch, roof)!;
+    expect(w.at.x).toBeCloseTo(1.6, 6);
+    expect(w.at.y).toBeCloseTo(-2.5, 6);
+    // Its area from above is the patch's: 0.8 m².
+    expect(w.across * w.along * cos).toBeCloseTo(0.8, 6);
+    // In the proportions of the patch's extent across (1.2 m) and down (1 m) the slope.
+    expect(w.across / (w.along * cos)).toBeCloseTo(1.2, 6);
+    // Square to the slope: its top and bottom edges level, running east-west; all of it on the roof.
+    expect(w.seat.on).toBe('drawn');
+    expect(w.seat.across.y).toBeCloseTo(0, 9);
+    expect(w.seat.across.z).toBeCloseTo(0, 9);
+    for (const c of corners(w)) expect(c.z).toBeCloseTo(roof(c), 6);
+  });
+
+  it('one traced across the ridge is moved, a little, to where all of it is on one slope', () => {
+    // 1.2 m along the ridge and 0.4 m across it, most of it on the north side.
+    const patch = box(0.4, -0.15, 1.6, 0.25);
+    const w = roofWindow(patch, roof)!;
+    expect(w.seat.on).toBe('drawn');
+    const cs = corners(w);
+    for (const c of cs) expect(c.y).toBeGreaterThanOrEqual(-1e-9);
+    for (const c of cs) expect(c.z).toBeCloseTo(roof(c), 6);
+    // No further than it has to go: under 30 cm, and not along the ridge.
+    expect(Math.hypot(w.at.x - 1, w.at.y - 0.05)).toBeLessThan(0.3);
+    expect(w.at.x).toBeCloseTo(1, 6);
+  });
+
+  it('in a flat roof it is square to its own outline', () => {
+    // A 1.6 m by 0.9 m rooflight turned 30° from the grid.
+    const c30 = Math.cos(Math.PI / 6);
+    const s30 = Math.sin(Math.PI / 6);
+    const patch = [[-0.8, -0.45], [0.8, -0.45], [0.8, 0.45], [-0.8, 0.45]].map(([x, y]) => ({ x: 3 + x * c30 - y * s30, y: 2 + x * s30 + y * c30 }));
+    const w = roofWindow(patch, () => 2.9)!;
+    expect(w.across).toBeCloseTo(1.6, 6);
+    expect(w.along).toBeCloseTo(0.9, 6);
+    expect(w.seat.normal.z).toBeCloseTo(1, 9);
+    expect(w.seat.z).toBeCloseTo(2.9, 9);
+    // Its long side runs the way the outline's does.
+    expect(Math.abs(w.seat.across.x * c30 + w.seat.across.y * s30)).toBeCloseTo(1, 6);
+  });
+
+  it('a speck is still drawn big enough to read as a window', () => {
+    const w = roofWindow(box(2, -2.1, 2.2, -2), roof)!;
+    expect(w.across).toBeGreaterThanOrEqual(0.45);
+    expect(w.along).toBeGreaterThanOrEqual(0.45);
+  });
+
+  it('one traced over the edge of the roof is brought onto it; one that is not on it is left out', () => {
+    // The roof ends at x = 5.
+    const on = (p: V2) => p.x <= 5 && p.x >= -5 && Math.abs(p.y) <= 4;
+    const w = roofWindow(box(4.5, -2.6, 5.3, -1.6), roof, on)!;
+    for (const c of corners(w)) expect(on(c)).toBe(true);
+    expect(w.at.y).toBeCloseTo(-2.1, 6);
+    expect(5 - w.at.x).toBeLessThan(0.6);
+    expect(roofWindow(box(8, -2.6, 8.8, -1.6), roof, on)).toBeNull();
+    // Nothing to draw without an outline, or without a roof.
+    expect(roofWindow([{ x: 0, y: 0 }, { x: 1, y: 0 }], roof)).toBeNull();
+    expect(roofWindow(box(1, -3, 1.8, -2), () => NaN)).toBeNull();
+  });
+
+  it('on a real mesh: three skylights in a row on the back slope of a gable roof', () => {
+    const outline = box(-5, -3.5, 5, 3.5);
+    const ridge = 5 + 3.5 * t;
+    const h = buildHouse(outline, [{ outer: box(-4.8, -3.5, 4.8, -0.4), plane: { a: 0, b: t, c: ridge } }, { outer: box(-4.8, 0.4, 4.8, 3.5), plane: { a: 0, b: -t, c: ridge } }]);
+    for (const x of [-2, 0, 2]) {
+      const w = roofWindow([{ x: x - 0.4, y: 1.2 }, { x: x + 0.4, y: 1.4 }, { x: x + 0.4, y: 2.4 }, { x: x - 0.4, y: 2.2 }], h.heightAt, (p) => pointIn(p, outline))!;
+      expect(w.seat.on).toBe('drawn');
+      // Facing north, at the roof's own pitch.
+      expect(w.seat.normal.y).toBeCloseTo(Math.sin((35 * Math.PI) / 180), 6);
+      expect(w.seat.normal.z).toBeCloseTo(cos, 6);
+      for (const c of corners(w)) expect(c.z).toBeCloseTo(h.heightAt(c), 6);
+    }
+  });
+});
+
+describe("the ground picture's soft edge", () => {
+  it('shows all of the picture over the middle and none at its edges and corners', () => {
+    expect(edgeFade(0, 0)).toBe(1);
+    expect(edgeFade(0.5, -0.5)).toBe(1);
+    expect(edgeFade(0.75, 0)).toBe(1);
+    for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [0.95, 0.95]]) expect(edgeFade(u, v)).toBe(0);
+  });
+
+  it('fades evenly from one to the other, the same on every side', () => {
+    let last = 1;
+    for (let u = 0.7; u <= 1.0001; u += 0.02) {
+      const a = edgeFade(u, 0.1);
+      expect(a).toBeLessThanOrEqual(last + 1e-12);
+      expect(a).toBeGreaterThanOrEqual(0);
+      last = a;
+    }
+    expect(edgeFade(0.9, 0.2)).toBeCloseTo(edgeFade(-0.2, -0.9), 12);
+    expect(edgeFade(0.9, 0)).toBeGreaterThan(0.3);
+    expect(edgeFade(0.9, 0)).toBeLessThan(0.7);
+    // The corners go first.
+    expect(edgeFade(0.85, 0.85)).toBeLessThan(edgeFade(0.85, 0));
+  });
+});

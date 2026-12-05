@@ -1,0 +1,500 @@
+/**
+ * The finish of the 3D house: what the drawing works out beyond the mesh, so that the house looks built rather than boxed. A roof
+ * colour that roofs come in; how each panel lies on the roof as drawn; where a chimney stands so that it is seated in the roof;
+ * which step walls are low enough to be the roof's edge rather than wall; a skylight as a roof window square to its slope; the
+ * few windows a gable end gets; and the soft edge of the picture on the ground. Pure maths in metres (x east, y north, z up), so
+ * it is tested without a browser.
+ */
+import { openings, pointIn, type V2, type V3 } from '@/lib/estimator/house-mesh';
+
+export type RGB = [number, number, number];
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** A colour written #rrggbb, or null when it is not one. */
+export function hexColour(hex: string | null | undefined): RGB | null {
+  return hex && /^#[0-9a-f]{6}$/i.test(hex) ? ([1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)) as RGB) : null;
+}
+
+/** Hue (degrees round the colour wheel: red 0, green 120, blue 240), saturation and lightness (each 0 to 1). */
+export function toHsl(c: RGB): { h: number; s: number; l: number } {
+  const [r, g, b] = c.map((v) => clamp(v, 0, 255) / 255);
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const l = (mx + mn) / 2;
+  if (mx === mn) return { h: 0, s: 0, l };
+  const d = mx - mn;
+  const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s, l };
+}
+
+export function fromHsl(h: number, s: number, l: number): RGB {
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const part = (t: number) => {
+    t = (((t % 1) + 1) % 1);
+    return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+  };
+  const k = h / 360;
+  return [part(k + 1 / 3), part(k), part(k - 1 / 3)].map((v) => Math.round(clamp(v, 0, 1) * 255)) as RGB;
+}
+
+/**
+ * What roofs are made of, by hue: red-browns, terracotta and browns on the warm side; slate greys and blue-greys on the cool side
+ * (`most` is as strong as the colour gets: a slate is never bright blue). A hue within FADE degrees of either still counts in part.
+ */
+const WARM = { from: 5, to: 40, most: 0.32 };
+const COOL = { from: 200, to: 235, most: 0.16 };
+const FADE = 40;
+/** The neutral warm grey a roof of any other hue is given. */
+const GREY = { h: 30, s: 0.055 };
+/** A roof with no picture to go by. */
+const PLAIN: RGB = [92, 88, 84];
+
+/** How far round the wheel a hue is from a band of hues (0 inside it), and the hue of the band nearest to it. */
+function toBand(h: number, band: { from: number; to: number }): { d: number; hue: number } {
+  if (h >= band.from && h <= band.to) return { d: 0, hue: h };
+  const below = (band.from - h + 360) % 360;
+  const above = (h - band.to + 360) % 360;
+  // Just outside the band the hue is its edge; further out it is taken a little way into the band (a pink is shown as a
+  // red-brown, not as the reddest red).
+  return below <= above ? { d: below, hue: band.from + Math.min(8, below / 2) } : { d: above, hue: band.to - Math.min(8, above / 2) };
+}
+
+/**
+ * A roof colour that reads as real tiles or slates. The AI check of the picture names the colour when it ran, and that is used as
+ * it is (only kept light and dark enough for the courses to show). Otherwise the colour is the picture's average over the roof,
+ * which the light of an aerial picture often turns purple or pink: its lightness and strength are kept within what roofs are, and
+ * its hue is brought into what roofs are made of (see WARM and COOL). A hue far from both, a purple, pink, green or bright blue,
+ * is not shown: the roof is then a neutral warm grey. `mute` (0 to 1) takes colour out, for the houses next door.
+ */
+export function roofColour(o: { ai?: RGB | null; picture?: RGB | null; mute?: number }): RGB {
+  const keep = 1 - clamp(o.mute ?? 0, 0, 1);
+  if (o.ai) {
+    const { h, s, l } = toHsl(o.ai);
+    return fromHsl(h, Math.min(0.6, s) * keep, clamp(l, 0.16, 0.6));
+  }
+  const { h, s, l } = toHsl(o.picture ?? PLAIN);
+  const light = clamp(l, 0.24, 0.46);
+  const warm = toBand(h, WARM);
+  const cool = toBand(h, COOL);
+  const [near, band] = warm.d <= cool.d ? [warm, WARM] : [cool, COOL];
+  // How much of its own colour it keeps: all of it inside a band, none FADE degrees away or more.
+  const k = clamp(1 - near.d / FADE, 0, 1);
+  const own = fromHsl(near.hue, Math.min(band.most, s) * keep, light);
+  const grey = fromHsl(GREY.h, GREY.s * keep, light);
+  return own.map((v, i) => Math.round(grey[i] + (v - grey[i]) * k)) as RGB;
+}
+
+/**
+ * The best plane through some points (least squares): z = a·x + b·y + c, and `off`, the furthest any of them is above or below
+ * it. Null when they do not span a plane (fewer than three, or all in a line).
+ */
+export function fitPlane(pts: V3[]): { a: number; b: number; c: number; off: number } | null {
+  const n = pts.length;
+  if (n < 3) return null;
+  const m = pts.reduce((s, p) => ({ x: s.x + p.x / n, y: s.y + p.y / n, z: s.z + p.z / n }), { x: 0, y: 0, z: 0 });
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  let sxz = 0;
+  let syz = 0;
+  for (const p of pts) {
+    const x = p.x - m.x;
+    const y = p.y - m.y;
+    const z = p.z - m.z;
+    sxx += x * x;
+    sxy += x * y;
+    syy += y * y;
+    sxz += x * z;
+    syz += y * z;
+  }
+  const det = sxx * syy - sxy * sxy;
+  if (!(det > 1e-9 * (sxx + syy) * (sxx + syy)) || !Number.isFinite(det)) return null;
+  const a = (sxz * syy - syz * sxy) / det;
+  const b = (syz * sxx - sxz * sxy) / det;
+  const c = m.z - a * m.x - b * m.y;
+  let off = 0;
+  for (const p of pts) off = Math.max(off, Math.abs(p.z - (a * p.x + b * p.y + c)));
+  return { a, b, c, off };
+}
+
+export type PanelSeat = {
+  /** The panel's own axes, each one unit long: across the slope, up it, and straight out of its face (across × up = normal). */
+  across: V3;
+  up: V3;
+  normal: V3;
+  /** The height of the surface it lies on, under its middle. */
+  z: number;
+  /** Whether it lies on the roof as drawn under it, or (over a fold of the drawn roof) at the tilt it was measured at. */
+  on: 'drawn' | 'measured';
+};
+
+/** How far the drawn roof under a panel may be from one flat plane for the panel still to lie on it (a slight bend it bridges). */
+const FLAT = 0.035;
+/** A panel at its measured tilt is lifted to rest on the highest of the roof under it when no more than this does it. */
+const LIFTS = 0.12;
+
+/**
+ * How a panel lies on the roof as drawn. The layout gives its middle (`at`), the way its slope faces (`az`, the compass bearing
+ * of the way down it) and its pitch (`pt`), both in degrees and both as measured; `size` is the panel's own width across the slope
+ * and length up it. The roof as drawn can differ from the measured plane (another plane's face drawn there, a roof made level),
+ * and a panel tilted as measured then floats over it or cuts into it. So its tilt is taken from the drawn surface under it: the
+ * best plane through the roof's height at its corners, the middles of its sides and its middle, lifted clear of the highest of
+ * them. Its heading stays the layout's, so the rows stay in line. Where no one plane fits (its footprint is over a ridge, a
+ * valley or a step) it keeps the measured tilt, at the height of the roof under the middle of it, and resting on the highest of
+ * the roof under it where a small lift does that (over a ridge it then lies on its own slope). Null where there is no roof under it.
+ */
+export function panelSeat(heightAt: (p: V2) => number, at: V2, lie: { az: number; pt: number }, size: { across: number; along: number }, flat = FLAT): PanelSeat | null {
+  const az = (lie.az * Math.PI) / 180;
+  const pt = (lie.pt * Math.PI) / 180;
+  const down = { x: Math.sin(az), y: Math.cos(az) };
+  const side = { x: Math.cos(az), y: -Math.sin(az) };
+  const hw = size.across / 2;
+  const hl = (size.along / 2) * Math.cos(pt);
+  // Its footprint from above, relative to its middle.
+  const pts: V3[] = [];
+  for (const s of [-1, 0, 1]) {
+    for (const t of [-1, 0, 1]) {
+      const x = side.x * s * hw + down.x * t * hl;
+      const y = side.y * s * hw + down.y * t * hl;
+      const z = heightAt({ x: at.x + x, y: at.y + y });
+      if (Number.isFinite(z)) pts.push({ x, y, z });
+    }
+  }
+  if (pts.length < 3) return null;
+  const fit = fitPlane(pts);
+  let a: number;
+  let b: number;
+  let z: number;
+  let on: PanelSeat['on'];
+  if (fit && fit.off <= flat) {
+    ({ a, b } = fit);
+    // Resting on the highest of the roof under it, so that no part of it is in the roof.
+    z = fit.c + Math.max(0, ...pts.map((p) => p.z - (a * p.x + b * p.y + fit.c)));
+    on = 'drawn';
+  } else {
+    const g = Math.tan(pt);
+    a = -g * down.x;
+    b = -g * down.y;
+    // The height its plane would be at under its middle, to pass through each point of the roof under it: the middle one of those
+    // is where most of it lies; the highest is where it would rest clear of all of it.
+    const cs = pts.map((p) => p.z - a * p.x - b * p.y).sort((p, q) => p - q);
+    const most = cs.length % 2 ? cs[(cs.length - 1) / 2] : (cs[cs.length / 2 - 1] + cs[cs.length / 2]) / 2;
+    const top = cs[cs.length - 1];
+    z = top - most <= LIFTS ? top : most;
+    on = 'measured';
+  }
+  const n = Math.hypot(a, b, 1);
+  const normal = { x: -a / n, y: -b / n, z: 1 / n };
+  // Across the slope, the way the layout turned it, laid onto the plane; up the slope, square to that in the plane.
+  const lift = a * side.x + b * side.y;
+  const sl = Math.hypot(1, lift);
+  const lay = { x: side.x / sl, y: side.y / sl, z: lift / sl };
+  let up = cross(normal, lay);
+  if (up.x * down.x + up.y * down.y > 0) up = { x: -up.x, y: -up.y, z: -up.z };
+  return { across: cross(up, normal), up, normal, z, on };
+}
+
+const cross = (p: V3, q: V3): V3 => ({ x: p.y * q.z - p.z * q.y, y: p.z * q.x - p.x * q.z, z: p.x * q.y - p.y * q.x });
+
+/** A step wall is all roof edge (fascia, barge board, flashing) when it is nowhere as tall as this along its whole length. */
+const LOW_STEP = 0.45;
+/** The band of roof edge along the top of a taller one, as deep as the fascia round the outside walls. */
+const EDGE_BAND = 0.2;
+
+/**
+ * The step walls of a house (quads of x, y, z × 4: the foot at one end, the foot at the other, the top there, the top at the
+ * first end) sorted into wall and roof edge, as quads laid out the same way. A step is the wall where one roof stands above
+ * another. One that is low all along its length (a straight run of quads, end to end) is not a wall anyone would see: it is the
+ * edge of the higher roof, and drawn as wall it reads as a white sliver on the tiles. So a low run is all roof edge, and a tall
+ * one is wall with the roof's edge in a band along its top, as the outside walls have: where it runs down to nothing, the last of
+ * it is edge too.
+ */
+export function stepFaces(steps: number[], o: { low?: number; band?: number } = {}): { wall: number[]; edge: number[] } {
+  const low = o.low ?? LOW_STEP;
+  const band = o.band ?? EDGE_BAND;
+  type Q = { a: V2; b: V2; a0: number; b0: number; b1: number; a1: number; d: V2 };
+  const qs: Q[] = [];
+  for (let k = 0; k + 11 < steps.length; k += 12) {
+    const a = { x: steps[k], y: steps[k + 1] };
+    const b = { x: steps[k + 3], y: steps[k + 4] };
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    // Nothing to draw, and no direction to join a run by.
+    if (!(len > 1e-4)) continue;
+    qs.push({ a, b, a0: steps[k + 2], b0: steps[k + 5], b1: steps[k + 8], a1: steps[k + 11], d: { x: (b.x - a.x) / len, y: (b.y - a.y) / len } });
+  }
+  // Runs: quads that meet end to end in one straight line.
+  const run = qs.map((_, i) => i);
+  const find = (i: number): number => (run[i] === i ? i : (run[i] = find(run[i])));
+  const meet = (p: V2, q: V2) => Math.hypot(p.x - q.x, p.y - q.y) < 2e-3;
+  for (let i = 0; i < qs.length; i++) {
+    for (let j = i + 1; j < qs.length; j++) {
+      const p = qs[i];
+      const q = qs[j];
+      if (Math.abs(p.d.x * q.d.y - p.d.y * q.d.x) > 0.02) continue;
+      if (meet(p.a, q.a) || meet(p.a, q.b) || meet(p.b, q.a) || meet(p.b, q.b)) run[find(i)] = find(j);
+    }
+  }
+  const tallest = new Map<number, number>();
+  qs.forEach((q, i) => {
+    const r = find(i);
+    tallest.set(r, Math.max(tallest.get(r) ?? 0, q.a1 - q.a0, q.b1 - q.b0));
+  });
+  const wall: number[] = [];
+  const edge: number[] = [];
+  qs.forEach((q, i) => {
+    const whole = (tallest.get(find(i)) ?? 0) < low;
+    // Where the band along its top starts, at each end (the foot, where the step is no taller than the band).
+    const am = whole ? q.a0 : Math.max(q.a0, q.a1 - band);
+    const bm = whole ? q.b0 : Math.max(q.b0, q.b1 - band);
+    if (am - q.a0 > 1e-6 || bm - q.b0 > 1e-6) wall.push(q.a.x, q.a.y, q.a0, q.b.x, q.b.y, q.b0, q.b.x, q.b.y, bm, q.a.x, q.a.y, am);
+    if (q.a1 - am > 1e-6 || q.b1 - bm > 1e-6) edge.push(q.a.x, q.a.y, am, q.b.x, q.b.y, bm, q.b.x, q.b.y, q.b1, q.a.x, q.a.y, q.a1);
+  });
+  return { wall, edge };
+}
+
+export type StackSeat = {
+  /** Its footprint where it is drawn (moved, if it had to be), and the middle of that. */
+  ring: V2[];
+  centre: V2;
+  /** Where its sides start, below all of the roof under it; the roof's height under its middle; and its top. */
+  base: number;
+  roof: number;
+  top: number;
+};
+
+/** How far a stack is kept from the wall line and from a step between two roofs, so its side is never in line with either. */
+const STACK_CLEAR = 0.06;
+/** How far below the lowest of the roof under it its sides start. */
+const STACK_SINK = 0.15;
+/** A drop in the roof under it of more than this, with nothing between, is a step from one roof to another (not a slope). */
+const STACK_STEP = 0.6;
+/** The furthest a stack is moved to bring it inside the outline: one further out than this is not on this roof at all. */
+const STACK_REACH = 1.5;
+/** The least a stack shows above the highest of the roof round it. */
+const STACK_SHOWS = 0.25;
+
+const centroidOf = (r: V2[]): V2 => r.reduce((s, q) => ({ x: s.x + q.x / r.length, y: s.y + q.y / r.length }), { x: 0, y: 0 });
+
+/** Every place something could be moved to within `reach`, `step` apart (5 cm), nearest first. */
+function movesWithin(reach: number, step = 0.05): V2[] {
+  const out: V2[] = [];
+  const n = Math.ceil(reach / step);
+  for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) if (Math.hypot(i, j) * step <= reach + 1e-9) out.push({ x: i * step, y: j * step });
+  return out.sort((p, q) => Math.hypot(p.x, p.y) - Math.hypot(q.x, q.y) || p.x - q.x || p.y - q.y);
+}
+
+/**
+ * Where a chimney stack (or a vent, a flue, an aerial's mast) stands so that it is seated in the roof. `footprint` is its outline
+ * from above as it was found, `outline` the building's, `heightAt` the roof as drawn and `tall` how far it stands above the roof.
+ *
+ * - A footprint on or past the building's outline is moved inside it, as little as it takes; one more than STACK_REACH outside
+ *   is on some other roof, and is left out (null) rather than left hanging in the air.
+ * - A footprint over a step between two roofs (the eaves of the house over a lean-to, say) would stand half on each: a box
+ *   against the wall of the higher one, clear of its roof. A stack by a higher roof rises past it, so it is moved onto the
+ *   higher roof, as little as it takes (onto the lower one where the higher has no room for it).
+ * - Its sides start below the lowest point of the roof under it, so no gap shows under it from any side, and its top stands
+ *   `tall` above the roof under its middle and clear of the highest of the roof under it.
+ */
+export function seatStack(footprint: V2[], outline: V2[], heightAt: (p: V2) => number, tall: number): StackSeat | null {
+  if (footprint.length < 3 || outline.length < 3) return null;
+  const c = centroidOf(footprint);
+  // Tested a little bigger than it is, so that it ends up clear of a wall line or a step, not in line with it.
+  const grown = footprint.map((q) => {
+    const l = Math.hypot(q.x - c.x, q.y - c.y) || 1;
+    return { x: q.x + ((q.x - c.x) / l) * STACK_CLEAR, y: q.y + ((q.y - c.y) / l) * STACK_CLEAR };
+  });
+  // Points round its edge, and over it, 10 cm apart at most.
+  const rim: V2[] = [];
+  for (let k = 0; k < grown.length; k++) {
+    const a = grown[k];
+    const b = grown[(k + 1) % grown.length];
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.1));
+    for (let s = 0; s < n; s++) rim.push({ x: a.x + ((b.x - a.x) * s) / n, y: a.y + ((b.y - a.y) * s) / n });
+  }
+  const xs = grown.map((q) => q.x);
+  const ys = grown.map((q) => q.y);
+  const over: V2[] = [...rim, c];
+  for (let x = Math.min(...xs) + 0.05; x < Math.max(...xs); x += 0.1) {
+    for (let y = Math.min(...ys) + 0.05; y < Math.max(...ys); y += 0.1) if (pointIn({ x, y }, grown)) over.push({ x, y });
+  }
+  const inside = (m: V2) => rim.every((q) => pointIn({ x: q.x + m.x, y: q.y + m.y }, outline));
+  /** The roof under it there: its lowest and highest, and the biggest drop between one height and the next one down (a step). */
+  const under = (m: V2) => {
+    const hs = over.map((q) => heightAt({ x: q.x + m.x, y: q.y + m.y }));
+    if (hs.some((v) => !Number.isFinite(v))) return null;
+    hs.sort((p, q) => p - q);
+    let drop = 0;
+    let mid = hs[0];
+    for (let k = 1; k < hs.length; k++) if (hs[k] - hs[k - 1] > drop) { drop = hs[k] - hs[k - 1]; mid = (hs[k] + hs[k - 1]) / 2; }
+    return { lo: hs[0], hi: hs[hs.length - 1], drop, mid };
+  };
+
+  // 1. Inside the outline.
+  let at = movesWithin(STACK_REACH).find((m) => inside(m));
+  if (!at) return null;
+  let roof = under(at);
+  if (!roof) return null;
+  // 2. Off a step between two roofs: onto the higher one, else the lower one.
+  if (roof.drop > STACK_STEP) {
+    const from = at;
+    const step = roof;
+    const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const moves = movesWithin(size + 0.4).map((m) => ({ x: from.x + m.x, y: from.y + m.y })).filter(inside);
+    const on = (higher: boolean) => {
+      for (const m of moves) {
+        const r = under(m);
+        if (r && r.drop <= STACK_STEP && (higher ? r.lo > step.mid : r.hi < step.mid)) return { m, r };
+      }
+      return null;
+    };
+    const moved = on(true) ?? on(false);
+    if (moved) { at = moved.m; roof = moved.r; }
+  }
+  const move = at;
+  const centre = { x: c.x + move.x, y: c.y + move.y };
+  const here = heightAt(centre);
+  return {
+    ring: footprint.map((q) => ({ x: q.x + move.x, y: q.y + move.y })),
+    centre,
+    base: roof.lo - STACK_SINK,
+    roof: here,
+    top: Math.max(here + tall, roof.hi + STACK_SHOWS),
+  };
+}
+
+export type RoofWindow = {
+  /** Its middle, from above; its width across the slope and its length up it; and how it lies on the roof. */
+  at: V2;
+  across: number;
+  along: number;
+  seat: PanelSeat;
+};
+
+/** A roof window is drawn no smaller than this each way, however small it was traced. */
+const WINDOW_MIN = 0.45;
+/** A roof window lies in one face of the roof: the roof under it may be no further than this from flat (it bridges no bend). */
+const WINDOW_FLAT = 0.005;
+/** A roof under this slope (4°) is flat: a window in it is square to its own outline, there being no slope to be square to. */
+const LEVEL = Math.tan((4 * Math.PI) / 180);
+
+/** An outline's area from above, and its middle by area. */
+function areaOf(r: V2[]): { area: number; middle: V2 } {
+  let a = 0;
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < r.length; i++) {
+    const p = r[i];
+    const q = r[(i + 1) % r.length];
+    const k = p.x * q.y - q.x * p.y;
+    a += k;
+    x += (p.x + q.x) * k;
+    y += (p.y + q.y) * k;
+  }
+  return { area: Math.abs(a) / 2, middle: Math.abs(a) > 1e-9 ? { x: x / (3 * a), y: y / (3 * a) } : centroidOf(r) };
+}
+
+/**
+ * A skylight as a roof window: a rectangle square to the slope it is in, as roof windows are fitted. The outline traced from the
+ * picture is often a skewed patch of four or five sides, and drawn as it was traced it reads as a stain on the tiles. The
+ * rectangle keeps the outline's middle, its proportions across and up the slope, and its area. The slope is the roof as drawn
+ * under it; where the rectangle would lie over a fold of the roof (one traced across the ridge) or past the edge of the roof
+ * (`inside` says whether a point is on it), it is moved, as little as it takes, to where all of it is on one slope. Null when
+ * there is no roof under it.
+ */
+export function roofWindow(outline: V2[], heightAt: (p: V2) => number, inside: (p: V2) => boolean = () => true): RoofWindow | null {
+  if (outline.length < 3) return null;
+  const { area, middle } = areaOf(outline);
+  if (!(area > 1e-4)) return null;
+  // Its longest side: the way a window in a flat roof is turned.
+  let long = { x: 1, y: 0 };
+  let most = 0;
+  outline.forEach((q, i) => {
+    const n = outline[(i + 1) % outline.length];
+    const l = Math.hypot(n.x - q.x, n.y - q.y);
+    if (l > most) { most = l; long = { x: (n.x - q.x) / l, y: (n.y - q.y) / l }; }
+  });
+  type Try = RoofWindow & { fits: boolean };
+  const tryAt = (p: V2): Try | null => {
+    // The slope of the roof right there: over 4 cm, so on one face of it.
+    const e = 0.02;
+    const a = (heightAt({ x: p.x + e, y: p.y }) - heightAt({ x: p.x - e, y: p.y })) / (2 * e);
+    const b = (heightAt({ x: p.x, y: p.y + e }) - heightAt({ x: p.x, y: p.y - e })) / (2 * e);
+    const g = Math.hypot(a, b);
+    // No roof there, or the foot of a step between two roofs.
+    if (!Number.isFinite(g) || g > 3) return null;
+    const down = g > LEVEL ? { x: -a / g, y: -b / g } : { x: -long.y, y: long.x };
+    const side = { x: down.y, y: -down.x };
+    const pt = Math.atan(g);
+    const us = outline.map((q) => (q.x - middle.x) * side.x + (q.y - middle.y) * side.y);
+    const vs = outline.map((q) => (q.x - middle.x) * down.x + (q.y - middle.y) * down.y);
+    const wide = Math.max(...us) - Math.min(...us);
+    const deep = Math.max(...vs) - Math.min(...vs);
+    if (!(wide > 1e-6 && deep > 1e-6)) return null;
+    // As big as the outline, in the proportions of its extent across and down the slope (measured from above, as the outline is).
+    const k = Math.sqrt(area / (wide * deep));
+    const across = Math.max(WINDOW_MIN, wide * k);
+    const along = Math.max(WINDOW_MIN, (deep * k) / Math.cos(pt));
+    const seat = panelSeat(heightAt, p, { az: (Math.atan2(down.x, down.y) * 180) / Math.PI, pt: (pt * 180) / Math.PI }, { across, along }, WINDOW_FLAT);
+    if (!seat) return null;
+    const hw = across / 2;
+    const hl = (along / 2) * Math.cos(pt);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => ({ x: p.x + side.x * i * hw + down.x * j * hl, y: p.y + side.y * i * hw + down.y * j * hl }));
+    return { at: p, across, along, seat, fits: seat.on === 'drawn' && corners.every(inside) };
+  };
+  const strip = (w: Try): RoofWindow => ({ at: w.at, across: w.across, along: w.along, seat: w.seat });
+  const first = tryAt(middle);
+  if (first?.fits) return strip(first);
+  for (const m of movesWithin((first ? Math.max(first.across, first.along) / 2 : 0.5) + 0.3, 0.1)) {
+    const w = tryAt({ x: middle.x + m.x, y: middle.y + m.y });
+    if (w?.fits) return strip(w);
+  }
+  // Nowhere near it is one clear slope: where it was traced, if that is on the roof at all.
+  return first && inside(middle) ? strip(first) : null;
+}
+
+/**
+ * How much of the picture on the ground shows at a point of it (`u` and `v` run from -1 to 1 across it): all of it over the
+ * middle, none at its edges, fading out between over its outer part (`over`, as a share of its half-width) with the corners
+ * rounded off, so that the picture melts into the page behind it and does not end in a hard square.
+ */
+export function edgeFade(u: number, v: number, over = 0.22): number {
+  const r = Math.pow(Math.pow(Math.abs(u), 4) + Math.pow(Math.abs(v), 4), 1 / 4);
+  const t = clamp((1 - r) / over, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export type Opening = ReturnType<typeof openings>[number];
+
+/** A side wall shorter than this gets no windows. */
+const GABLE_MIN = 3;
+/** One place for windows to every so many metres of a gable end, and at most this many places along it. */
+const GABLE_EVERY = 6;
+const GABLE_MOST = 3;
+/** The stretch of wall one place is worked out on: room for one window and the wall either side of it. */
+const GABLE_BAY = 2.8;
+/** The room kept between a gable window's head and the roof line over it, on top of what a window under the eaves keeps. */
+const GABLE_HEAD = 0.2;
+
+/**
+ * The windows of a gable end or side wall `len` long: few, as most have few. One place for every GABLE_EVERY metres of wall (one
+ * at least, GABLE_MOST at most), evenly spaced, so a gable has its windows under its ridge. At each place there is a window to
+ * each storey that fits under the roof line there, worked out as the front's are (see `openings`): `clear` is the lowest the roof
+ * comes along a part of the wall, as `wallClear` gives it, so under the rake of a gable, a porch or a lean-to fewer storeys fit,
+ * or none; a gable window keeps a little more room over its head. `rows` is how many rows of windows the fronts have: a side wall
+ * gets no more (no window in the roof space of a gable). Positions are along the wall, as `openings` gives them.
+ */
+export function gableWindows(len: number, clear: (t0: number, t1: number) => number, o: { rows?: number } = {}): Opening[] {
+  if (len < GABLE_MIN) return [];
+  const rows = Math.max(0, o.rows ?? Infinity);
+  const places = Math.max(1, Math.min(GABLE_MOST, Math.floor(len / GABLE_EVERY)));
+  const out: Opening[] = [];
+  for (let k = 0; k < places; k++) {
+    const from = (len * (k + 0.5)) / places - GABLE_BAY / 2;
+    const here = openings(GABLE_BAY, (t0, t1) => clear(from + t0, from + t1) - GABLE_HEAD, false).filter((w) => w.kind === 'window');
+    for (const w of here.sort((p, q) => p.h - q.h).slice(0, rows)) out.push({ ...w, t: from + w.t });
+  }
+  return out;
+}
