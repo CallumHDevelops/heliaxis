@@ -14,11 +14,12 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { roofFromGoogle, mapFromGoogle, tidyPanels, aspectFromBearing, directionFor, type GoogleBuilding, type MapData, type RoofFound } from '@/lib/estimator/roof';
 import { signView } from '@/lib/estimator/sign';
 import { readEstimatorSettings } from '@/lib/estimator/settings';
+import { serverTiming, timed, type Timings } from '@/lib/estimator/timing';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const json = (b: unknown, status = 200) => NextResponse.json(b, { status, headers: { 'Cache-Control': (b as { found?: boolean }).found ? 'private, max-age=600' : 'no-store' } });
+const json = (b: unknown, status = 200, timings?: Timings) => NextResponse.json(timings ? { ...(b as object), timings } : b, { status, headers: { 'Cache-Control': (b as { found?: boolean }).found ? 'private, max-age=600' : 'no-store', ...(timings ? { 'Server-Timing': serverTiming(timings) } : {}) } });
 
 type Found = { found: true; address: string; lat: number; lng: number; roof: RoofFound; kwhPerKwp: number; monthly: number[] | null; imageryDate: string | null; /** How the roof was read: 'ok', or why we fell back to Google's own layout. */ layers?: string; map: (MapData & { imageUrl: string; outline: { lat: number; lng: number }[] | null }) | null };
 type Miss = { found: false; address?: string; postcode?: string; reason: 'not_configured' | 'bad_address' | 'no_address' | 'not_covered' | 'busy' | 'error'; detail?: string };
@@ -136,8 +137,11 @@ export async function GET(req: Request) {
   let line = (u.searchParams.get('line') || '').trim().slice(0, 80);
   const key = process.env.GOOGLE_SOLAR_API_KEY;
   if (!key) return json({ found: false, reason: 'not_configured' } satisfies Miss);
+  // Preview builds only (behind the Vercel login): how long each step took goes back with the answer. Never on the live site.
+  const timings: Timings | undefined = process.env.VERCEL_ENV === 'preview' ? {} : undefined;
+  const began = performance.now();
   // A picked address (getAddress.io id) already has its coordinates; otherwise postcode and house are geocoded below.
-  const picked = id ? await place(id) : null;
+  const picked = id ? await timed(timings, 'address', () => place(id)) : null;
   if (id && picked) {
     pc = picked.postcode;
     line = picked.address.slice(0, 80);
@@ -146,7 +150,7 @@ export async function GET(req: Request) {
   if (line.length < 1) return json({ found: false, reason: 'no_address' } satisfies Miss);
 
   // The layout packs the admin's own panel, so a change of panel is a fresh answer.
-  const est = await readEstimatorSettings();
+  const est = await timed(timings, 'settings', () => readEstimatorSettings());
   const panel = { w: est.panelWidthM, h: est.panelHeightM };
   const partyGap = est.partyWallGapM;
   const ck = `${picked ? `id|${id}` : `${pc.replace(/\s+/g, '')}|${line.toLowerCase()}`}|${panel.w}x${panel.h}|pw${partyGap}|ai${roofAiOn() ? 1 : 0}`;
@@ -157,7 +161,7 @@ export async function GET(req: Request) {
   const hit = dumpRaw ? undefined : cache.get(ck);
   if (hit && Date.now() - hit.at < 86400_000) {
     note(hit.value, pc);
-    return json(hit.value);
+    return json(hit.value, 200, timings && { ...timings, remembered: 1, total: Math.round(performance.now() - began) });
   }
 
   const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'x';
@@ -167,11 +171,11 @@ export async function GET(req: Request) {
   try {
     // The house's point: the picked address's own, else the house found in Royal Mail's list for the postcode (Ideal Postcodes),
     // else Google's geocoding, which can land a few doors along a terrace.
-    const listed = picked ? null : await housePoint(line, pc);
-    const { geo, why } = picked && picked.lat !== null && picked.lng !== null ? { geo: { lat: picked.lat, lng: picked.lng, address: picked.address }, why: 'ok' } : listed ? { geo: listed, why: 'ok' } : await geocode(line, pc);
+    const listed = picked ? null : await timed(timings, 'address', () => housePoint(line, pc));
+    const { geo, why } = picked && picked.lat !== null && picked.lng !== null ? { geo: { lat: picked.lat, lng: picked.lng, address: picked.address }, why: 'ok' } : listed ? { geo: listed, why: 'ok' } : await timed(timings, 'geocode', () => geocode(line, pc));
     if (!geo) result = { found: false, reason: 'bad_address', detail: why };
     else {
-      const { b, error, why: swhy } = await solar(geo.lat, geo.lng, key);
+      const { b, error, why: swhy } = await timed(timings, 'building', () => solar(geo.lat, geo.lng, key));
       const first = b ? roofFromGoogle(b, fallbackYield('south', 'typical')) : null;
       if (error) result = { found: false, reason: 'error', detail: swhy };
       else if (!b || !first) result = { found: false, reason: 'not_covered', detail: b ? 'Google found the building but no usable roof faces' : swhy };
@@ -183,10 +187,10 @@ export async function GET(req: Request) {
         // The house's own outline is found at the address, not at the middle of Google's building: Google often treats a semi or a
         // whole terrace as one building, so its middle can sit on the party wall or a neighbour's house.
         const at = { lat: geo.lat, lng: geo.lng };
-        const [os, plot] = await Promise.all([osBuildingBlock(at), plotAt(at)]);
-        const outline = os?.outline ?? (await buildingOutline(at));
+        const [os, plot] = await Promise.all([timed(timings, 'outline', () => osBuildingBlock(at)), timed(timings, 'plot', () => plotAt(at))]);
+        const outline = os?.outline ?? (await timed(timings, 'outline_osm', () => buildingOutline(at)));
         // Our own reading of the roof from Google's height maps: faces, and panels packed on them. Google's own layout is the fallback.
-        const mine = await analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap, plot: plot?.ring ?? null, ...(roofAiOn() ? { review: (pic: RoofPicture) => reviewRoof(pic, geo.address) } : {}) });
+        const mine = await timed(timings, 'roof', () => analyseRoof(centre, outline, key, process.env.NEXT_PUBLIC_SITE_URL || 'https://heliaxis.co.uk', { panel, block: os?.block, partyGap, plot: plot?.ring ?? null, timings, ...(roofAiOn() ? { review: (pic: RoofPicture) => reviewRoof(pic, geo.address) } : {}) }));
         if (dumpRaw) dumpCtx = { address: geo.address, centre, at, outline, block: os?.block ?? null, plot: plot?.ring ?? null };
         let roof = first;
         if (mine.ok && mine.roof.panels.length && mine.roof.main) {
@@ -199,7 +203,7 @@ export async function GET(req: Request) {
           m.panels = tidyPanels(m.panels, outline);
           if (m.panels.length) roof.maxPanels = Math.min(roof.maxPanels, m.panels.length);
         }
-        const y = await pvgisYield(geo.lat, geo.lng, roof.angle, roof.aspect);
+        const y = await timed(timings, 'yield', () => pvgisYield(geo.lat, geo.lng, roof.angle, roof.aspect));
         const kwh = y?.kwhPerKwp ?? fallbackYield(roof.direction, 'typical');
         roof = { ...roof, shade: roofFromGoogle(b, kwh)?.shade ?? roof.shade };
         const layers = mine.ok ? 'ok' : mine.why;
@@ -221,7 +225,7 @@ export async function GET(req: Request) {
   if (result.found) cache.set(ck, { at: Date.now(), value: result });
   if (cache.size > 2000) cache.clear();
   note(result, pc, line);
-  return json(result);
+  return json(result, 200, timings && { ...timings, total: Math.round(performance.now() - began) });
 }
 
 /** Every address looked up goes on the list behind the follow-up letters, after the answer has gone. */

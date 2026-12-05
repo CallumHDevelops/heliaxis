@@ -8,6 +8,7 @@ import { closeSeams, outlineOf } from './outline';
 import { buildRoofModel, keepOutOf, type RoofObject, type RoofObjectKind, type RoofPlane } from './roof-model';
 import { encodePng } from './png';
 import { lowRoofs } from './low-roofs';
+import { timed, type Timings } from './timing';
 
 /**
  * The roof from Google's height maps (Solar API "data layers"): a height map of the area at 10 cm, a mask of buildings and the
@@ -330,7 +331,7 @@ function joinedOn(g: Grid, built: Uint8Array, ground: number): { outline: { x: n
   }).filter((nb) => nb.outline.length >= 3);
 }
 
-export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number; review?: (pic: RoofPicture) => Promise<RoofReview | null>; /** The registered plot (Land Registry), when one is known. */ plot?: LngLat[] | null } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
+export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key: string, referer: string, opts: { panel?: { w: number; h: number }; block?: LngLat[][]; partyGap?: number; review?: (pic: RoofPicture) => Promise<RoofReview | null>; /** The registered plot (Land Registry), when one is known. */ plot?: LngLat[] | null; /** Filled with how long the slow steps took, when given. */ timings?: Timings } = {}): Promise<{ ok: true; roof: RoofAnalysis } | { ok: false; why: string }> {
   if (process.env.SOLAR_DATA_LAYERS === 'off') return { ok: false, why: 'data layers switched off' };
   try {
     const u = new URL('https://solar.googleapis.com/v1/dataLayers:get');
@@ -342,14 +343,14 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     // The finest Google gives (10 cm): a narrow slope, a small extension or the step between two roofs is only a few cells across.
     u.searchParams.set('pixelSizeMeters', '0.1');
     u.searchParams.set('key', key);
-    const r = await fetch(u, { headers: { Referer: referer }, signal: AbortSignal.timeout(10000) }).catch(() => null);
+    const r = await timed(opts.timings, 'layers_list', () => fetch(u, { headers: { Referer: referer }, signal: AbortSignal.timeout(10000) }).catch(() => null));
     if (!r) return { ok: false, why: 'data layers did not answer' };
     if (!r.ok) return { ok: false, why: `data layers returned ${r.status}: ${(await r.text().catch(() => '')).replace(/key=[A-Za-z0-9_-]+/g, 'key=…').replace(/AIza[0-9A-Za-z_-]{20,}/g, '…').slice(0, 200)}` };
     const panelW = opts.panel?.w ?? PANEL_W;
     const panelH = opts.panel?.h ?? PANEL_H;
     const d = (await r.json()) as { dsmUrl?: string; maskUrl?: string; annualFluxUrl?: string; rgbUrl?: string; imageryQuality?: string };
     if (!d.dsmUrl) return { ok: false, why: 'data layers gave no height map' };
-    const [dsm, mask, flux, rgb] = await Promise.all([readLayer(d.dsmUrl, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, d.rgbUrl ? readRgb(d.rgbUrl, key, referer).catch(() => null) : null]);
+    const [dsm, mask, flux, rgb] = await timed(opts.timings, 'layers_files', () => Promise.all([readLayer(d.dsmUrl!, key, referer), d.maskUrl ? readLayer(d.maskUrl, key, referer) : null, d.annualFluxUrl ? readLayer(d.annualFluxUrl, key, referer) : null, d.rgbUrl ? readRgb(d.rgbUrl, key, referer).catch(() => null) : null]));
     if (!dsm) return { ok: false, why: 'could not read the height map' };
 
     // Our grid: true north up, centred on the building, so every layer is sampled where it really is.
@@ -505,7 +506,8 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
     let review: ReviewSummary | null = null;
     if (opts.review && rgb) {
       const pic = housePicture(g, rgb, (x, y) => ({ e: c.e + x * Math.cos(gam) - y * Math.sin(gam), n: c.n + x * Math.sin(gam) + y * Math.cos(gam) }), model.objects, model.planes);
-      const rv = pic ? await opts.review(pic.picture).catch(() => null) : null;
+      const check = opts.review;
+      const rv = pic ? await timed(opts.timings, 'picture_check', () => check(pic.picture).catch(() => null)) : null;
       if (pic && rv) {
         const merged = applyReview(g, model.objects, rv, pic.toLocal);
         found = merged.objects;
