@@ -66,10 +66,26 @@ const STACK_MIN_M = 0.45;
 /** The most (m²) that can stand as high as our part of a shared stack close by it: the rest of the stack, over the party wall. */
 const REST_OF_STACK_M2 = 2.5;
 const STOREY_M = 2.6;
+/**
+ * Panels already fitted, as the picture shows them: a dark patch of at least `area` m² on one plane, a module's shorter side
+ * (`side`, m) or more both along that plane and up it, filling `fill` of a rectangle square to it. A shadow is dark too, but it
+ * runs on past the roof's edge: where `past` or more of what lies just round the patch is off the roof and as dark, it is a shadow.
+ */
+const FITTED = { area: 1.5, side: 0.9, fill: 0.65, past: 0.2 };
 
 const planeZ = (f: Face, x: number, y: number) => f.plane.a * x + f.plane.b * y + f.plane.c;
 /** The angle between two compass bearings, 0 to 180 degrees. */
 const turnDeg = (p: number, q: number) => { const d = Math.abs(p - q) % 360; return d > 180 ? 360 - d : d; };
+
+/**
+ * Whether a dark patch on a roof plane is panels already fitted, and not a shadow (of a tree, of the house next door or of the
+ * house's own taller part), which is as dark. `along` and `deep` are how far it runs along the plane's eaves and up its slope
+ * on the plan (m), `pitch` the plane's (degrees), `past` the share of what lies just round it that is off the roof and as dark.
+ */
+export function fittedPanels(p: { areaM2: number; along: number; deep: number; pitch: number; past: number }): boolean {
+  const up = p.deep / Math.cos((Math.min(60, Math.max(0, p.pitch)) * Math.PI) / 180);
+  return p.areaM2 >= FITTED.area && Math.min(p.along, up) >= FITTED.side && p.areaM2 / (p.along * p.deep) >= FITTED.fill && p.past < FITTED.past;
+}
 
 /** Connected groups (8-way) of the cells marked in `on`. */
 function components(on: Uint8Array, n: number): number[][] {
@@ -625,13 +641,47 @@ export function buildRoofModel(g: Grid, faces: Face[], opts: { rgb?: Rgb | null;
       }
     }
     for (const comp of components(odd, n)) {
-      const a = area(comp);
       const bright = comp.filter((k) => kindOf[k] === 1).length >= comp.length / 2;
-      const f = fill(comp, n);
-      const kind: RoofObjectKind | null = bright && a >= 0.3 && a <= 3 && f >= 0.45 ? 'skylight' : !bright && a >= 1.5 && f >= 0.5 ? 'panels' : null;
-      if (!kind) continue;
-      const o = outlineOf(comp, n, cell, { tol: cell * 0.9 });
-      if (o) objects.push({ kind, outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: 0, plane: label[comp[0]] >= 0 ? label[comp[0]] : null, cells: comp });
+      if (bright) {
+        const a = area(comp);
+        if (a < 0.3 || a > 3 || fill(comp, n) < 0.45) continue;
+        const o = outlineOf(comp, n, cell, { tol: cell * 0.9 });
+        if (o) objects.push({ kind: 'skylight', outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: 0, plane: label[comp[0]] >= 0 ? label[comp[0]] : null, cells: comp });
+        continue;
+      }
+      // A dark patch, plane by plane (panels lie on one plane; a shadow falls across whatever is there).
+      const parts = new Map<number, number[]>();
+      for (const k of comp) parts.set(label[k], [...(parts.get(label[k]) ?? []), k]);
+      for (const [fid, cells] of parts) {
+        const a = area(cells);
+        if (a < FITTED.area) continue;
+        const { a: ax, d: dx } = frame(fid >= 0 ? fid : null);
+        const us = cells.map((k) => { const p = xyOf(k); return p.x * ax.x + p.y * ax.y; });
+        const vs = cells.map((k) => { const p = xyOf(k); return p.x * dx.x + p.y * dx.y; });
+        // What lies two and three cells out from the patch, and how much of it is off the roof and as dark as the patch is.
+        const mine = new Set(cells);
+        const round = (r: number) => {
+          const out = new Set<number>();
+          for (const k of cells) {
+            const i = k % n;
+            const j = (k - i) / n;
+            for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+              const ni = i + di;
+              const nj = j + dj;
+              if (ni >= 0 && nj >= 0 && ni < n && nj < n && !mine.has(nj * n + ni)) out.add(nj * n + ni);
+            }
+          }
+          return out;
+        };
+        const next = round(1);
+        const ring = [...round(3)].filter((m) => !next.has(m));
+        const ls = cells.map(lum).sort((p, q) => p - q);
+        const dark = ls[Math.floor(ls.length / 2)] + 25;
+        const past = ring.length ? ring.filter((m) => !g.ok[m] && lum(m) <= dark).length / ring.length : 0;
+        if (!fittedPanels({ areaM2: a, along: Math.max(...us) - Math.min(...us) + cell, deep: Math.max(...vs) - Math.min(...vs) + cell, pitch: byId.get(fid)?.pitch ?? 0, past })) continue;
+        const o = outlineOf(cells, n, cell, { tol: cell * 0.9 });
+        if (o) objects.push({ kind: 'panels', outline: o.outer, areaM2: Math.round(a * 100) / 100, heightM: 0, plane: fid >= 0 ? fid : null, cells });
+      }
     }
   }
 

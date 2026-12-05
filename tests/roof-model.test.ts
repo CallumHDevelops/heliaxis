@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cellXY, detectFaces, packFaces, type Grid } from '@/lib/estimator/planes';
-import { buildRoofModel } from '@/lib/estimator/roof-model';
+import { buildRoofModel, fittedPanels } from '@/lib/estimator/roof-model';
 import { usableAspect } from '@/lib/estimator/roof';
 
 /**
@@ -65,6 +65,13 @@ function house(opts: { chimney?: boolean; skylight?: boolean; dormers?: Dormer[]
 
 /** Where the dormers' fronts stand on the south slope. */
 const FRONT = -2.6;
+/** Makes the picture dark (a shadow, or panels) wherever `where` says: x east and y north of the middle of the house, in metres. */
+function darken(g: Grid, rgb: Uint8Array, where: (x: number, y: number) => boolean) {
+  for (let j = 0; j < g.n; j++) for (let i = 0; i < g.n; i++) {
+    const { x, y } = cellXY(g, i, j);
+    if (where(x, y)) rgb.fill(30, (j * g.n + i) * 3, (j * g.n + i) * 3 + 3);
+  }
+}
 const three: Dormer[] = [{ x: -3, w: 1.8, tall: 1.4 }, { x: 0, w: 1.8, tall: 1.4 }, { x: 3, w: 1.8, tall: 1.4 }];
 
 describe('the roof model', () => {
@@ -240,6 +247,56 @@ describe('the roof model', () => {
     const { g, rgb } = house({ skylight: true });
     const m = buildRoofModel(g, detectFaces(g), { rgb });
     expect(m.objects.map((o) => o.kind)).toContain('skylight');
+  });
+  it('finds panels already fitted from the picture: a dark rectangle square to the roof, clear of its edges', () => {
+    const { g, rgb } = house();
+    darken(g, rgb, (x, y) => x >= -3 && x <= 1 && y >= -2.9 && y <= -1);
+    const m = buildRoofModel(g, detectFaces(g), { rgb });
+    const fitted = m.objects.filter((o) => o.kind === 'panels');
+    expect(fitted).toHaveLength(1);
+    expect(fitted[0].areaM2).toBeGreaterThan(7);
+    expect(fitted[0].areaM2).toBeLessThan(9);
+    // New panels keep off them.
+    const at = (x: number, y: number) => Math.floor(g.n / 2 - y / g.cell) * g.n + Math.floor(x / g.cell + g.n / 2);
+    expect(m.keepOut[at(-1, -2)]).toBe(1);
+    expect(m.keepOut[at(3.5, -2)]).toBe(0);
+  });
+  it('does not take the shadow of a tree across a corner of the roof for panels', () => {
+    const { g, rgb } = house();
+    // The shadow lies across the south-east corner and on over the ground beyond it; its edge runs slantwise up the roof.
+    darken(g, rgb, (x, y) => x >= 1.5 && x <= 8 && y >= -6.5 && y + 3.5 <= (x - 1.5) * (3 / 3.5));
+    const m = buildRoofModel(g, detectFaces(g), { rgb });
+    expect(m.objects.filter((o) => o.kind === 'panels')).toHaveLength(0);
+  });
+  it('nor the shadow of the house next door, though it lies square on the roof: it runs on past the roof’s edge', () => {
+    const { g, rgb } = house();
+    darken(g, rgb, (x, y) => x >= 3 && x <= 8 && y >= -6.5 && y <= -0.3);
+    const m = buildRoofModel(g, detectFaces(g), { rgb });
+    expect(m.objects.filter((o) => o.kind === 'panels')).toHaveLength(0);
+    // The same dark rectangle with the ground round the house in the sun is panels fitted up to the roof’s edge.
+    const lit = house();
+    darken(lit.g, lit.rgb, (x, y) => x >= 3 && x <= 5 && y >= -3.5 && y <= -0.3);
+    expect(buildRoofModel(lit.g, detectFaces(lit.g), { rgb: lit.rgb }).objects.filter((o) => o.kind === 'panels')).toHaveLength(1);
+  });
+  it('nor a line of shadow along the edge of a roof: nothing that narrow is a panel', () => {
+    const { g, rgb } = house();
+    darken(g, rgb, (x, y) => Math.abs(x - 4.6) <= 0.3 && y >= -3.5 && y <= -0.2);
+    const m = buildRoofModel(g, detectFaces(g), { rgb });
+    expect(m.objects.filter((o) => o.kind === 'panels')).toHaveLength(0);
+  });
+  it('tells panels from the three shadows the test houses showed', () => {
+    // Four upright panels in a row, and one row of three laid lengthways on a steep roof.
+    expect(fittedPanels({ areaM2: 6.3, along: 4.6, deep: 1.6, pitch: 35, past: 0 })).toBe(true);
+    expect(fittedPanels({ areaM2: 3.8, along: 5.3, deep: 0.85, pitch: 45, past: 0 })).toBe(true);
+    // A line of shadow down a verge, the shadow of the main roof on a back addition, and a tree’s across a corner.
+    expect(fittedPanels({ areaM2: 1.56, along: 0.53, deep: 7.2, pitch: 38, past: 0.49 })).toBe(false);
+    expect(fittedPanels({ areaM2: 4.52, along: 3.26, deep: 2.39, pitch: 2, past: 0.3 })).toBe(false);
+    expect(fittedPanels({ areaM2: 9.92, along: 4.71, deep: 3.56, pitch: 32, past: 0.31 })).toBe(false);
+    // Each test alone is enough: too small, too narrow, too ragged, or running off the roof.
+    expect(fittedPanels({ areaM2: 1.2, along: 1.2, deep: 1, pitch: 0, past: 0 })).toBe(false);
+    expect(fittedPanels({ areaM2: 1.6, along: 0.6, deep: 2.7, pitch: 0, past: 0 })).toBe(false);
+    expect(fittedPanels({ areaM2: 5, along: 4, deep: 2.5, pitch: 30, past: 0 })).toBe(false);
+    expect(fittedPanels({ areaM2: 6.3, along: 4.6, deep: 1.6, pitch: 35, past: 0.25 })).toBe(false);
   });
   it('a shallow roof facing west-north-west still counts; a steep one does not', () => {
     expect(usableAspect(286, 23)).toBe(true);
