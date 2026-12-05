@@ -8,6 +8,7 @@ import { closeSeams, outlineOf } from './outline';
 import { buildRoofModel, keepOutOf, type RoofObject, type RoofObjectKind, type RoofPlane } from './roof-model';
 import { encodePng } from './png';
 import { lowRoofs } from './low-roofs';
+import { fitOutline } from './outline-fit';
 import { timed, type Timings } from './timing';
 
 /**
@@ -418,6 +419,24 @@ export async function analyseRoof(centre: LngLat, outline: LngLat[] | null, key:
         // Cells move by (si, sj) from the outline to the mask; so the outline moves the same way.
         poly = outline.map((p) => ({ lat: p.lat + dy / mPerLat, lng: p.lng + dx / mPerLng }));
         shift = { x: Math.round(dx * 100) / 100, y: Math.round(dy * 100) / 100 };
+      }
+    }
+    // Then finely, on the heights themselves: every wall of the outline belongs on a drop in the height map (roof inside, ground
+    // outside), which places it far more closely than the mask's coarse edge does. The mask fit can also carry a block off to the
+    // wrong place altogether, further than this step reaches: so the outline is tried from where the map has it as well, and that is
+    // taken when it ends somewhere else with clearly more of its wall on a drop.
+    if (outline && poly) {
+      const zAt = (x: number, y: number) => heightAt(dsm, c.e + x * Math.cos(gam) - y * Math.sin(gam), c.n + x * Math.sin(gam) + y * Math.cos(gam));
+      const local = (r: LngLat[]) => r.map((p) => ({ x: (p.lng - centre.lng) * mPerLng, y: (p.lat - centre.lat) * mPerLat }));
+      const fitted = fitOutline(local(poly), zAt);
+      let move = { x: (shift?.x ?? 0) + fitted.x, y: (shift?.y ?? 0) + fitted.y };
+      if (shift) {
+        const own = fitOutline(local(outline), zAt);
+        if (Math.hypot(own.x - move.x, own.y - move.y) >= 0.8 && own.after >= fitted.after * 1.25 + 1.5) move = { x: own.x, y: own.y };
+      }
+      if (move.x !== (shift?.x ?? 0) || move.y !== (shift?.y ?? 0)) {
+        poly = outline.map((p) => ({ lat: p.lat + move.y / mPerLat, lng: p.lng + move.x / mPerLng }));
+        shift = move.x || move.y ? { x: Math.round(move.x * 100) / 100, y: Math.round(move.y * 100) / 100 } : null;
       }
     }
     for (let j = 0; j < n; j++) {
