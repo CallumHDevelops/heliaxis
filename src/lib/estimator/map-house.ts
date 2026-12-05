@@ -1,9 +1,12 @@
 import { builtOut } from './dormer';
-import { buildHouse, unionRing, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
+import { buildHouse, pointIn, ringArea, ringDist, unionRing, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
+import { drawnFrom } from './roof-tidy';
 import type { MapData, MapPlane } from './roof';
 
 type LL = { lat: number; lng: number };
-type MapIn = Pick<MapData, 'centre' | 'planes' | 'fillers' | 'objects'> & { outline?: LL[] | null };
+type MapIn = Pick<MapData, 'centre' | 'planes' | 'fillers' | 'objects' | 'neighbours'> & { outline?: LL[] | null };
+/** How far our roof stands out past our walls (m): its eaves, and the verges at its gable ends. */
+const EAVES_M = 0.22;
 export type RoofLine = { a: LL; b: LL; kind: HouseMesh['seams'][number]['kind'] };
 
 /** Metres east (x) and north (y) of the map's centre, and back to latitude and longitude. */
@@ -36,20 +39,20 @@ export function hull(pts: V2[]): V2[] {
 type Built = {
   loc: (g: LL) => V2;
   unloc: (p: V2) => LL;
-  /** The planes with a height (the ones the 3D draws), in the map's order, and each as a roof in metres. */
+  /** The planes with a height (the ones the 3D draws), in the map's order, and each as measured, as a roof in metres. */
   planes: (MapPlane & { plane: NonNullable<MapPlane['plane']> })[];
   P: RoofIn[];
-  /** P, then the low roofs the planes missed (3D only). */
+  /** The roofs as drawn: P, then the low roofs the planes missed (3D only), their equations made tidy (see roof-tidy). */
   roofs: RoofIn[];
-  /** Our outline (or, without one, the hull of the planes) in metres, drawn out under any dormer built out past it. */
+  /** Our outline (or, without one, the hull of the planes) in metres, its walls squared, drawn out under any dormer built out past it. */
   ring: V2[];
   house: HouseMesh;
 };
 const built = new WeakMap<object, Built>();
 
 /**
- * Our house as the 3D view builds it from the map data: the measured roof planes over the building's outline (or, without one,
- * over the planes' hull), the low roofs they missed after them. Where a dormer on the roof stands past the outline at its front
+ * Our house as the 3D view builds it from the map data: the measured roof planes, made tidy, over the building's outline (or,
+ * without one, over the planes' hull), the low roofs they missed after them. Where a dormer on the roof stands past the outline at its front
  * (built out over the wall below it, or over a corner of the roof the outline cuts off), the house is drawn out under it, so the
  * dormer stands where it was found. Built once per map: the 3D view, the roof from above and the legend all draw the same house.
  */
@@ -59,16 +62,34 @@ export function mapHouse(map: MapIn): Built {
   const { loc, unloc } = localFrame(map.centre);
   const planes = (map.planes ?? []).filter((p): p is MapPlane & { plane: NonNullable<MapPlane['plane']> } => !!p.plane);
   const P: RoofIn[] = planes.map((p) => ({ outer: p.outer.map(loc), plane: p.plane }));
-  const roofs: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane }))];
-  const drawn = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
+  const measured: RoofIn[] = [...P, ...(map.fillers ?? []).map((f) => ({ outer: f.outer.map(loc), plane: f.plane }))];
+  // The house is drawn square: its walls on one pair of axes, and the roof planes set out along them (as a builder sets them out).
+  const given = map.outline?.length ? map.outline.map(loc) : hull(P.flatMap((p) => p.outer));
+  const { ring: drawn, roofs, angle: axis } = drawnFrom(given, measured);
+  // The roof stands out past the walls, except along a party wall (the next building right behind it: the roof runs on into the
+  // neighbour's) and round a dormer built out over the wall (its front and cheeks stand straight up from it).
+  const nextDoor = (map.neighbours ?? []).map((nb) => nb.outline.map(loc)).filter((r) => r.length >= 3);
+  const eaves = (r: V2[]) => {
+    const turn = ringArea(r) < 0 ? -1 : 1;
+    return r.map((a, i) => {
+      const b = r[(i + 1) % r.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 1e-6) return 0;
+      const out = { x: (turn * (b.y - a.y)) / len, y: (-turn * (b.x - a.x)) / len };
+      const at = (t: number) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      if (r !== drawn && ringDist(at(0.5), drawn) > 1e-3) return 0;
+      const behind = [0.25, 0.5, 0.75].filter((t) => { const q = at(t); return nextDoor.some((n) => pointIn({ x: q.x + out.x * 0.6, y: q.y + out.y * 0.6 }, n)); });
+      return behind.length >= 2 ? 0 : EAVES_M;
+    });
+  };
   let ring = drawn;
-  let house = buildHouse(ring, roofs);
+  let house = buildHouse(ring, roofs, { angle: axis, eaves: eaves(ring) });
   for (const o of map.objects ?? []) {
     if (o.kind !== 'dormer') continue;
     const under = builtOut(drawn, o.outline.map(loc), house.heightAt);
     ring = (under && unionRing(ring, under)) || ring;
   }
-  if (ring !== drawn) house = buildHouse(ring, roofs);
+  if (ring !== drawn) house = buildHouse(ring, roofs, { angle: axis, eaves: eaves(ring) });
   const out: Built = { loc, unloc, planes, P, roofs, ring, house };
   built.set(map, out);
   return out;
@@ -92,10 +113,41 @@ export function drawnSeams(h: HouseMesh): HouseMesh['seams'] {
   });
 }
 
+/** The parts of the line from a to b that lie over a ring, each run in one piece. */
+function over(a: V2, b: V2, ring: V2[]): [V2, V2][] {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const cuts = [0, 1];
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i];
+    const q = ring[(i + 1) % ring.length];
+    const ex = q.x - p.x;
+    const ey = q.y - p.y;
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((p.x - a.x) * ey - (p.y - a.y) * ex) / den;
+    const u = ((p.x - a.x) * dy - (p.y - a.y) * dx) / den;
+    if (t > 0 && t < 1 && u > -1e-9 && u < 1 + 1e-9) cuts.push(t);
+  }
+  cuts.sort((x, y) => x - y);
+  const at = (t: number): V2 => ({ x: a.x + dx * t, y: a.y + dy * t });
+  const runs: [number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    if (cuts[i + 1] - cuts[i] < 1e-9) continue;
+    const m = at((cuts[i] + cuts[i + 1]) / 2);
+    if (!pointIn(m, ring) && ringDist(m, ring) > 1e-6) continue;
+    const last = runs[runs.length - 1];
+    if (last && cuts[i] - last[1] < 1e-9) last[1] = cuts[i + 1];
+    else runs.push([cuts[i], cuts[i + 1]]);
+  }
+  return runs.map(([s, e]) => [at(s), at(e)]);
+}
+
 const lined = new WeakMap<object, RoofLine[]>();
 
 /**
  * The lines of our roof seen from above: its ridges, hips and valleys, in latitude and longitude. None when it cannot be built.
+ * They are drawn over the picture from above inside the building's outline, so they stop at it (the 3D roof carries on to its eaves).
  * Worked out once per map, so a page can ask on every render.
  */
 export function roofLines(map: MapIn): RoofLine[] {
@@ -104,8 +156,8 @@ export function roofLines(map: MapIn): RoofLine[] {
   let out: RoofLine[] = [];
   if ((map.planes ?? []).some((p) => p.plane)) {
     try {
-      const { house, unloc } = mapHouse(map);
-      out = drawnSeams(house).map((s) => ({ a: unloc(s.a), b: unloc(s.b), kind: s.kind }));
+      const { house, ring, unloc } = mapHouse(map);
+      out = drawnSeams(house).flatMap((s) => over(s.a, s.b, ring).map(([a, b]) => ({ a: unloc(a), b: unloc(b), kind: s.kind })));
     } catch {
       out = [];
     }

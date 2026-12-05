@@ -8,6 +8,7 @@
  */
 import { buildHouse, pointIn, type HouseMesh, type RoofIn, type V2 } from './house-mesh';
 import { cellXY, fitPlane, xyCell, type Grid } from './planes';
+import { drawnFrom } from './roof-tidy';
 
 /** How far under the built roof the heights must be (m), and how high a roof is at least (m above the ground). */
 const DROP_M = 0.8;
@@ -43,7 +44,9 @@ export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number):
     }
   }
   if (!cells.length) return [];
-  const house = buildHouse(ring, planes);
+  // The house as it will be drawn (its walls squared, its planes tidy), so a low roof is judged against the roof the visitor sees.
+  const build = (roofs: RoofIn[]) => { const d = drawnFrom(ring, roofs); return buildHouse(d.ring, d.roofs, { angle: d.angle }); };
+  const house = build(planes);
   const low = new Uint8Array(n * n);
   for (const c of cells) if (c.z >= ROOF_MIN_M && house.heightAt(c.p) - c.z >= DROP_M) low[c.k] = 1;
   // Opened: what is left of the low cells after taking half the narrowest width off every side and putting it back, so strips go.
@@ -163,7 +166,7 @@ export function lowRoofs(g: Grid, ring: V2[], planes: RoofIn[], ground: number):
   let score = right(house);
   const out: RoofIn[] = [];
   for (const f of found.slice(0, 4)) {
-    const v = right(buildHouse(ring, [...planes, ...out, f.roof]));
+    const v = right(build([...planes, ...out, f.roof]));
     if (v - score < 0.4 * f.cells.length) continue;
     out.push(f.roof);
     score = v;

@@ -208,3 +208,110 @@ describe('the outline drawn out under a dormer built out over the wall', () => {
   });
 });
 
+
+describe('eaves: the roof standing out past the walls', () => {
+  it('covers the outline and the overhang all round, carrying on down at its own pitch; the walls stay on the outline', () => {
+    const h = buildHouse(outline, [south, north], { eaves: 0.3 });
+    expect(area(h.roof[0]) + area(h.roof[1])).toBeCloseTo(10.6 * 7.6, 2);
+    expect(h.heightAt({ x: 0, y: -3.5 })).toBeCloseTo(5, 5);
+    expect(h.heightAt({ x: 0, y: -3.75 })).toBeCloseTo(5 - 0.25 * t, 5);
+    // The walls: on the outline, up to the roof over them.
+    expect(h.walls).toHaveLength(4);
+    for (const w of h.walls) expect(outline.some((p) => Math.hypot(p.x - w.a.x, p.y - w.a.y) < 1e-9)).toBe(true);
+    const front = h.walls.find((w) => Math.abs(w.a.y + 3.5) < 1e-9 && Math.abs(w.b.y + 3.5) < 1e-9)!;
+    for (const p of front.tops) expect(p.h).toBeCloseTo(5, 5);
+    // The roof's edge: 0.3 m out from each wall, lower along the eaves by its fall over the overhang, up to the ridge at the verge.
+    expect(h.edge).toHaveLength(4);
+    const eavesEdge = h.edge!.find((e) => Math.abs(e.a.y + 3.8) < 1e-9 && Math.abs(e.b.y + 3.8) < 1e-9)!;
+    for (const p of eavesEdge.tops) expect(p.h).toBeCloseTo(5 - 0.3 * t, 5);
+    const verge = h.edge!.find((e) => Math.abs(e.a.x - 5.3) < 1e-9 && Math.abs(e.b.x - 5.3) < 1e-9)!;
+    expect(Math.max(...verge.tops.map((p) => p.h))).toBeCloseTo(ridge, 5);
+    expect(Math.min(...verge.tops.map((p) => p.h))).toBeCloseTo(5 - 0.3 * t, 5);
+    // The ridge runs out to the verges.
+    const top = h.seams.filter((s) => s.kind === 'ridge');
+    expect(top.reduce((s, l) => s + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0)).toBeCloseTo(10.6, 3);
+  });
+  it('none along an edge given none (a party wall), whichever way round the outline is given', () => {
+    // Eaves at the front and back only: the roof stops at the two gable walls.
+    const h = buildHouse(outline, [south, north], { eaves: [0.3, 0, 0.3, 0] });
+    expect(area(h.roof[0]) + area(h.roof[1])).toBeCloseTo(10 * 7.6, 2);
+    // At the back only, the outline given clockwise (from the north-west corner: north, east, south, west walls).
+    const cw = [{ x: -5, y: 3.5 }, { x: 5, y: 3.5 }, { x: 5, y: -3.5 }, { x: -5, y: -3.5 }];
+    const back = buildHouse(cw, [south, north], { eaves: [0.3, 0, 0, 0] });
+    expect(area(back.roof[0])).toBeCloseTo(35, 2);
+    expect(area(back.roof[1])).toBeCloseTo(10 * 3.8, 2);
+    // At the east gable only.
+    const side = buildHouse(cw, [south, north], { eaves: [0, 0.3, 0, 0] });
+    expect(area(side.roof[0]) + area(side.roof[1])).toBeCloseTo(10.3 * 7, 2);
+    expect(side.heightAt({ x: 5.2, y: 0 })).toBeCloseTo(ridge, 5);
+  });
+  it('a roof given no eaves stops at the walls and has no edge of its own', () => {
+    expect(buildHouse(outline, [south, north]).edge).toBeUndefined();
+    expect(buildHouse(outline, [south, north], { eaves: 0 }).edge).toBeUndefined();
+    expect(buildHouse(outline, [south, north], { eaves: [0, 0, 0, 0] }).edge).toBeUndefined();
+  });
+  it('a hipped roof with eaves: the hips run on to the corners of the roof', () => {
+    const hipE = { outer: [{ x: 5, y: -2.7 }, { x: 5, y: 2.7 }, { x: 2.2, y: 0 }], plane: { a: -t, b: 0, c: 5 + 5 * t } };
+    const hipW = { outer: [{ x: -5, y: 2.7 }, { x: -5, y: -2.7 }, { x: -2.2, y: 0 }], plane: { a: t, b: 0, c: 5 + 5 * t } };
+    const h = buildHouse(outline, [south, north, hipE, hipW], { eaves: 0.3 });
+    const hips = h.seams.filter((s) => s.kind === 'hip');
+    expect(hips).toHaveLength(4);
+    for (const s of hips) expect(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)).toBeCloseTo(Math.hypot(3.8, 3.8), 3);
+    // Level eaves all round, 0.3 m out and lower by the fall over the overhang.
+    for (const e of h.edge!) for (const p of e.tops) expect(p.h).toBeCloseTo(5 - 0.3 * t, 4);
+  });
+});
+
+describe('one slope found as two planes', () => {
+  it('given one equation, they are one roof with no wall and no line between them', () => {
+    const left = { outer: [{ x: -4.8, y: -3.5 }, { x: -0.2, y: -3.5 }, { x: -0.2, y: -0.5 }, { x: -4.8, y: -0.5 }], plane: { ...south.plane } };
+    const right = { outer: [{ x: 0.2, y: -3.5 }, { x: 4.8, y: -3.5 }, { x: 4.8, y: -0.5 }, { x: 0.2, y: -0.5 }], plane: { ...south.plane } };
+    const h = buildHouse(outline, [left, right, north]);
+    expect(h.steps).toHaveLength(0);
+    expect(area(h.roof[0]) + area(h.roof[1])).toBeCloseTo(35, 3);
+    expect(area(h.roof[2])).toBeCloseTo(35, 3);
+    for (const x of [-4, -0.1, 0, 0.1, 4]) expect(h.heightAt({ x, y: -2 })).toBeCloseTo(ridge - 2 * t, 5);
+    // The only line is the ridge, from end to end.
+    expect(h.seams.every((s) => s.kind === 'ridge')).toBe(true);
+    expect(h.seams.reduce((s, l) => s + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0)).toBeCloseTo(10, 3);
+  });
+});
+
+describe('the wall between a roof and a lower one', () => {
+  // The house above with a lean-to behind its west half (x -5 to 0, y 3.5 to 6.5), falling north from 3.4 m at the house wall.
+  const big = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: 3.5 }, { x: 0, y: 3.5 }, { x: 0, y: 6.5 }, { x: -5, y: 6.5 }];
+  const lean = (from: number) => ({ outer: [{ x: -4.9, y: from }, { x: -0.1, y: from }, { x: -0.1, y: 6.4 }, { x: -4.9, y: 6.4 }], plane: { a: 0, b: -0.3, c: 3.4 + 0.3 * 3.5 } });
+  const stepsOf = (h: ReturnType<typeof buildHouse>) => {
+    const out: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    for (let q = 0; q < h.steps.length; q += 12) out.push({ x0: h.steps[q], y0: h.steps[q + 1], x1: h.steps[q + 3], y1: h.steps[q + 4] });
+    return out;
+  };
+  it('stands on the line of the house wall, though the upper roof was measured out past it (its eaves overhang the lower roof)', () => {
+    // The main back slope's patch runs on 0.4 m past the wall; the lean-to's begins 0.7 m out from it.
+    const backOver = { outer: [{ x: -4.9, y: 0.4 }, { x: 4.8, y: 0.5 }, { x: 4.9, y: 3.5 }, { x: 0, y: 3.5 }, { x: 0, y: 3.9 }, { x: -4.7, y: 3.9 }], plane: north.plane };
+    const h = buildHouse(big, [south, backOver, lean(4.2)]);
+    const st = stepsOf(h);
+    expect(st.length).toBeGreaterThan(0);
+    // Every step wall is on the back wall of the house, carried on (y = 3.5): none out on the lean-to, none along its side.
+    for (const s of st) {
+      expect(s.y0).toBeCloseTo(3.5, 6);
+      expect(s.y1).toBeCloseTo(3.5, 6);
+    }
+    expect(Math.min(...st.map((s) => Math.min(s.x0, s.x1)))).toBeCloseTo(-5, 6);
+    expect(Math.max(...st.map((s) => Math.max(s.x0, s.x1)))).toBeCloseTo(0, 6);
+    // The lean-to keeps its own height right up to the wall.
+    expect(h.heightAt({ x: -2.5, y: 3.6 })).toBeCloseTo(3.4 - 0.3 * 0.1, 5);
+  });
+  it('is not pulled onto the line of a wall at the far end of the house', () => {
+    // A porch roof on the front, its east end 0.4 m short of the line of the lean-to's side wall (x = 0) at the back of the house.
+    const withPorch = [{ x: -5, y: -4.7 }, { x: 5, y: -4.7 }, ...big.slice(2)];
+    const front = { outer: [{ x: -4.9, y: -3.4 }, { x: 4.9, y: -3.4 }, { x: 4.9, y: -0.5 }, { x: -4.9, y: -0.5 }], plane: south.plane };
+    const porch = { outer: [{ x: -4.9, y: -4.6 }, { x: -0.5, y: -4.6 }, { x: -0.5, y: -3.7 }, { x: -4.9, y: -3.7 }], plane: { a: 0, b: 0.5, c: 2.4 + 0.5 * 4.7 } };
+    const rest = { outer: [{ x: -0.3, y: -4.6 }, { x: 4.9, y: -4.6 }, { x: 4.9, y: -3.7 }, { x: -0.3, y: -3.7 }], plane: { a: 0, b: 0, c: 3.3 } };
+    const h = buildHouse(withPorch, [front, north, lean(3.6), porch, rest]);
+    // The step between the porch and the flat roof beside it is where they were measured (about x = -0.4), not on x = 0.
+    const across = stepsOf(h).filter((s) => Math.abs(s.x0 - s.x1) < 1e-6 && s.y0 < -3.6 && s.y1 < -3.6);
+    expect(across.length).toBeGreaterThan(0);
+    for (const s of across) expect(Math.abs(s.x0 + 0.4)).toBeLessThan(0.11);
+  });
+});

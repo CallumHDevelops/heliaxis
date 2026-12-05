@@ -21,7 +21,12 @@ export type HouseMesh = {
   steps: number[];
   /** The lines of the roof: where two of its planes meet, as a ridge (level), a hip or a valley. */
   seams: { a: V3; b: V3; kind: 'ridge' | 'hip' | 'valley' }[];
-  /** The roof height over a point inside the outline. */
+  /**
+   * The roof's edge all round, where the roof stands out past the walls (its eaves and verges): strips like `walls`, along the
+   * edge. Not given for a roof that stops at the walls.
+   */
+  edge?: { a: V2; b: V2; out: V2; tops: { t: number; h: number }[] }[];
+  /** The roof height over a point inside the outline (or under the eaves). */
   heightAt: (p: V2) => number;
   /** The direction of the house's walls (radians from east) the roof was worked out along. */
   angle?: number;
@@ -124,7 +129,8 @@ function segDist(p: V2, a: V2, b: V2): { d: number; t: number } {
   return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
 }
 
-function ringDist(p: V2, r: V2[]): number {
+/** How far a point is from a ring's edge. */
+export function ringDist(p: V2, r: V2[]): number {
   let d = Infinity;
   for (let i = 0; i < r.length; i++) d = Math.min(d, segDist(p, r[i], r[(i + 1) % r.length]).d);
   return d;
@@ -194,9 +200,11 @@ function dedupe(poly: V2[]): V2[] {
 
 /**
  * The house: `outline` is the building's footprint, `planes` the measured roof planes (their outlines and plane equations,
- * heights from the ground). `angle` puts the house in a given direction (the houses in a row share one).
+ * heights from the ground). `angle` puts the house in a given direction (the houses in a row share one). `eaves` is how far the
+ * roof stands out past the walls (m): one distance all round, or one for each edge of the outline (from each point to the next;
+ * none along a party wall).
  */
-export function buildHouse(outline: V2[], planes: RoofIn[], opts: { angle?: number } = {}): HouseMesh {
+export function buildHouse(outline: V2[], planes: RoofIn[], opts: { angle?: number; eaves?: number | number[] } = {}): HouseMesh {
   // Work in the house's own frame (x along its longest wall), so a step between two roofs runs along its walls, straight; everything
   // comes back in the real frame.
   let th = 0;
@@ -212,7 +220,8 @@ export function buildHouse(outline: V2[], planes: RoofIn[], opts: { angle?: numb
   const si = Math.sin(th);
   const into = (p: V2): V2 => ({ x: p.x * co + p.y * si, y: -p.x * si + p.y * co });
   const back = (p: V2): V2 => ({ x: p.x * co - p.y * si, y: p.x * si + p.y * co });
-  const inner = buildFrame(outline.map(into), planes.map((p) => ({ outer: p.outer.map(into), plane: { a: p.plane.a * co + p.plane.b * si, b: -p.plane.a * si + p.plane.b * co, c: p.plane.c } })));
+  const eaves = typeof opts.eaves === 'number' ? outline.map(() => opts.eaves as number) : opts.eaves && opts.eaves.length === outline.length ? opts.eaves : null;
+  const inner = buildFrame(outline.map(into), planes.map((p) => ({ outer: p.outer.map(into), plane: { a: p.plane.a * co + p.plane.b * si, b: -p.plane.a * si + p.plane.b * co, c: p.plane.c } })), eaves);
   const xyz = (arr: number[]) => {
     const out = arr.slice();
     for (let k = 0; k < out.length; k += 3) {
@@ -227,6 +236,7 @@ export function buildHouse(outline: V2[], planes: RoofIn[], opts: { angle?: numb
     roof: inner.roof.map(xyz),
     steps: xyz(inner.steps),
     walls: inner.walls.map((w) => ({ ...w, a: back(w.a), b: back(w.b), out: back(w.out) })),
+    ...(inner.edge ? { edge: inner.edge.map((w) => ({ ...w, a: back(w.a), b: back(w.b), out: back(w.out) })) } : {}),
     seams: inner.seams.map((s) => ({ ...s, a: back3(s.a), b: back3(s.b) })),
     heightAt: (p: V2) => inner.heightAt(into(p)),
     angle: th,
@@ -307,8 +317,61 @@ function insideParts(a: V2, b: V2, ring: V2[]): [number, number][] {
   return out;
 }
 
-function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
-  const ring = ringArea(outline) < 0 ? [...outline].reverse() : outline;
+/**
+ * A ring (counter-clockwise) with each edge moved out by its own distance, the corners where the moved edges meet. The ring itself
+ * where that would not leave a sound ring.
+ */
+function grow(ring: V2[], by: number[]): V2[] {
+  const n = ring.length;
+  const most = Math.max(...by);
+  if (!(most > 1e-6)) return ring;
+  const line = (i: number) => {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const d = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    return { o: { x: a.x + d.y * by[i], y: a.y - d.x * by[i] }, d };
+  };
+  const out: V2[] = [];
+  for (let i = 0; i < n; i++) {
+    const P = line((i + n - 1) % n);
+    const Q = line(i);
+    const den = P.d.x * Q.d.y - P.d.y * Q.d.x;
+    if (Math.abs(den) < 1e-6) {
+      // Two edges in one line: the corner moved out with each (one point when they move out alike).
+      const p = { x: ring[i].x + P.d.y * by[(i + n - 1) % n], y: ring[i].y - P.d.x * by[(i + n - 1) % n] };
+      const q = { x: ring[i].x + Q.d.y * by[i], y: ring[i].y - Q.d.x * by[i] };
+      out.push(p);
+      if (Math.hypot(p.x - q.x, p.y - q.y) > 1e-6) out.push(q);
+      continue;
+    }
+    const t = ((Q.o.x - P.o.x) * Q.d.y - (Q.o.y - P.o.y) * Q.d.x) / den;
+    const c = { x: P.o.x + P.d.x * t, y: P.o.y + P.d.y * t };
+    // A sharp corner would send the point far out: keep it within reach.
+    const far = Math.hypot(c.x - ring[i].x, c.y - ring[i].y);
+    out.push(far > 3 * most ? { x: ring[i].x + ((c.x - ring[i].x) * 3 * most) / far, y: ring[i].y + ((c.y - ring[i].y) * 3 * most) / far } : c);
+  }
+  const r = dedupe(out);
+  if (r.length < 3 || ringArea(r) < ringArea(ring) - 1e-9) return ring;
+  // No edge may cross another (a narrow yard between two wings closing up).
+  const o = (p: V2, q: V2, w: V2) => (q.x - p.x) * (w.y - p.y) - (q.y - p.y) * (w.x - p.x);
+  for (let i = 0; i < r.length; i++) {
+    for (let j = i + 2; j < r.length; j++) {
+      if (i === 0 && j === r.length - 1) continue;
+      const a = r[i], b = r[(i + 1) % r.length], c = r[j], d = r[(j + 1) % r.length];
+      if (o(a, b, c) * o(a, b, d) < -1e-12 && o(c, d, a) * o(c, d, b) < -1e-12) return ring;
+    }
+  }
+  return r;
+}
+
+function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = null): Omit<HouseMesh, 'angle'> {
+  // The walls stand on the outline; the roof covers it and, where it has eaves, stands out past it.
+  const flip = ringArea(outline) < 0;
+  const wallRing = flip ? [...outline].reverse() : outline;
+  const by = eaves && (flip ? eaves.map((_, k) => eaves[(2 * eaves.length - 2 - k) % eaves.length]) : eaves);
+  const ring = by ? grow(wallRing, by) : wallRing;
+  const drop = ring === wallRing || !by ? 0 : Math.max(...by);
   const E = planes.map((p) => p.plane);
   const outer = planes.map((p) => (ringArea(p.outer) < 0 ? [...p.outer].reverse() : p.outer));
   const areaOf = outer.map((r) => Math.abs(ringArea(r)));
@@ -319,11 +382,12 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
     return { a, b, out: { x: (b.y - a.y) / len, y: -(b.x - a.x) / len }, tops };
   };
   if (!use.length) {
-    const walls = ring.map((a, e) => ({ a, b: ring[(e + 1) % ring.length] })).filter((w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > 1e-3).map((w) => edgeWall(w.a, w.b, [{ t: 0, h: 3 }, { t: Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), h: 3 }]));
+    const walls = wallRing.map((a, e) => ({ a, b: wallRing[(e + 1) % wallRing.length] })).filter((w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > 1e-3).map((w) => edgeWall(w.a, w.b, [{ t: 0, h: 3 }, { t: Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), h: 3 }]));
     return { roof, walls, steps: [], seams: [], heightAt: () => 3 };
   }
   const corners = use.flatMap((i) => outer[i].map((q) => zOf(E[i], q.x, q.y)));
-  const floorH = Math.max(1.8, Math.min(...corners) - 0.3);
+  // The lowest the roof goes: a little under the lowest measured corner (and, with eaves, as far again as they run on down).
+  const floorH = Math.max(1.8, Math.min(...corners) - 0.3 - drop);
   const capH = Math.max(...corners) + 0.8;
   const clampH = (h: number) => Math.max(floorH, Math.min(capH, h));
 
@@ -401,6 +465,8 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
         if (off(p) <= 0.8) onLine++;
       }
     }
+    // One slope found as two patches (they have one equation): one roof where they touch.
+    if (g < 1e-6 && Math.abs(E[i].c - E[j].c) < 0.02) return contact >= 3;
     if (contact < 6 || onLine < 0.3 * contact) return false;
     // Each one's footing near the other: the share of its patch (within 2 m of the other) where it is the higher of the two.
     const footing = (a: number, b: number) => {
@@ -416,9 +482,12 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
   };
   const parent = new Map<number, number>(use.map((i) => [i, i]));
   const find = (i: number): number => (parent.get(i) === i ? i : find(parent.get(i)!));
+  const met = new Set<number>();
   for (let a = 0; a < use.length; a++) {
     for (let b = a + 1; b < use.length; b++) {
-      if (meets(use[a], use[b])) parent.set(find(use[a]), find(use[b]));
+      if (!meets(use[a], use[b])) continue;
+      met.add(use[a] * 65536 + use[b]);
+      parent.set(find(use[a]), find(use[b]));
     }
   }
   let groups: number[][] = [];
@@ -526,37 +595,85 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
     }
     local.forEach((s, t) => { S[t] = s.map((j) => L[j]); });
   };
-  // A plane its own roof does not reproduce over its patch (it ends up buried under, or cut off by, another) is not part of that
-  // roof: of the two, the smaller one is made a roof of its own.
-  for (let pass = 0; pass < 2 * use.length; pass++) {
-    let moved = false;
-    for (const L of groups) {
-      if (L.length < 2) continue;
-      const s = formula(L);
-      let worst: { i: number; by: number; ok: number } | null = null;
-      for (const i of L) {
-        const pts = core.get(i)!;
-        let ok = 0;
-        const by = new Map<number, number>();
-        for (const p of pts) {
-          const t = topOf(E, s, p.x, p.y);
-          if (Math.abs(t.h - zOf(E[i], p.x, p.y)) <= 0.2) ok++;
-          else by.set(t.k, (by.get(t.k) ?? 0) + 1);
+  // 3c. Which planes make one roof. To begin with every plane is in one roof with those it meets, which is wrong where a lower roof
+  //     runs up to a wall of the house: the house's roof, carried on over it, buries it. So the roofs are chosen by what they cost:
+  //     how far the roof drawn from them lies from the measured planes (m³: each cell's height against the plane measured nearest
+  //     it), plus the walls they put between roofs (m², each counted as STEP_M thick). A plane is taken out of its roof, or two
+  //     roofs are made one, while that costs less: so a lower roof deeper than STEP_M gets the wall above it, and a plane its
+  //     neighbours only trim at its ragged edge stays in its roof (a wall round it would cost more than the trim).
+  const STEP_M = 0.3;
+  const coarse: number[] = [];
+  for (let k = 0; k < nearP.length; k++) if (nearP[k] >= 0 && (k % gnx) % 2 === 0 && Math.floor(k / gnx) % 2 === 0) coarse.push(k);
+  const refZ = coarse.map((k) => { const c = cellAt(k); return zOf(E[nearP[k]], c.x, c.y); });
+  const cost = (parts: number[][]) => {
+    const F = parts.map(formula);
+    const of = new Map<number, number>();
+    parts.forEach((g, n) => g.forEach((i) => of.set(i, n)));
+    let off = 0;
+    let wall = 0;
+    for (let c = 0; c < coarse.length; c++) {
+      const k = coarse[c];
+      const p = cellAt(k);
+      const n = of.get(nearP[k])!;
+      off += Math.min(3, Math.abs(clampH(topOf(E, F[n], p.x, p.y).h) - refZ[c])) * 4 * G * G;
+      // The wall between this cell and the next one along, and the next one up, where they are in different roofs.
+      for (const d of [2, 2 * gnx]) {
+        const k2 = k + d;
+        if ((d === 2 && (k % gnx) + 2 >= gnx) || k2 >= nearP.length || nearP[k2] < 0) continue;
+        const n2 = of.get(nearP[k2])!;
+        if (n2 === n) continue;
+        const q = cellAt(k2);
+        const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+        wall += 2 * G * Math.abs(clampH(topOf(E, F[n], m.x, m.y).h) - clampH(topOf(E, F[n2], m.x, m.y).h));
+      }
+    }
+    return off + STEP_M * wall;
+  };
+  if (use.length >= 2 && coarse.length) {
+    let cur = cost(groups);
+    for (let pass = 0; pass < 3 * use.length; pass++) {
+      let best: { parts: number[][]; c: number } | null = null;
+      // A plane out of its roof: tried for each plane its roof does not reproduce over its patch, and for what buries or cuts it.
+      for (const L of groups) {
+        if (L.length < 2) continue;
+        const sec = formula(L);
+        const cand = new Set<number>();
+        for (const i of L) {
+          const pts = core.get(i)!;
+          let ok = 0;
+          const by = new Map<number, number>();
+          for (const p of pts) {
+            const t = topOf(E, sec, p.x, p.y);
+            if (Math.abs(t.h - zOf(E[i], p.x, p.y)) <= 0.2) ok++;
+            else by.set(t.k, (by.get(t.k) ?? 0) + 1);
+          }
+          if (ok >= 0.8 * pts.length) continue;
+          cand.add(i);
+          const culprit = [...by.entries()].sort((p, q) => q[1] - p[1])[0]?.[0];
+          if (culprit !== undefined) cand.add(culprit);
         }
-        const frac = ok / pts.length;
-        if (frac < 0.8 && (!worst || frac < worst.ok)) {
-          const culprit = [...by.entries()].sort((p, q) => q[1] - p[1])[0]?.[0] ?? i;
-          worst = { i, by: culprit, ok: frac };
+        for (const i of cand) {
+          const parts = groups.map((g) => (g === L ? g.filter((x) => x !== i) : g)).concat([[i]]);
+          const c = cost(parts);
+          if (c < cur - 0.05 && (!best || c < best.c)) best = { parts, c };
         }
       }
-      if (!worst) continue;
-      const out = worst.by !== worst.i && areaOf[worst.by] < areaOf[worst.i] ? worst.by : worst.i;
-      groups = groups.map((g) => (g === L ? g.filter((x) => x !== out) : g));
-      groups.push([out]);
-      moved = true;
-      break;
+      // Two roofs as one, where planes of theirs meet: taken when it costs no more (so two halves of one lower roof, each taken
+      // out of the house's roof, come together again).
+      if (!best) {
+        for (let a = 0; a < groups.length && !best; a++) {
+          for (let b = a + 1; b < groups.length; b++) {
+            if (!groups[a].some((i) => groups[b].some((j) => met.has(Math.min(i, j) * 65536 + Math.max(i, j))))) continue;
+            const parts = groups.filter((_, n) => n !== a && n !== b).concat([[...groups[a], ...groups[b]]]);
+            const c = cost(parts);
+            if (c <= cur + 1e-6) { best = { parts, c }; break; }
+          }
+        }
+      }
+      if (!best) break;
+      groups = best.parts;
+      cur = best.c;
     }
-    if (!moved) break;
   }
   const secs = groups.map(formula);
   const secOf = new Map<number, number>();
@@ -572,13 +689,43 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
   const main = count.indexOf(Math.max(...count));
   type Rect = { s: number; x0: number; x1: number; y0: number; y1: number };
   const rects: Rect[] = [];
-  const snapX = [...new Set(rx)];
-  const snapY = [...new Set(ry)];
-  const snap = (v: number, to: number[]) => to.reduce((b, w) => (Math.abs(w - v) < Math.abs(b - v) ? w : b), v);
+  // The outline's walls that run along the frame's axes, as lines a step between two roofs can lie on: where each is (its x or y)
+  // and the stretch it covers. A roof standing over a lower one overhangs the wall between them, so its measured patch runs on
+  // past the wall by its eaves: the line between the two roofs is the wall's own where the outline has one within SNAP_M that
+  // the line runs along or carries on from (not the line of some wall at the far end of the house).
+  type WallLine = { v: number; lo: number; hi: number; reach: number };
+  const wallsX: WallLine[] = [];
+  const wallsY: WallLine[] = [];
+  for (let k = 0; k < wallRing.length; k++) {
+    const a = wallRing[k];
+    const b = wallRing[(k + 1) % wallRing.length];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 0.3) continue;
+    // A wall's line carries on about as far again as the wall is long.
+    const reach = Math.max(1, len);
+    if (Math.abs(b.x - a.x) <= 0.035 * len) wallsX.push({ v: (a.x + b.x) / 2, lo: Math.min(a.y, b.y), hi: Math.max(a.y, b.y), reach });
+    else if (Math.abs(b.y - a.y) <= 0.035 * len) wallsY.push({ v: (a.y + b.y) / 2, lo: Math.min(a.x, b.x), hi: Math.max(a.x, b.x), reach });
+  }
+  const SNAP_M = 0.7;
+  // The nearest such line to a side at `v` that covers `lo` to `hi` (far off when there is none).
+  const snap = (v: number, lo: number, hi: number, to: WallLine[]) => {
+    let best = Infinity;
+    for (const w of to) if (Math.max(lo, w.lo) - Math.min(hi, w.hi) <= w.reach && Math.abs(w.v - v) < Math.abs(best - v)) best = w.v;
+    return best;
+  };
   for (let s = 0; s < secs.length; s++) {
     if (s === main || !count[s]) continue;
-    // Score of a cell for roof s: its own points count for it, another roof's nearer points against it, and another roof's
-    // measured patch strongly against it; outside the outline costs nothing (the footprint is the rectangle within the outline).
+    // How far this roof stands from the main one over each cell: where they are one height (one slope found as two patches, one
+    // of them in this roof) it does not matter whose the cell is, and no wall is wanted there.
+    const apart = new Float32Array(gnx * gny);
+    for (let k = 0; k < apart.length; k++) {
+      if (!inR[k]) continue;
+      const c = cellAt(k);
+      apart[k] = Math.min(1, Math.abs(clampH(topOf(E, secs[s], c.x, c.y).h) - clampH(topOf(E, secs[main], c.x, c.y).h)) / 0.5);
+    }
+    // Score of a cell for roof s: its own points count for it, the main roof's nearer points against it (both by how far apart the
+    // two roofs are there), another roof's nearer points against it, and another roof's measured patch strongly against it;
+    // outside the outline costs nothing (the footprint is the rectangle within the outline).
     const covered = new Uint8Array(gnx * gny);
     for (let round = 0; round < 3; round++) {
       const w = new Float64Array(gnx * gny);
@@ -586,7 +733,8 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
       for (let k = 0; k < w.length; k++) {
         if (!inR[k]) continue;
         if (own[k] >= 0 && secOf.get(own[k]) !== s) w[k] = -8;
-        else if (vor[k] === s) { w[k] = covered[k] ? 0 : 1; if (!covered[k]) left++; }
+        else if (vor[k] === s) { w[k] = covered[k] ? 0 : apart[k] - 0.01; if (!covered[k] && apart[k] > 0.3) left++; }
+        else if (vor[k] === main) w[k] = -apart[k] - 0.01;
         else w[k] = -1;
       }
       if (left < Math.max(8, round ? 50 : 0)) break;
@@ -605,11 +753,31 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
       }
       if (best.b < best.a || best.v < Math.max(6, left * 0.2)) break;
       for (let j = best.c; j <= best.d; j++) for (let i = best.a; i <= best.b; i++) covered[j * gnx + i] = 1;
-      // Its sides on the outline's own lines where they are close (an extension's side wall carries on the house's).
+      // A side with roof beyond it goes on the outline's own lines where they are close (an extension's side wall carries on the
+      // house's); a side at the roof's edge goes well past it, so the eaves there are this roof's too.
       const r: Rect = { s, x0: gx0 + best.a * G, x1: gx0 + (best.b + 1) * G, y0: gy0 + best.c * G, y1: gy0 + (best.d + 1) * G };
-      for (const key of ['x0', 'x1'] as const) { const v = snap(r[key], snapX); if (Math.abs(v - r[key]) <= 0.3) r[key] = v; }
-      for (const key of ['y0', 'y1'] as const) { const v = snap(r[key], snapY); if (Math.abs(v - r[key]) <= 0.3) r[key] = v; }
-      if (r.x1 - r.x0 > 0.3 && r.y1 - r.y0 > 0.3) rects.push(r);
+      const roofPast = (i0: number, i1: number, j0: number, j1: number) => {
+        for (let j = Math.max(0, j0); j <= Math.min(gny - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(gnx - 1, i1); i++) if (inR[j * gnx + i]) return true;
+        return false;
+      };
+      const was = { ...r };
+      const sides = [
+        ['x0', wallsX, was.y0, was.y1, roofPast(best.a - 1, best.a - 1, best.c, best.d), -0.5],
+        ['x1', wallsX, was.y0, was.y1, roofPast(best.b + 1, best.b + 1, best.c, best.d), 0.5],
+        ['y0', wallsY, was.x0, was.x1, roofPast(best.a, best.b, best.c - 1, best.c - 1), -0.5],
+        ['y1', wallsY, was.x0, was.x1, roofPast(best.a, best.b, best.d + 1, best.d + 1), 0.5],
+      ] as const;
+      for (const [key, to, lo, hi, inside, out] of sides) {
+        if (!inside) { r[key] += out; continue; }
+        const v = snap(r[key], lo, hi, to);
+        if (Math.abs(v - r[key]) <= SNAP_M) r[key] = v;
+      }
+      // A strip under a metre wide that stands little clear of the main roof is the ragged edge of a patch, not a roof.
+      let clear = 0;
+      let cells = 0;
+      for (let j = best.c; j <= best.d; j++) for (let i = best.a; i <= best.b; i++) if (inR[j * gnx + i]) { clear += apart[j * gnx + i] * 0.5; cells++; }
+      const strip = Math.min(r.x1 - r.x0, r.y1 - r.y0) < 1 && clear < 0.6 * cells;
+      if (r.x1 - r.x0 > 0.3 && r.y1 - r.y0 > 0.3 && !strip) rects.push(r);
     }
   }
   rects.sort((p, q) => (p.x1 - p.x0) * (p.y1 - p.y0) - (q.x1 - q.x0) * (q.y1 - q.y0));
@@ -700,27 +868,32 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
   };
 
   // The outside walls: their tops follow the roof's edge; where one roof gives way to another on the wall line, straight up or down.
-  const walls: HouseMesh['walls'] = [];
-  for (let e = 0; e < ring.length; e++) {
-    const a = ring[e];
-    const b = ring[(e + 1) % ring.length];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len < 1e-3) continue;
-    const inward = { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
-    const T = crossings(a, b);
-    const tops: { t: number; h: number }[] = [];
-    for (let k = 0; k < T.length - 1; k++) {
-      if (T[k + 1] - T[k] < 1e-7) continue;
-      const tm = (T[k] + T[k + 1]) / 2;
-      const s = secAt({ x: a.x + ((b.x - a.x) * tm) / len + inward.x * 1e-4, y: a.y + ((b.y - a.y) * tm) / len + inward.y * 1e-4 });
-      for (const p of profile(a, b, T[k], T[k + 1], s)) {
-        const last = tops[tops.length - 1];
-        if (last && Math.abs(last.t - p.t) < 1e-7 && Math.abs(last.h - p.h) < 1e-7) continue;
-        tops.push(p);
+  const along = (r: V2[]) => {
+    const out: HouseMesh['walls'] = [];
+    for (let e = 0; e < r.length; e++) {
+      const a = r[e];
+      const b = r[(e + 1) % r.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 1e-3) continue;
+      const inward = { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
+      const T = crossings(a, b);
+      const tops: { t: number; h: number }[] = [];
+      for (let k = 0; k < T.length - 1; k++) {
+        if (T[k + 1] - T[k] < 1e-7) continue;
+        const tm = (T[k] + T[k + 1]) / 2;
+        const s = secAt({ x: a.x + ((b.x - a.x) * tm) / len + inward.x * 1e-4, y: a.y + ((b.y - a.y) * tm) / len + inward.y * 1e-4 });
+        for (const p of profile(a, b, T[k], T[k + 1], s)) {
+          const last = tops[tops.length - 1];
+          if (last && Math.abs(last.t - p.t) < 1e-7 && Math.abs(last.h - p.h) < 1e-7) continue;
+          tops.push(p);
+        }
       }
+      out.push(edgeWall(a, b, tops));
     }
-    walls.push(edgeWall(a, b, tops));
-  }
+    return out;
+  };
+  const walls = along(wallRing);
+  const edge = ring === wallRing ? undefined : along(ring);
 
   // The steps between two roofs: a wall from the lower roof up to the higher along the line between them, within the outline.
   const steps: number[] = [];
@@ -842,7 +1015,7 @@ function buildFrame(outline: V2[], planes: RoofIn[]): Omit<HouseMesh, 'angle'> {
       }
     }
   }
-  return { roof, walls, steps, seams, heightAt };
+  return { roof, walls, steps, seams, heightAt, ...(edge ? { edge } : {}) };
 }
 
 /** The lowest the roof comes along a wall (or along the part of it from `t0` to `t1` metres): windows and doors stay under it. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toUtm } from '@/lib/estimator/utm';
 import { buildHouse, pointIn, type V2 } from '@/lib/estimator/house-mesh';
+import { drawnFrom } from '@/lib/estimator/roof-tidy';
 
 vi.mock('server-only', () => ({}));
 const rasters = new Map<string, Float32Array[]>();
@@ -64,9 +65,10 @@ async function build(name: string, ring: V2[], roof: (x: number, y: number) => n
   const { analyseRoof } = await import('@/lib/estimator/layers');
   const out = await analyseRoof(centre, ring.map((p) => ({ lat: centre.lat + p.y / mLat, lng: centre.lng + p.x / mLng })), 'k', 'https://heliaxis.co.uk');
   if (!out.ok) throw new Error(out.why);
-  // As the page builds it: the planes, then the low roofs the faces missed.
+  // As the page builds it: the planes, then the low roofs the faces missed, the walls squared and the planes made tidy.
   const planes = [...out.roof.planes.map((p) => ({ outer: p.outer.map(local), plane: p.plane! })), ...out.roof.fillers.map((f) => ({ outer: f.outer.map(local), plane: f.plane }))];
-  const h = buildHouse(ring, planes);
+  const d = drawnFrom(ring, planes);
+  const h = buildHouse(d.ring, d.roofs, { angle: d.angle });
   // Points over the footprint, kept 0.4 m in from its walls (the height map is blurred at the edge of a roof).
   let n = 0;
   let close = 0;
@@ -91,7 +93,7 @@ async function build(name: string, ring: V2[], roof: (x: number, y: number) => n
       spike = Math.max(spike, d);
     }
   }
-  return { h, planes: out.roof.planes, fillers: out.roof.fillers, close: close / n, spike };
+  return { h, planes: out.roof.planes, fillers: out.roof.fillers, drawn: d.roofs, close: close / n, spike };
 }
 
 const t = (deg: number) => Math.tan((deg * Math.PI) / 180);
@@ -221,6 +223,38 @@ describe('the 3D roof matches the house', () => {
       const ys = [r.h.steps[q + 1], r.h.steps[q + 4]];
       // Every step wall is on the porch's back or its side next to the gable.
       expect(Math.max(...ys) < -4.0 || Math.abs(xs[0] - 0.5) < 0.5).toBe(true);
+    }
+  });
+  it('a half-hipped house with a lean-to along its end that carries on as a gabled wing (like Hollyberry House)', async () => {
+    // The house: 9 m wide (x -4.5 to 4.5), 11.5 m long (y -1.5 to 10), ridge north-south at 40 degrees over eaves at 5.5 m, each
+    // gable end cut off above 7 m by a small hip. A single-storey range 4 m deep (y -4 to 0) runs along its south end and on east
+    // to x = 12: east of the house it is gabled (ridge at y = -2); along the house its south slope carries on up to the end wall.
+    const ring = [{ x: -4.5, y: -4 }, { x: 12, y: -4 }, { x: 12, y: 0 }, { x: 4.5, y: 0 }, { x: 4.5, y: 10 }, { x: -4.5, y: 10 }];
+    const k = t(40);
+    const w = t(34);
+    const main = (x: number, y: number) => Math.min(5.5 + k * (4.5 - Math.abs(x)), 7 + k * (10 - y), 7 + k * (y + 1.5));
+    const range = (x: number, y: number) => (x <= 4.5 ? 2.4 + w * (y + 4) : 2.4 + w * Math.min(y + 4, -y));
+    const roof = (x: number, y: number) => (y >= -1.5 && x <= 4.5 ? main(x, y) : range(x, y));
+    const r = await build('hollyberry-like', ring, roof);
+    expect(r.close).toBeGreaterThan(0.93);
+    expect(r.spike).toBeLessThan(0.4);
+    const spread = (hs: number[]) => Math.max(...hs) - Math.min(...hs);
+    // One slope along the south side, from the lean-to to the far end of the wing; both ridges level.
+    expect(spread([-3, 0, 3, 6, 10].map((x) => r.h.heightAt({ x, y: -3 })))).toBeLessThan(0.05);
+    expect(spread([6, 8, 11].map((x) => r.h.heightAt({ x, y: -2 })))).toBeLessThan(0.05);
+    expect(spread([3, 5, 7].map((y) => r.h.heightAt({ x: 0, y })))).toBeLessThan(0.05);
+    // The small hips at both ends are part of the main roof: hips down from the ridge, no walls round them.
+    expect(r.h.seams.filter((q) => q.kind === 'hip')).toHaveLength(4);
+    expect(Math.abs(r.h.heightAt({ x: 0, y: 9.5 }) - (7 + k * 0.5))).toBeLessThan(0.2);
+    expect(Math.abs(r.h.heightAt({ x: 0, y: -1 }) - (7 + k * 0.5))).toBeLessThan(0.2);
+    // The only walls between roofs: the house's end wall over the lean-to, and its side wall over the wing.
+    expect(r.h.steps.length).toBeGreaterThan(0);
+    for (let q = 0; q < r.h.steps.length; q += 12) {
+      const xs = [r.h.steps[q], r.h.steps[q + 3]];
+      const ys = [r.h.steps[q + 1], r.h.steps[q + 4]];
+      const onEnd = ys.every((y) => Math.abs(y + 1.5) < 0.3) && xs.every((x) => x > -4.8 && x < 4.8);
+      const onSide = xs.every((x) => Math.abs(x - 4.5) < 0.3) && ys.every((y) => y > -1.8 && y < 0.3);
+      expect(onEnd || onSide).toBe(true);
     }
   });
 });
