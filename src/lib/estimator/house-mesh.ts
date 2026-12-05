@@ -543,6 +543,8 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
     let kept = made.get(key);
     if (!kept) {
       const terms: number[][] = [];
+      // The near things: a plane that stays above another over most of that one's patch, but not over all of it (see 3b).
+      const near: [number, number][] = [];
       for (const i of L) {
         const pts = core.get(i)!;
         const S = [i];
@@ -551,10 +553,11 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
           let ok = 0;
           for (const p of pts) if (zOf(E[j], p.x, p.y) >= zOf(E[i], p.x, p.y) - 0.08) ok++;
           if (ok >= 0.88 * pts.length) S.push(j);
+          else if (ok >= 0.5 * pts.length) near.push([i, j]);
         }
         terms.push(S);
       }
-      if (L.length >= 3) prune(L, terms);
+      if (L.length >= 3) prune(L, terms, near);
       const sorted = terms.map((t) => [...t].sort((p, q) => p - q));
       // A group that holds all of another's planes is never the highest: leave it out (and any repeat).
       kept = sorted.filter((t, k) => !sorted.some((u, m) => m !== k && u.every((x) => t.includes(x)) && (u.length < t.length || m < k)));
@@ -578,8 +581,12 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
   //     patch) can still come out on top far from where it was measured, where its own group is lower: the side of a wing at the
   //     front cutting a trough into the roof at the back, or the back roof's slope cutting the end off a gable at the front. Such
   //     a plane is taken out of the other's group, when the two do not meet and the roof then fits the measured planes better.
+  //     And a near thing is settled the same way, by which roof fits better. A slope can stay above the next one over most of
+  //     that one's patch but not all of it (the next one runs on past the hip between them, over a lower end of the house). Left
+  //     out of its group, the next slope is drawn on past the hip, high over the whole of this one's own patch; and in or out
+  //     hung on a few points at the patch's edge. `near` holds those pairs: [the plane whose group it is, the plane to put in].
   //     S holds each plane's group, in the order of L; it is changed in place.
-  const prune = (L: number[], S: number[][]) => {
+  const prune = (L: number[], S: number[][], near: [number, number][]) => {
     const n = L.length;
     const at = new Map(L.map((i, k) => [i, k]));
     const inL = new Set(L);
@@ -616,6 +623,12 @@ function buildFrame(outline: V2[], planes: RoofIn[], eaves: number[] | null = nu
       return { fit, out };
     };
     let cur = score(local);
+    for (const [i, j] of near) {
+      const t = at.get(i)!;
+      const next = local.map((s, m) => (m === t ? [...s, at.get(j)!] : s));
+      const e = score(next);
+      if (e.fit < cur.fit - 0.1) { local[t] = next[t]; cur = e; }
+    }
     const tried = new Set<number>();
     for (let pass = 0; pass < 2 * n; pass++) {
       const cands = [...cur.out.entries()].filter(([key, c]) => c >= 3 && !tried.has(key)).sort((p, q) => q[1] - p[1]);

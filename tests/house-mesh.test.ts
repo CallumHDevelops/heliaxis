@@ -300,6 +300,48 @@ describe('one slope found as two planes', () => {
   });
 });
 
+describe('a slope that runs on past a hip, over a lower part built on at that end', () => {
+  // The house hipped at its east end, with a gabled part built on there (x 5 to 8, y -0.5 to 3.5, its ridge at y = 1.5 and 2 m lower).
+  // The north slope is one plane from end to end: it runs on east over the part built on, so the hip slope stays above it over
+  // most of its patch (all of the house) but not over all of it (the part built on).
+  const walls = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: -0.5 }, { x: 8, y: -0.5 }, { x: 8, y: 3.5 }, { x: -5, y: 3.5 }];
+  const front = { outer: [{ x: -4.8, y: -3.5 }, { x: 4.9, y: -3.4 }, { x: 2.0, y: -0.4 }, { x: -4.9, y: -0.5 }], plane: south.plane };
+  const back = { outer: [{ x: -4.9, y: 0.4 }, { x: 2.0, y: 0.5 }, { x: 4.9, y: 3.4 }, { x: 5.1, y: 1.6 }, { x: 7.9, y: 1.6 }, { x: 7.9, y: 3.5 }, { x: -4.7, y: 3.4 }], plane: north.plane };
+  const hip = { outer: [{ x: 4.9, y: -2.7 }, { x: 4.9, y: 2.7 }, { x: 2.3, y: 0 }], plane: { a: -t, b: 0, c: 5 + 5 * t } };
+  const part = { outer: [{ x: 5.1, y: -0.4 }, { x: 7.9, y: -0.4 }, { x: 7.9, y: 1.4 }, { x: 5.1, y: 1.4 }], plane: { a: 0, b: t, c: 5 + 0.5 * t } };
+  const h = buildHouse(walls, [front, back, hip, part]);
+  it('is one roof with the hip slope: no slope is carried on past its ridge to stand on a wall', () => {
+    expect(h.steps).toHaveLength(0);
+    // Each slope where it was measured: the front and back either side of the ridge, the hip end, and the part built on.
+    for (const x of [-2, 0]) {
+      expect(h.heightAt({ x, y: -0.3 })).toBeCloseTo(ridge - 0.3 * t, 5);
+      expect(h.heightAt({ x, y: 0.3 })).toBeCloseTo(ridge - 0.3 * t, 5);
+    }
+    expect(h.heightAt({ x: 4.5, y: -1 })).toBeCloseTo(5 + 0.5 * t, 5);
+    expect(h.heightAt({ x: 6.5, y: 0.5 })).toBeCloseTo(5 + t, 5);
+    // North of the lower ridge the back slope runs on, over the corner of the house and over the part built on.
+    for (const x of [4.6, 6.5]) expect(h.heightAt({ x, y: 3 })).toBeCloseTo(5 + 0.5 * t, 5);
+  });
+  it('the lines are the ones such a roof has: the ridge, the two hips, the lower ridge run back to the hip, and the valley', () => {
+    const lines = (kind: string) => h.seams.filter((s) => s.kind === kind).map((s) => [s.a, s.b].sort((p, q) => p.x - q.x));
+    const at = (p: { x: number; y: number }, x: number, y: number) => expect(Math.hypot(p.x - x, p.y - y)).toBeLessThan(1e-3);
+    expect(h.seams).toHaveLength(5);
+    const [main, lower] = lines('ridge').sort((p, q) => p[0].x - q[0].x);
+    at(main[0], -5, 0);
+    at(main[1], 1.5, 0);
+    at(lower[0], 3, 1.5);
+    at(lower[1], 8, 1.5);
+    const [short, long] = lines('hip').sort((p, q) => p[1].x - q[1].x);
+    at(short[0], 1.5, 0);
+    at(short[1], 3, 1.5);
+    at(long[0], 1.5, 0);
+    at(long[1], 5, -3.5);
+    const [valley] = lines('valley');
+    at(valley[0], 3, 1.5);
+    at(valley[1], 5, -0.5);
+  });
+});
+
 describe('the wall between a roof and a lower one', () => {
   // The house above with a lean-to behind its west half (x -5 to 0, y 3.5 to 6.5), falling north from 3.4 m at the house wall.
   const big = [{ x: -5, y: -3.5 }, { x: 5, y: -3.5 }, { x: 5, y: 3.5 }, { x: 0, y: 3.5 }, { x: 0, y: 6.5 }, { x: -5, y: 6.5 }];
